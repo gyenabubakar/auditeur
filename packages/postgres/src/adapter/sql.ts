@@ -8,28 +8,7 @@ export interface Ctx {
   n: Names;
 }
 
-/** A timestamp as RFC 3339 UTC with milliseconds, the form the seal hash uses. */
-export function ms(column: string): string {
-  return `to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
-}
-
-/** The columns of a stored entry, as text. Joins the seal, if there is one. */
-export function entryColumns(n: Names): string {
-  return `select e.tenant_id, e.id, e.format::text as format,
-  encode(e.body, 'base64') as body, encode(e.body_hash, 'hex') as body_hash,
-  json_build_object(
-    'action', e.action, 'actorType', e.actor_type, 'actorId', e.actor_id,
-    'affectedUserId', e.affected_user_id, 'targetType', e.target_type, 'targetId', e.target_id,
-    'outcome', e.outcome, 'changedFields', to_json(e.changed_fields), 'requestId', e.request_id,
-    'country', e.country, 'occurredAt', ${ms('e.occurred_at')}, 'idempotencyKey', e.idempotency_key
-  )::text as index,
-  ${ms('e.recorded_at')} as recorded_at,
-  s.sequence::text as sequence, encode(s.prev_hash, 'hex') as prev_hash,
-  encode(s.hash, 'hex') as hash, ${ms('s.sealed_at')} as sealed_at
-from ${n.events} e
-left join ${n.seals} s on s.tenant_id = e.tenant_id and s.event_id = e.id`;
-}
-
+/** A row of read.sql's `entry` columns, as an entry. */
 export function toStoredEntry(row: Row): StoredEntry {
   return {
     tenantId: row.tenant_id!,

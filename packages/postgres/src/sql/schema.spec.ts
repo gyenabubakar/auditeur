@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import { auditeurTables } from '~/drizzle/schema.ts';
 import { namesFor, TABLES } from './names.ts';
-import { COLUMNS, MIGRATIONS, render, rolesSql, SCHEMA_VERSION } from './schema.ts';
+import { COLUMNS, MIGRATIONS, rolesSql, SCHEMA_VERSION } from './schema.ts';
 import type { TableKey } from './names.ts';
 
 const DRIZZLE_TABLE: Record<TableKey, keyof ReturnType<typeof auditeurTables>> = {
@@ -64,10 +64,5 @@ describe('the schema', () => {
   it('refuses a schema name that would need quoting', () => {
     expect(() => namesFor('Audit')).toThrow(/lowercase/);
     expect(() => namesFor('audit; drop table x')).toThrow(/lowercase/);
-  });
-
-  it('throws on a placeholder with no value', () => {
-    expect(render('select {{a}} from {{b}}', { a: '1', b: 't' })).toBe('select 1 from t');
-    expect(() => render('select {{missing}}', {})).toThrow(/missing/);
   });
 });

@@ -1,4 +1,5 @@
 import { namesFor } from './sql/names.ts';
+import { MIGRATE } from './sql/query-files.ts';
 import { MIGRATIONS } from './sql/schema.ts';
 import type { PostgresDriver } from './executor.ts';
 import type { SchemaOptions } from './sql/schema.ts';
@@ -25,18 +26,17 @@ export function migrate(
   const names = namesFor(options.schema ?? null);
 
   return driver.transaction(async (exec) => {
-    await exec.query(`select pg_advisory_xact_lock(hashtext('auditeur_migrate'))::text`, []);
+    await exec.query(MIGRATE(names, 'lock'), []);
 
-    if (names.schema !== null) await exec.query(`create schema if not exists ${names.schema}`, []);
+    if (names.schema !== null) {
+      await exec.query(MIGRATE(names, 'create_schema', { schema: names.schema }), []);
+    }
 
-    const [meta] = await exec.query(`select to_regclass($1)::text as found`, [names.meta]);
+    const [meta] = await exec.query(MIGRATE(names, 'table_exists'), [names.meta]);
     let from = 0;
 
     if (meta?.found !== null && meta?.found !== undefined) {
-      const [row] = await exec.query(
-        `select value from ${names.meta} where key = 'schema_version'`,
-        [],
-      );
+      const [row] = await exec.query(MIGRATE(names, 'version'), []);
 
       from = Number(row?.value ?? 0);
     }
@@ -46,9 +46,7 @@ export function migrate(
     for (const migration of pending) {
       await exec.query(migration.tables(names, options), []);
       await exec.query(migration.extras(names, options), []);
-      await exec.query(`update ${names.meta} set value = $1 where key = 'schema_version'`, [
-        String(migration.version),
-      ]);
+      await exec.query(MIGRATE(names, 'set_version'), [String(migration.version)]);
     }
 
     return { from, to: pending.at(-1)?.version ?? from };

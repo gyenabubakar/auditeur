@@ -1,9 +1,9 @@
-import { AuditConfigError } from 'auditeur';
 import extras0001 from './files/0001-extras.sql?raw';
 import tables0001 from './files/0001-tables.sql?raw';
 import partitions from './files/partitions.sql?raw';
 import rolesInline from './files/roles-inline.sql?raw';
 import roles from './files/roles.sql?raw';
+import { placeholders, render } from './render.ts';
 import type { Names, TableKey } from './names.ts';
 
 /** The schema version this package writes and expects. Bumped by every migration. */
@@ -136,34 +136,5 @@ export function rolesSql(names: Names, options: RolesOptions = {}): string {
     ...placeholders(names),
     schema_name: names.schema === null ? 'current_schema()' : `'${names.schema}'`,
     inline: options.inline === true ? render(rolesInline, placeholders(names)) : '',
-  });
-}
-
-function placeholders(n: Names): Record<string, string> {
-  return {
-    events: n.events,
-    pending: n.pending,
-    seals: n.seals,
-    heads: n.heads,
-    keys: n.keys,
-    subjects: n.subjects,
-    subject_refs: n.subjectRefs,
-    idempotency: n.idempotency,
-    meta: n.meta,
-    refuse_change: n.refuseChange,
-    create_partitions: n.createPartitions,
-  };
-}
-
-/** Fills `{{name}}` placeholders. A placeholder with no value is a bug, so it throws. */
-export function render(template: string, values: Record<string, string>): string {
-  return template.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => {
-    const value = values[name];
-
-    if (value === undefined) {
-      throw new AuditConfigError(`No value for {{${name}}} in Auditeur's SQL`);
-    }
-
-    return value;
   });
 }

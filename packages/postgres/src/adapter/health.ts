@@ -1,5 +1,6 @@
 import type { AdapterHealth } from 'auditeur';
 import { TABLES } from '~/sql/names.ts';
+import { HEALTH } from '~/sql/query-files.ts';
 import { COLUMNS, INSERT_ONLY, SCHEMA_VERSION } from '~/sql/schema.ts';
 import type { TableKey } from '~/sql/names.ts';
 import type { Ctx } from './sql.ts';
@@ -14,12 +15,7 @@ export async function healthOf(ctx: Ctx): Promise<AdapterHealth> {
     return { pending: 0, oldestPendingMs: null, problems };
   }
 
-  const [row] = await ctx.exec.query(
-    `select count(*)::text as pending,
-  round(extract(epoch from clock_timestamp() - min(recorded_at)) * 1000)::bigint::text as oldest
-from ${ctx.n.pending}`,
-    [],
-  );
+  const [row] = await ctx.exec.query(HEALTH(ctx.n, 'backlog'), []);
 
   return {
     pending: Number(row!.pending),
@@ -35,13 +31,9 @@ from ${ctx.n.pending}`,
  */
 export async function schemaProblems(ctx: Ctx): Promise<string[]> {
   const keys = Object.keys(COLUMNS) as TableKey[];
-  const columns = await ctx.exec.query(
-    `select x.key, a.attname as name, format_type(a.atttypid, a.atttypmod) as type,
-  a.attnotnull::text as not_null, (a.atthasdef or a.attgenerated <> '' or a.attidentity <> '')::text as has_default
-from json_to_recordset($1::json) as x(key text, name text)
-left join pg_attribute a on a.attrelid = to_regclass(x.name) and a.attnum > 0 and not a.attisdropped`,
-    [JSON.stringify(keys.map((key) => ({ key, name: ctx.n[key] })))],
-  );
+  const columns = await ctx.exec.query(HEALTH(ctx.n, 'columns'), [
+    JSON.stringify(keys.map((key) => ({ key, name: ctx.n[key] }))),
+  ]);
   const problems: string[] = [];
 
   for (const key of keys) {
@@ -94,12 +86,9 @@ function tableProblems(key: TableKey, rows: { [column: string]: string | null }[
 }
 
 async function triggerProblems(ctx: Ctx): Promise<string[]> {
-  const rows = await ctx.exec.query(
-    `select x.key, t.tgname as name
-from json_to_recordset($1::json) as x(key text, name text)
-join pg_trigger t on t.tgrelid = to_regclass(x.name) and not t.tgisinternal`,
-    [JSON.stringify(INSERT_ONLY.map((key) => ({ key, name: ctx.n[key] })))],
-  );
+  const rows = await ctx.exec.query(HEALTH(ctx.n, 'triggers'), [
+    JSON.stringify(INSERT_ONLY.map((key) => ({ key, name: ctx.n[key] }))),
+  ]);
 
   return INSERT_ONLY.flatMap((key) =>
     TRIGGERS.filter((trigger) => !rows.some((row) => row.key === key && row.name === trigger)).map(
@@ -110,10 +99,7 @@ join pg_trigger t on t.tgrelid = to_regclass(x.name) and not t.tgisinternal`,
 }
 
 async function versionProblems(ctx: Ctx): Promise<string[]> {
-  const [row] = await ctx.exec.query(
-    `select value from ${ctx.n.meta} where key = 'schema_version'`,
-    [],
-  );
+  const [row] = await ctx.exec.query(HEALTH(ctx.n, 'schema_version'), []);
   const version = row === undefined ? null : Number(row.value);
 
   if (version === null) return [`${TABLES.meta} has no schema_version: apply Auditeur's triggers`];

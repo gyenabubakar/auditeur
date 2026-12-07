@@ -1,0 +1,64 @@
+-- The write path. Parameters are JSON, so every driver sends them the same way.
+
+-- name: insert
+-- Writes entries, their idempotency claims, subject refs and directory rows, and (unless
+-- sealing inline) their place in the sealer's queue, in one statement. A repeated
+-- idempotency key never raises: its claim does nothing, and its entry is left out.
+-- $1: the rows, as a JSON list.
+with input as (
+  select x.*, date_trunc('milliseconds', clock_timestamp()) as ts
+  from json_to_recordset($1::json) as x(
+    ord int, tenant_id text, id text, format smallint, body text, body_hash text,
+    action text, actor_type text, actor_id text, affected_user_id text, target_type text,
+    target_id text, outcome text, changed_fields text[], request_id text, country text,
+    occurred_at timestamptz, idempotency_key text, subjects json, directory json
+  )
+),
+claimed as (
+  insert into {{idempotency}} (tenant_id, idempotency_key, event_id, recorded_at)
+  select tenant_id, idempotency_key, id, ts from input
+  where idempotency_key is not null
+  order by ord
+  on conflict do nothing
+  returning tenant_id, event_id
+),
+chosen as (
+  select i.* from input i
+  where i.idempotency_key is null
+     or exists (select 1 from claimed c where c.tenant_id = i.tenant_id and c.event_id = i.id)
+),
+entries as (
+  insert into {{events}} (
+    tenant_id, recorded_at, id, format, body, body_hash, action, actor_type, actor_id,
+    affected_user_id, target_type, target_id, outcome, changed_fields, request_id, country,
+    occurred_at, idempotency_key
+  )
+  select tenant_id, ts, id, format, decode(body, 'base64'), decode(body_hash, 'hex'), action,
+    actor_type, actor_id, affected_user_id, target_type, target_id, outcome, changed_fields,
+    request_id, country, occurred_at, idempotency_key
+  from chosen
+  order by ord
+),
+refs as (
+  insert into {{subject_refs}} (tenant_id, event_id, subject_id, role)
+  select c.tenant_id, c.id, s.subject_id, s.role
+  from chosen c, json_to_recordset(c.subjects) as s(subject_id text, role text)
+  on conflict do nothing
+),
+directory as (
+  insert into {{subjects}} (tenant_id, subject_id, email_hmac)
+  select c.tenant_id, d.subject_id, decode(d.email_hmac, 'hex')
+  from chosen c, json_to_recordset(c.directory) as d(subject_id text, email_hmac text)
+  on conflict do nothing
+){{queue}}
+select ord::text as ord,
+  to_char(ts at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as recorded_at
+from chosen
+
+-- name: queue
+-- Part of insert: puts the new entries in the sealer's queue. Left out when sealing inline.
+,
+queued as (
+  insert into {{pending}} (tenant_id, id, recorded_at)
+  select tenant_id, id, ts from chosen
+)

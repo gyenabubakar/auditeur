@@ -1,6 +1,6 @@
 import { sealHash } from 'auditeur';
 import type { Seal, SealResult } from 'auditeur';
-import { ms } from './sql.ts';
+import { SEAL } from '~/sql/query-files.ts';
 import type { Ctx } from './sql.ts';
 
 interface Head {
@@ -30,12 +30,7 @@ interface NewSeal {
 
 /** The tenant's chain head, created if missing, and locked until the transaction ends. */
 export async function lockHead(ctx: Ctx, tenantId: string): Promise<Head> {
-  const [row] = await ctx.exec.query(
-    `insert into ${ctx.n.heads} (tenant_id, sequence, hash) values ($1, 0, null)
-on conflict (tenant_id) do update set tenant_id = excluded.tenant_id
-returning sequence::text as sequence, encode(hash, 'hex') as hash`,
-    [tenantId],
-  );
+  const [row] = await ctx.exec.query(SEAL(ctx.n, 'lock_head'), [tenantId]);
 
   return { sequence: Number(row!.sequence), hash: row!.hash ?? null };
 }
@@ -69,23 +64,7 @@ export async function appendSeals(
   }
 
   const rows = await ctx.exec.query(
-    `with sealed as (
-  insert into ${ctx.n.seals} (tenant_id, sequence, event_id, prev_hash, hash)
-  select $1, x.sequence, x.event_id, decode(x.prev_hash, 'hex'), decode(x.hash, 'hex')
-  from json_to_recordset($2::json) as x(sequence bigint, event_id text, prev_hash text, hash text)
-  returning event_id, sealed_at
-),${
-      chain.queued
-        ? `
-unqueued as (
-  delete from ${ctx.n.pending} where tenant_id = $1 and id in (select event_id from sealed)
-),`
-        : ''
-    }
-moved as (
-  update ${ctx.n.heads} set sequence = $3::bigint, hash = decode($4, 'hex') where tenant_id = $1
-)
-select event_id, ${ms('sealed_at')} as sealed_at from sealed`,
+    chain.queued ? SEAL(ctx.n, 'append') : SEAL(ctx.n, 'append', { unqueue: '' }),
     [tenantId, JSON.stringify(seals), String(sequence), hash],
   );
   const sealedAt = new Map(rows.map((row) => [row.event_id!, row.sealed_at!]));
@@ -108,37 +87,18 @@ select event_id, ${ms('sealed_at')} as sealed_at from sealed`,
  * if another sealer or an inline writer holds its head.
  */
 export async function sealPending(ctx: Ctx, tenantId: string, limit: number): Promise<SealResult> {
-  await ctx.exec.query(
-    `insert into ${ctx.n.heads} (tenant_id, sequence, hash) values ($1, 0, null)
-on conflict (tenant_id) do nothing`,
-    [tenantId],
-  );
+  await ctx.exec.query(SEAL(ctx.n, 'create_head'), [tenantId]);
 
-  const [locked] = await ctx.exec.query(
-    `select sequence::text as sequence, encode(hash, 'hex') as hash from ${ctx.n.heads}
-where tenant_id = $1 for update skip locked`,
-    [tenantId],
-  );
+  const [locked] = await ctx.exec.query(SEAL(ctx.n, 'try_lock_head'), [tenantId]);
 
   if (locked === undefined) {
-    const [current] = await ctx.exec.query(
-      `select sequence::text as sequence from ${ctx.n.heads} where tenant_id = $1`,
-      [tenantId],
-    );
+    const [current] = await ctx.exec.query(SEAL(ctx.n, 'head_sequence'), [tenantId]);
 
     return { sealed: 0, lastSequence: lastSequence(Number(current?.sequence ?? 0)) };
   }
 
   const head = { sequence: Number(locked.sequence), hash: locked.hash ?? null };
-  const pending = await ctx.exec.query(
-    `select p.id, ${ms('p.recorded_at')} as recorded_at, encode(e.body_hash, 'hex') as body_hash
-from ${ctx.n.pending} p
-join ${ctx.n.events} e on e.tenant_id = p.tenant_id and e.recorded_at = p.recorded_at and e.id = p.id
-where p.tenant_id = $1
-order by p.recorded_at, p.id
-limit $2::int`,
-    [tenantId, String(limit)],
-  );
+  const pending = await ctx.exec.query(SEAL(ctx.n, 'queued'), [tenantId, String(limit)]);
 
   if (pending.length === 0) return { sealed: 0, lastSequence: lastSequence(head.sequence) };
 

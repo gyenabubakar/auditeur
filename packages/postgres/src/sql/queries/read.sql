@@ -1,0 +1,59 @@
+-- Reading entries. Every column comes back as text, so every driver returns the same thing.
+
+-- name: entry
+-- Part of the reads below: an entry's columns, with its seal if it has one.
+select e.tenant_id, e.id, e.format::text as format,
+  encode(e.body, 'base64') as body, encode(e.body_hash, 'hex') as body_hash,
+  json_build_object(
+    'action', e.action, 'actorType', e.actor_type, 'actorId', e.actor_id,
+    'affectedUserId', e.affected_user_id, 'targetType', e.target_type, 'targetId', e.target_id,
+    'outcome', e.outcome, 'changedFields', to_json(e.changed_fields), 'requestId', e.request_id,
+    'country', e.country,
+    'occurredAt', to_char(e.occurred_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'idempotencyKey', e.idempotency_key
+  )::text as index,
+  to_char(e.recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as recorded_at,
+  s.sequence::text as sequence, encode(s.prev_hash, 'hex') as prev_hash,
+  encode(s.hash, 'hex') as hash,
+  to_char(s.sealed_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as sealed_at
+from {{events}} e
+left join {{seals}} s on s.tenant_id = e.tenant_id and s.event_id = e.id
+
+-- name: by_id
+-- $1: tenant, $2: entry id.
+{{entry}}
+where e.tenant_id = $1 and e.id = $2
+
+-- name: scan
+-- $1: tenant, $2: limit.
+{{entry}}
+where e.tenant_id = $1
+order by e.recorded_at, e.id
+limit $2::int
+
+-- name: scan_after
+-- $1: tenant, $2: limit, $3: the id to start after.
+{{entry}}
+where e.tenant_id = $1
+  and (e.recorded_at, e.id) > (select recorded_at, id from {{events}} where tenant_id = $1 and id = $3)
+order by e.recorded_at, e.id
+limit $2::int
+
+-- name: exists
+-- $1: tenant, $2: entry id.
+select 1 as found from {{events}} where tenant_id = $1 and id = $2
+
+-- name: by_idempotency_key
+-- The entries that hold these idempotency keys. $1: a JSON list of { tenant_id, idempotency_key }.
+{{entry}}
+join {{idempotency}} k
+  on k.tenant_id = e.tenant_id and k.event_id = e.id and k.recorded_at = e.recorded_at
+join json_to_recordset($1::json) as x(tenant_id text, idempotency_key text)
+  on x.tenant_id = k.tenant_id and x.idempotency_key = k.idempotency_key
+
+-- name: pending_tenants
+-- Tenants with unsealed entries, the longest waiting first. $1: limit.
+select tenant_id from {{pending}}
+group by tenant_id
+order by min(recorded_at), tenant_id
+limit $1::int

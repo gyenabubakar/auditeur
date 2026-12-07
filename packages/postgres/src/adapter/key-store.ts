@@ -8,6 +8,7 @@ import type {
   KeyStore,
   TenantKeyScope,
 } from 'auditeur';
+import { KEYS } from '~/sql/query-files.ts';
 import type { Row, SqlExecutor } from '~/executor.ts';
 import type { Names } from '~/sql/names.ts';
 import { fromBase64, toBase64 } from './sql.ts';
@@ -90,20 +91,12 @@ export function sqlKeyStore(
     let found =
       wanted.length === 0 && entry === null
         ? []
-        : await exec.query(
-            `with entry_key as (
-  insert into ${n.keys} (tenant_id, kid, scope, kek_id, wrapped)
-  select $1, x.kid, 'entry', $2, decode(x.wrapped, 'base64')
-  from json_to_recordset($3::json) as x(kid text, wrapped text)
-)
-${liveKeys(n, 4)}`,
-            [
-              tenantId,
-              kek.id,
-              JSON.stringify(entry === null ? [] : [entry.row]),
-              JSON.stringify(wanted),
-            ],
-          );
+        : await exec.query(KEYS(n, 'for_entry', { wanted: '$4' }), [
+            tenantId,
+            kek.id,
+            JSON.stringify(entry === null ? [] : [entry.row]),
+            JSON.stringify(wanted),
+          ]);
 
     const missing = wanted.filter((want) => !found.some((row) => matches(row, want)));
 
@@ -135,20 +128,16 @@ ${liveKeys(n, 4)}`,
     const fresh = await Promise.all(
       missing.map(async (want) => ({ ...(await newKey(kek, want.scope)).row, ...want })),
     );
-    const inserted = await exec.query(
-      `insert into ${n.keys} (tenant_id, kid, scope, subject_id, kek_id, wrapped)
-select $1, x.kid, x.scope, x.subject, $2, decode(x.wrapped, 'base64')
-from json_to_recordset($3::json) as x(kid text, scope text, subject text, wrapped text)
-on conflict do nothing
-returning kid, scope, subject_id, kek_id, encode(wrapped, 'base64') as wrapped`,
-      [tenantId, kek.id, JSON.stringify(fresh)],
-    );
+    const inserted = await exec.query(KEYS(n, 'create'), [tenantId, kek.id, JSON.stringify(fresh)]);
     const lost = missing.filter((want) => !inserted.some((row) => matches(row, want)));
 
     if (lost.length === 0) return inserted;
 
     // A new statement sees the keys the other transactions committed while this one waited.
-    const winners = await exec.query(liveKeys(n, 2), [tenantId, JSON.stringify(lost)]);
+    const winners = await exec.query(KEYS(n, 'live', { wanted: '$2' }), [
+      tenantId,
+      JSON.stringify(lost),
+    ]);
 
     return [...inserted, ...winners];
   }
@@ -175,11 +164,7 @@ returning kid, scope, subject_id, kek_id, encode(wrapped, 'base64') as wrapped`,
 
       if (hit !== undefined && hit.expires > Date.now()) return hit.key;
 
-      const [row] = await db.executor(null).query(
-        `select kid, scope, subject_id, kek_id, encode(wrapped, 'base64') as wrapped
-from ${n.keys} where tenant_id = $1 and kid = $2 and wrapped is not null`,
-        [tenantId, kid],
-      );
+      const [row] = await db.executor(null).query(KEYS(n, 'get'), [tenantId, kid]);
 
       const key = row === undefined ? Promise.resolve(null) : unwrapForWrite(row);
 
@@ -190,24 +175,11 @@ from ${n.keys} where tenant_id = $1 and kid = $2 and wrapped is not null`,
     },
 
     async destroy(tenantId, kids) {
-      await db.executor(null).query(
-        `update ${n.keys} set wrapped = null, destroyed_at = clock_timestamp()
-where tenant_id = $1 and kid in (select json_array_elements_text($2::json)) and wrapped is not null`,
-        [tenantId, JSON.stringify(kids)],
-      );
+      await db.executor(null).query(KEYS(n, 'destroy'), [tenantId, JSON.stringify(kids)]);
 
       for (const kid of kids) cache.delete(`${tenantId}\u0000${kid}`);
     },
   };
-}
-
-/** The live keys of tenant `$1` that match the parameter `wanted`, a JSON list of `{ scope, subject }`. */
-function liveKeys(n: Names, wanted: number): string {
-  return `select k.kid, k.scope, k.subject_id, k.kek_id, encode(k.wrapped, 'base64') as wrapped
-from ${n.keys} k
-join json_to_recordset($${wanted}::json) as w(scope text, subject text)
-  on k.scope = w.scope and k.subject_id is not distinct from w.subject
-where k.tenant_id = $1 and k.destroyed_at is null`;
 }
 
 function matches(row: Row, want: WantedKey): boolean {
