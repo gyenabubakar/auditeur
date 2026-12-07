@@ -12,7 +12,7 @@ import type {
   StoredEntry,
 } from '~/adapter.ts';
 import { memoryKeyStore } from './key-store.ts';
-import { MemoryTx } from './tx.ts';
+import { MemoryTx, refuseDeadlock, waitFor } from './tx.ts';
 
 export interface MemoryAdapterOptions {
   /** The database clock. Tests can fix it. */
@@ -52,25 +52,33 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
   const byIdempotencyKey = new Map<string, StoredEntry>();
   const reservations = new Map<string, Reservation>();
   const heads = new Map<string, ChainHead>();
-  // Each tenant's chain head lock: the end of the queue of those holding or waiting for it.
-  const headLocks = new Map<string, Promise<void>>();
+  // Each tenant's chain head lock: the end of the queue of those holding or waiting for it,
+  // and the transactions in that queue.
+  const headLocks = new Map<string, { tail: Promise<void>; txs: Set<MemoryTx> }>();
 
   /** Waits for the tenant's chain head, then holds it until the returned release is called. */
-  async function lockHead(tenantId: string): Promise<() => void> {
-    const previous = headLocks.get(tenantId) ?? Promise.resolve();
+  async function lockHead(tenantId: string, tx: MemoryTx | null): Promise<() => void> {
+    const queue = headLocks.get(tenantId) ?? { tail: Promise.resolve(), txs: new Set() };
+    const previous = queue.tail;
+    const ahead = [...queue.txs];
     let release!: () => void;
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
+
     const tail = previous.then(() => held);
 
-    headLocks.set(tenantId, tail);
-    await previous;
+    // Before joining the queue, so nothing ever waits behind a caller that gave up.
+    refuseDeadlock(tx, ahead);
+    queue.tail = tail;
+    if (tx !== null) queue.txs.add(tx);
+    headLocks.set(tenantId, queue);
+    await waitFor(tx, ahead, previous);
 
     return () => {
       release();
-
-      if (headLocks.get(tenantId) === tail) headLocks.delete(tenantId);
+      if (tx !== null) queue.txs.delete(tx);
+      if (queue.tail === tail) headLocks.delete(tenantId);
     };
   }
 
@@ -105,7 +113,7 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
   async function sealInline(tx: MemoryTx, rows: StoredEntry[]): Promise<void> {
     for (const tenantId of [...new Set(rows.map((row) => row.tenantId))].sort()) {
       if (!tx.heldTenants.has(tenantId)) {
-        tx.releases.push(await lockHead(tenantId));
+        tx.releases.push(await lockHead(tenantId, tx));
         tx.heldTenants.add(tenantId);
 
         const before = heads.get(tenantId);
@@ -139,7 +147,7 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
       if (reservation.tx === tx) return { entry: copy(reservation.entry), inserted: false };
 
       // Postgres makes the second insert wait on the unique index; do the same.
-      await reservation.tx.finished;
+      await waitFor(tx, [reservation.tx], reservation.tx.finished);
     }
 
     if (
@@ -294,7 +302,7 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
         return { sealed: 0, lastSequence: heads.get(tenantId)?.sequence ?? null };
       }
 
-      const release = await lockHead(tenantId);
+      const release = await lockHead(tenantId, null);
 
       try {
         return await sealTenant(tenantId, pendingOf(tenantId).slice(0, sealOptions.limit));

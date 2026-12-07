@@ -2,7 +2,7 @@ import { createDataKey, unwrapDataKey } from '~/crypto.ts';
 import { ulid } from '~/ulid.ts';
 import type { DataKey, KeyEncryptionKey, KeySet, KeyStore, TenantKeyScope } from '~/adapter.ts';
 import type { DataKeyKind } from '~/crypto.ts';
-import { MemoryTx } from './tx.ts';
+import { MemoryTx, waitFor } from './tx.ts';
 
 type KeyScope = 'subject' | 'entry' | TenantKeyScope;
 
@@ -74,7 +74,7 @@ export function memoryKeyStore(kek: KeyEncryptionKey): KeyStore<unknown> {
 
       // Created by a transaction still open: wait for it, as Postgres makes a second
       // creator wait on the unique index. If it rolls back, its key is gone.
-      await found.tx.finished;
+      await waitFor(own, [found.tx], found.tx.finished);
     }
 
     const fresh: NamedEntry = { key: create(own, wanted.tenantId, wanted.scope), tx: own };

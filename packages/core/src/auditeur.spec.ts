@@ -1054,3 +1054,86 @@ describe('the subject directory', () => {
     expect(rows[0]![0]!.directory).toEqual([]);
   });
 });
+
+describe('deadlocks in the memory adapter', () => {
+  interface Step {
+    tenantId?: string;
+    user?: string;
+    idempotencyKey?: string;
+  }
+
+  type Setup = Awaited<ReturnType<typeof setup>>;
+
+  function log(t: Setup, tx: MemoryTx, step: Step) {
+    return t.audit.context.run({ ...t.context, tenantId: step.tenantId ?? TENANT }, () =>
+      MemberRoleUpdated.log({
+        ...roleChange(tx),
+        affectedUser: { id: step.user ?? 'usr_ada', email: 'ada@example.com', name: 'Ada' },
+        ...(step.idempotencyKey === undefined ? {} : { idempotencyKey: step.idempotencyKey }),
+      }),
+    );
+  }
+
+  /** Commits one entry per tenant, so the shared keys (actor, target, tenant) already exist. */
+  async function warmUp(t: Setup, tenants: string[] = [TENANT]) {
+    for (const tenantId of tenants) await t.database.transaction((tx) => log(t, tx, { tenantId }));
+  }
+
+  /** Two transactions take `a` and `b`, then each wants what the other took. */
+  async function crossed(t: Setup, a: Step, b: Step) {
+    let arrived = 0;
+    let bothArrived!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      bothArrived = resolve;
+    });
+
+    function run(first: Step, second: Step) {
+      return t.database.transaction(async (tx) => {
+        await log(t, tx, first);
+        arrived += 1;
+        if (arrived === 2) bothArrived();
+        await barrier;
+        await log(t, tx, second);
+      });
+    }
+
+    const results = await Promise.allSettled([run(a, b), run(b, a)]);
+    const failed = results.filter((result) => result.status === 'rejected');
+
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(failed).toHaveLength(1);
+    expect(failed[0]!.reason).toBeInstanceOf(AuditAdapterError);
+    expect((failed[0]!.reason as Error).message).toMatch(/^Deadlock/);
+  }
+
+  it('fails one of two transactions that create the same new keys in opposite orders', async () => {
+    const t = await setup();
+
+    await warmUp(t);
+    await crossed(t, { user: 'usr_a' }, { user: 'usr_b' });
+
+    expect(await t.decoded()).toHaveLength(3);
+  });
+
+  it('fails one of two transactions that write the same idempotency keys in opposite orders', async () => {
+    const t = await setup();
+
+    await warmUp(t);
+    await crossed(t, { idempotencyKey: 'k1' }, { idempotencyKey: 'k2' });
+
+    expect(await t.stored()).toHaveLength(3);
+  });
+
+  it('fails one of two inline sealers that take the same chain heads in opposite orders', async () => {
+    const t = await setup({ sealing: 'inline' });
+
+    await warmUp(t, ['tenant_a', 'tenant_b']);
+    await crossed(t, { tenantId: 'tenant_a' }, { tenantId: 'tenant_b' });
+
+    for (const tenantId of ['tenant_a', 'tenant_b']) {
+      const entries = await t.database.scan(tenantId, { limit: 10 });
+
+      expect(entries.map((entry) => entry.seal?.sequence)).toEqual([1, 2]);
+    }
+  });
+});
