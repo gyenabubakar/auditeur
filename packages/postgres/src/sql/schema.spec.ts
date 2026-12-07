@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 import type { PgTable } from 'drizzle-orm/pg-core';
@@ -5,6 +7,12 @@ import { auditeurTables } from '~/drizzle/schema.ts';
 import { namesFor, TABLES } from './names.ts';
 import { COLUMNS, MIGRATIONS, rolesSql, SCHEMA_VERSION } from './schema.ts';
 import type { TableKey } from './names.ts';
+import type { Column } from './schema.ts';
+
+interface SchemaSnapshot {
+  version: number;
+  tables: Record<string, [name: string, type: string, notNull: boolean][]>;
+}
 
 const DRIZZLE_TABLE: Record<TableKey, keyof ReturnType<typeof auditeurTables>> = {
   events: 'auditeurEvents',
@@ -58,6 +66,36 @@ describe('the schema', () => {
       expect(config.columns.map((column) => [column.name, column.notNull])).toEqual(
         columns.map((column) => [column.name, column.notNull]),
       );
+    }
+  });
+
+  it('only adds to every earlier schema version: no column dropped, renamed or changed', () => {
+    const folder = join(import.meta.dirname, 'history');
+    const snapshots = readdirSync(folder).map(
+      (file) => JSON.parse(readFileSync(join(folder, file), 'utf8')) as SchemaSnapshot,
+    );
+    const current = new Map<string, Map<string, Column>>(
+      (Object.keys(COLUMNS) as TableKey[]).map((key) => [
+        TABLES[key],
+        new Map(COLUMNS[key].map((column) => [column.name, column])),
+      ]),
+    );
+
+    // Each schema version records its columns when it is made.
+    expect(snapshots.map((snapshot) => snapshot.version)).toContain(SCHEMA_VERSION);
+
+    for (const snapshot of snapshots) {
+      for (const [table, columns] of Object.entries(snapshot.tables)) {
+        for (const [name, type, notNull] of columns) {
+          expect(current.get(table)?.get(name), `${table}.${name} of v${snapshot.version}`).toEqual(
+            {
+              name,
+              type,
+              notNull,
+            },
+          );
+        }
+      }
     }
   });
 
