@@ -20,10 +20,14 @@
     "format": "prettier --cache --log-level=error --write .",
     "format:check": "prettier --cache --log-level=error --check .",
     "clean": "pnpm -r --parallel run clean && rm -rf node_modules",
+    "changeset": "changeset",
+    "version-packages": "changeset version && pnpm install --lockfile-only && pnpm format",
+    "release": "changeset publish",
     "check": "pnpm format && pnpm typecheck && pnpm lint && pnpm knip && pnpm dup && pnpm test",
     "check:ci": "pnpm format:check && pnpm typecheck && pnpm lint:check && pnpm knip && pnpm dup && pnpm test"
   },
   "devDependencies": {
+    "@changesets/cli": "^3.1.0",
     "@commitlint/cli": "^20.5.0",
     "@commitlint/config-conventional": "^20.5.0",
     "@ianvs/prettier-plugin-sort-imports": "^4.4.2",

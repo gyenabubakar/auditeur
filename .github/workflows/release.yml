@@ -1,0 +1,56 @@
+# Opens a "Version Packages" PR while changesets are pending. When that PR is merged, it
+# stages the new versions on npm; a maintainer then approves them on npmjs.com with 2FA.
+#
+# Security: npm trusted publishing (OIDC), so no npm token is stored anywhere. npm checks
+# that the publish comes from this file in this repo, and only allows staging from it.
+# Actions are pinned to commit SHAs. Never interpolate untrusted input into `run:`.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Version or publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Checks
+        run: pnpm check:ci
+
+      - name: Version PR or publish
+        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        with:
+          version-script: pnpm version-packages
+          publish-script: pnpm release
+          pr-title: 'chore(repo): version packages'
+          commit-message: 'chore(repo): version packages'
