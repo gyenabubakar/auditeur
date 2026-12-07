@@ -502,6 +502,16 @@ describe('validation', () => {
     );
   }
 
+  it.each<[string, Record<string, unknown>]>([
+    ['the target id', { target: { id: 'mem\u00001' } }],
+    ['the affected user id', { affectedUser: { id: 'usr\u0000ada' } }],
+    ['the request id', { requestId: 'req\u00001' }],
+    ['the idempotency key', { idempotencyKey: 'key\u00001' }],
+    ['the tenant id', { tenantId: 'tenant\u0000acme' }],
+  ])('rejects the NUL character in %s, which no search column can hold', async (_name, input) => {
+    await expect(attempt(input)).rejects.toThrow(/NUL character/);
+  });
+
   it.each<[string, Record<string, unknown>, RegExp]>([
     [
       'a value the schema rejects',
@@ -940,6 +950,29 @@ describe('sealing and health', () => {
     await sealer.stop();
 
     expect(errors).toEqual([new Error('database is down')]);
+  });
+
+  it('seals the other tenants when one cannot be sealed, then reports it', async () => {
+    const t = await setup();
+    const broken = {
+      ...t.database,
+      seal(tenantId: string, options: { limit: number }) {
+        return tenantId === 'tenant_a'
+          ? Promise.reject(new Error('tenant_a is broken'))
+          : t.database.seal(tenantId, options);
+      },
+    };
+
+    const audit = createInstance({ database: broken, events: [], keys: t.keyStore }, true);
+
+    // tenant_a waits longest, so it comes first in every run.
+    await writeRoleChanges(t, ['tenant_a', 'tenant_b']);
+
+    const failure = await audit.seal().catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(AuditAdapterError);
+    expect((failure as Error).message).toMatch(/failed for 1 of 2 tenants.*1 entries/);
+    expect(await t.database.pendingTenants({ limit: 10 })).toEqual(['tenant_a']);
   });
 
   it('seals inline, inside the transaction that writes the entry', async () => {

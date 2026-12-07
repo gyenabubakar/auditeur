@@ -5,9 +5,11 @@ export class MemoryTx {
   state: 'open' | 'committed' | 'rolled back' = 'open';
   readonly rows: StoredEntry[] = [];
   readonly reserved: string[] = [];
-  /** Entries to seal when the transaction commits (inline sealing). */
-  readonly sealOnCommit: StoredEntry[] = [];
-  /** Undo steps for what the key store created in this transaction. */
+  /** Tenants whose chain head this transaction holds, as an inline writer does in Postgres. */
+  readonly heldTenants = new Set<string>();
+  /** Releases the held chain heads. Run when the transaction ends, either way. */
+  readonly releases: (() => void)[] = [];
+  /** Undo steps for what this transaction changed outside its rows: keys, chain heads. */
   readonly onRollback: (() => void)[] = [];
   readonly finished: Promise<void>;
   finish!: () => void;

@@ -6,6 +6,7 @@ import { postgresAdapter } from '~/adapter/postgres-adapter.ts';
 import { migrate } from '~/migrate.ts';
 import { namesFor } from '~/sql/names.ts';
 import { MIGRATIONS, rolesSql } from '~/sql/schema.ts';
+import type { PostgresAdapter } from '~/adapter/postgres-adapter.ts';
 import { connect } from './connect.ts';
 import type { Connection } from './connect.ts';
 
@@ -106,7 +107,9 @@ function program(io: Io, exit: Exit): Command {
     .option('--interval <ms>', 'with --watch: the wait when nothing is left', wholeNumber, 1000)
     .option('--limit <n>', 'the most entries per tenant per run', wholeNumber, 1000)
     .option('--tenant <id>', 'seal this tenant only')
-    .action((options: SealOptions) => withConnection(options, io, (db) => seal(options, db, io)));
+    .action(async (options: SealOptions) => {
+      exit.code = await withConnection(options, io, (db) => seal(options, db, io));
+    });
 
   databaseCommand(
     cli,
@@ -223,7 +226,8 @@ Next, with drizzle-kit:
   1. Export the tables from your schema:  export * from '@auditeur/postgres/drizzle/schema';
   2. npx drizzle-kit generate
   3. npx drizzle-kit generate --custom --name=auditeur-triggers
-     and paste ${files[0]!.name} into the file it creates
+     and put the SQL written above in the migration.sql it creates
+     (or run this again with --out set to that migration.sql)
   4. npx drizzle-kit migrate
 `);
   }
@@ -269,40 +273,70 @@ async function migrateCommand(options: MigrateOptions, db: Connection, io: Io): 
   );
 }
 
-async function seal(options: SealOptions, db: Connection, io: Io): Promise<void> {
+interface SealPass {
+  sealed: number;
+  failed: number;
+  more: boolean;
+}
+
+/** Seals every pending tenant once. A tenant that fails is reported, and the rest go on. */
+async function sealPass(adapter: PostgresAdapter<unknown>, options: SealOptions, io: Io) {
+  const tenants =
+    options.tenant === undefined
+      ? await adapter.pendingTenants({ limit: options.limit })
+      : [options.tenant];
+  const pass: SealPass = { sealed: 0, failed: 0, more: tenants.length === options.limit };
+
+  for (const tenantId of tenants) {
+    try {
+      const result = await adapter.seal(tenantId, { limit: options.limit });
+
+      pass.sealed += result.sealed;
+      pass.more ||= result.sealed === options.limit;
+    } catch (error) {
+      pass.failed += 1;
+      io.err(`auditeur: sealing ${tenantId} failed: ${(error as Error).message}\n`);
+    }
+  }
+
+  return pass;
+}
+
+async function seal(options: SealOptions, db: Connection, io: Io): Promise<number> {
   const adapter = postgresAdapter(db.driver, adapterOptions(options));
   const watch = options.watch === true;
   const stopped = watch ? io.stopSignal() : new Promise<void>(() => undefined);
   let stop = false;
+  let failed = 0;
 
   void stopped.then(() => {
     stop = true;
   });
 
   do {
-    const tenants =
-      options.tenant === undefined
-        ? await adapter.pendingTenants({ limit: options.limit })
-        : [options.tenant];
-    let sealed = 0;
-    let more = tenants.length === options.limit;
+    const pass = await sealPass(adapter, options, io);
 
-    for (const tenantId of tenants) {
-      const result = await adapter.seal(tenantId, { limit: options.limit });
+    failed += pass.failed;
 
-      sealed += result.sealed;
-      more ||= result.sealed === options.limit;
+    if (pass.sealed > 0 || !watch) {
+      io.out(`Sealed ${pass.sealed} ${pass.sealed === 1 ? 'entry' : 'entries'}.\n`);
     }
 
-    if (sealed > 0 || !watch) io.out(`Sealed ${sealed} ${sealed === 1 ? 'entry' : 'entries'}.\n`);
+    if (watch && !pass.more && !stop) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
 
-    if (watch && !more && !stop) {
       await Promise.race([
         stopped,
-        new Promise((resolve) => setTimeout(resolve, options.interval)),
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, options.interval);
+        }),
       ]);
+      // A pending timer would keep the process alive after a stop signal.
+      clearTimeout(timer);
     }
   } while (watch && !stop);
+
+  return failed === 0 ? 0 : 1;
 }
 
 async function health(options: DatabaseOptions, db: Connection, io: Io): Promise<number> {

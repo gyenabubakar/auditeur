@@ -97,5 +97,29 @@ describe.skipIf(DATABASES.length === 0)('the CLI on Postgres', () => {
       expect(await watching).toBe(0);
       expect(cli.lines).toContain('Sealed 1 entry.');
     });
+
+    it('stops --watch at once on a stop signal, whatever the interval', async () => {
+      const db = await scratch(database, { binding: 'pg', placement: 'schema' });
+
+      open.push(db);
+
+      let stop!: () => void;
+      const stopped = new Promise<void>((resolve) => {
+        stop = resolve;
+      });
+      const watching = run(
+        ['seal', '--schema', db.schema, '--watch', '--interval', '600000'],
+        io(db, stopped),
+      );
+
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      const start = performance.now();
+
+      stop();
+
+      expect(await watching).toBe(0);
+      expect(performance.now() - start).toBeLessThan(1000);
+    });
   });
 });

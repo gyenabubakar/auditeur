@@ -13,6 +13,12 @@ interface NamedKey {
   name: string;
 }
 
+interface NamedEntry {
+  key: Promise<DataKey>;
+  /** The memory transaction that created it, or `null` when made outside one. */
+  tx: MemoryTx | null;
+}
+
 interface StoredKey {
   tenantId: string;
   kid: string;
@@ -35,7 +41,7 @@ const KID_PREFIX: Record<KeyScope, string> = {
  */
 export function memoryKeyStore(kek: KeyEncryptionKey): KeyStore<unknown> {
   const keys = new Map<string, StoredKey>();
-  const named = new Map<string, Promise<DataKey>>();
+  const named = new Map<string, NamedEntry>();
   const unwrapped = new Map<string, Promise<DataKey | null>>();
 
   async function create(tx: unknown, tenantId: string, scope: KeyScope): Promise<DataKey> {
@@ -55,25 +61,32 @@ export function memoryKeyStore(kek: KeyEncryptionKey): KeyStore<unknown> {
     return { kid, key: created.key };
   }
 
-  function getOrCreate(tx: unknown, wanted: NamedKey): Promise<DataKey> {
+  async function getOrCreate(tx: unknown, wanted: NamedKey): Promise<DataKey> {
     const id = `${wanted.tenantId}\u0000${wanted.scope}\u0000${wanted.name}`;
-    let key = named.get(id);
+    const own = tx instanceof MemoryTx ? tx : null;
 
-    if (key === undefined) {
-      const fresh = create(tx, wanted.tenantId, wanted.scope);
+    for (;;) {
+      const found = named.get(id);
 
-      key = fresh;
-      named.set(id, fresh);
-      fresh.catch(() => named.delete(id));
+      if (found === undefined) break;
 
-      if (tx instanceof MemoryTx) {
-        tx.onRollback.push(() => {
-          if (named.get(id) === fresh) named.delete(id);
-        });
-      }
+      if (found.tx === null || found.tx === own || found.tx.state === 'committed') return found.key;
+
+      // Created by a transaction still open: wait for it, as Postgres makes a second
+      // creator wait on the unique index. If it rolls back, its key is gone.
+      await found.tx.finished;
     }
 
-    return key;
+    const fresh: NamedEntry = { key: create(own, wanted.tenantId, wanted.scope), tx: own };
+
+    named.set(id, fresh);
+    fresh.key.catch(() => named.delete(id));
+
+    own?.onRollback.push(() => {
+      if (named.get(id) === fresh) named.delete(id);
+    });
+
+    return fresh.key;
   }
 
   return {
@@ -121,8 +134,10 @@ export function memoryKeyStore(kek: KeyEncryptionKey): KeyStore<unknown> {
         unwrapped.delete(storeKey(tenantId, kid));
       }
 
-      for (const [id, key] of named) {
-        if (id.startsWith(`${tenantId}\u0000`) && kids.includes((await key).kid)) named.delete(id);
+      for (const [id, entry] of named) {
+        if (id.startsWith(`${tenantId}\u0000`) && kids.includes((await entry.key).kid)) {
+          named.delete(id);
+        }
       }
     },
   };

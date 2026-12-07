@@ -1,5 +1,6 @@
 import { namesFor } from './sql/names.ts';
 import { MIGRATE } from './sql/query-files.ts';
+import { statements } from './sql/render.ts';
 import { MIGRATIONS } from './sql/schema.ts';
 import type { PostgresDriver } from './executor.ts';
 import type { SchemaOptions } from './sql/schema.ts';
@@ -44,8 +45,10 @@ export function migrate(
     const pending = MIGRATIONS.filter((migration) => migration.version > from);
 
     for (const migration of pending) {
-      await exec.query(migration.tables(names, options), []);
-      await exec.query(migration.extras(names, options), []);
+      const sql = `${migration.tables(names, options)}\n${migration.extras(names, options)}`;
+
+      for (const statement of statements(sql)) await exec.query(statement, []);
+
       await exec.query(MIGRATE(names, 'set_version'), [String(migration.version)]);
     }
 

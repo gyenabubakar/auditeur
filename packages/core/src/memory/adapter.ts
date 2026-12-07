@@ -52,8 +52,27 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
   const byIdempotencyKey = new Map<string, StoredEntry>();
   const reservations = new Map<string, Reservation>();
   const heads = new Map<string, ChainHead>();
+  // Each tenant's chain head lock: the end of the queue of those holding or waiting for it.
+  const headLocks = new Map<string, Promise<void>>();
 
-  const sealLocks = new Map<string, Promise<unknown>>();
+  /** Waits for the tenant's chain head, then holds it until the returned release is called. */
+  async function lockHead(tenantId: string): Promise<() => void> {
+    const previous = headLocks.get(tenantId) ?? Promise.resolve();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => held);
+
+    headLocks.set(tenantId, tail);
+    await previous;
+
+    return () => {
+      release();
+
+      if (headLocks.get(tenantId) === tail) headLocks.delete(tenantId);
+    };
+  }
 
   function finish(tx: MemoryTx, state: 'committed' | 'rolled back'): void {
     if (tx.state !== 'open') throw new AuditAdapterError(`The transaction is already ${tx.state}`);
@@ -67,13 +86,41 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
         }
       }
     } else {
-      for (const undo of tx.onRollback) undo();
+      for (const undo of tx.onRollback.reverse()) undo();
     }
 
     for (const key of tx.reserved) reservations.delete(key);
 
     tx.state = state;
+
+    for (const release of tx.releases) release();
+
     tx.finish();
+  }
+
+  /**
+   * Seals the transaction's new entries before it commits, holding each tenant's head until it
+   * ends, as Postgres does. A rollback puts the heads back.
+   */
+  async function sealInline(tx: MemoryTx, rows: StoredEntry[]): Promise<void> {
+    for (const tenantId of [...new Set(rows.map((row) => row.tenantId))].sort()) {
+      if (!tx.heldTenants.has(tenantId)) {
+        tx.releases.push(await lockHead(tenantId));
+        tx.heldTenants.add(tenantId);
+
+        const before = heads.get(tenantId);
+
+        tx.onRollback.push(() => {
+          if (before === undefined) heads.delete(tenantId);
+          else heads.set(tenantId, before);
+        });
+      }
+
+      await sealTenant(
+        tenantId,
+        rows.filter((row) => row.tenantId === tenantId),
+      );
+    }
   }
 
   async function insertOne(tx: MemoryTx, row: NewEntry): Promise<InsertResult> {
@@ -161,20 +208,6 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
     return { sealed: pending.length, lastSequence: head?.sequence ?? null };
   }
 
-  /** Waits for the tenant's lock, as a writer sealing inline waits for the chain head. */
-  function sealLocked(tenantId: string, pick: () => StoredEntry[]): Promise<SealResult> {
-    const previous = sealLocks.get(tenantId) ?? Promise.resolve();
-    const run = previous.then(() => sealTenant(tenantId, pick()));
-    const settled = run.catch(() => undefined);
-
-    sealLocks.set(tenantId, settled);
-    void settled.then(() => {
-      if (sealLocks.get(tenantId) === settled) sealLocks.delete(tenantId);
-    });
-
-    return run;
-  }
-
   const adapter: MemoryAdapter = {
     capabilities: { transactions: 'interactive', sealing: 'both', maxBatch: null },
 
@@ -191,12 +224,6 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
       }
 
       finish(tx, 'committed');
-
-      for (const tenantId of new Set(tx.sealOnCommit.map((entry) => entry.tenantId))) {
-        await sealLocked(tenantId, () =>
-          tx.sealOnCommit.filter((entry) => entry.tenantId === tenantId),
-        );
-      }
 
       return result;
     },
@@ -219,9 +246,19 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
       const before = tx.rows.length;
       const results = await insertAll(tx, rows);
 
-      if (insertOptions?.seal === true) tx.sealOnCommit.push(...tx.rows.slice(before));
+      if (insertOptions?.seal !== true) return results;
 
-      return results;
+      const added = tx.rows.slice(before);
+
+      await sealInline(tx, added);
+
+      return results.map((result) => {
+        const row = result.inserted
+          ? added.find((entry) => entry.id === result.entry.id)
+          : undefined;
+
+        return row === undefined ? result : { ...result, entry: copy(row) };
+      });
     },
 
     entries: () => [...committed.values()].sort(byPosition).map(copy),
@@ -252,12 +289,18 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
     },
 
     async seal(tenantId, sealOptions: SealOptions) {
-      // Another sealer holds the tenant: skip it, as Postgres does with `skip locked`.
-      if (sealLocks.has(tenantId)) {
+      // A sealer or an inline writer holds the head: skip it, as Postgres does with `skip locked`.
+      if (headLocks.has(tenantId)) {
         return { sealed: 0, lastSequence: heads.get(tenantId)?.sequence ?? null };
       }
 
-      return sealLocked(tenantId, () => pendingOf(tenantId).slice(0, sealOptions.limit));
+      const release = await lockHead(tenantId);
+
+      try {
+        return await sealTenant(tenantId, pendingOf(tenantId).slice(0, sealOptions.limit));
+      } finally {
+        release();
+      }
     },
 
     async pendingTenants(sealOptions) {

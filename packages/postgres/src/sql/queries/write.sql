@@ -4,6 +4,8 @@
 -- Writes entries, their idempotency claims, subject refs and directory rows, and (unless
 -- sealing inline) their place in the sealer's queue, in one statement. A repeated
 -- idempotency key never raises: its claim does nothing, and its entry is left out.
+-- Rows another transaction may insert too (claims, directory rows) go in a fixed order, so
+-- two transactions cannot deadlock on them.
 -- $1: the rows, as a JSON list.
 with input as (
   select x.*, date_trunc('milliseconds', clock_timestamp()) as ts
@@ -18,7 +20,7 @@ claimed as (
   insert into {{idempotency}} (tenant_id, idempotency_key, event_id, recorded_at)
   select tenant_id, idempotency_key, id, ts from input
   where idempotency_key is not null
-  order by ord
+  order by tenant_id, idempotency_key
   on conflict do nothing
   returning tenant_id, event_id
 ),
@@ -49,6 +51,7 @@ directory as (
   insert into {{subjects}} (tenant_id, subject_id, email_hmac)
   select c.tenant_id, d.subject_id, decode(d.email_hmac, 'hex')
   from chosen c, json_to_recordset(c.directory) as d(subject_id text, email_hmac text)
+  order by c.tenant_id, d.subject_id, d.email_hmac
   on conflict do nothing
 ){{queue}}
 select ord::text as ord,

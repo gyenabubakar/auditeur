@@ -446,6 +446,47 @@ export function describeAdapterConformance<Tx>(name: string, factory: HarnessFac
         await expectValidChain(h.adapter, tenantId);
       }));
 
+    it('returns the seals of entries sealed inline, and holds the heads until commit', () =>
+      withHarness(async (h) => {
+        if (h.adapter.capabilities.sealing === 'deferred') return;
+
+        const first = [await row({ tenantId: 'tenant_x' }), await row({ tenantId: 'tenant_y' })];
+        const rows = [await row({ tenantId: 'tenant_x' }), await row({ tenantId: 'tenant_y' })];
+
+        await h.adapter.insert(null, first, { seal: true });
+        await h.transaction(async (tx) => {
+          const results = await h.adapter.insert(tx, rows, { seal: true });
+
+          expect(results.map((result) => result.entry.seal?.sequence)).toEqual([2, 2]);
+
+          // The writer holds both heads until it commits: a sealer skips those tenants.
+          expect(await h.adapter.seal('tenant_y', { limit: 10 })).toMatchObject({ sealed: 0 });
+        });
+
+        const stored = await h.adapter.getById('tenant_y', rows[1]!.id);
+
+        expect(stored!.seal).toMatchObject({ sequence: 2 });
+        await expectValidChain(h.adapter, 'tenant_x');
+        await expectValidChain(h.adapter, 'tenant_y');
+      }));
+
+    it('undoes inline seals when the transaction rolls back', () =>
+      withHarness(async (h) => {
+        if (h.adapter.capabilities.sealing === 'deferred') return;
+
+        const tenantId = 'tenant_inline_rollback';
+
+        await rolledBack(h, async (tx) =>
+          h.adapter.insert(tx, [await row({ tenantId })], { seal: true }),
+        );
+        await h.transaction(async (tx) =>
+          h.adapter.insert(tx, [await row({ tenantId })], { seal: true }),
+        );
+
+        await expectValidChain(h.adapter, tenantId);
+        expect(await h.adapter.scan(tenantId, { limit: 10 })).toHaveLength(1);
+      }));
+
     it('keeps one key per subject and a new key per entry, until a key is destroyed', () =>
       withHarness(async (h) => {
         const keys = await keyStoreOf(h.adapter);

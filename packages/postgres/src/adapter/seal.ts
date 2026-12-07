@@ -87,17 +87,15 @@ export async function appendSeals(
  * if another sealer or an inline writer holds its head.
  */
 export async function sealPending(ctx: Ctx, tenantId: string, limit: number): Promise<SealResult> {
-  await ctx.exec.query(SEAL(ctx.n, 'create_head'), [tenantId]);
+  const locked = await tryLockHead(ctx, tenantId);
 
-  const [locked] = await ctx.exec.query(SEAL(ctx.n, 'try_lock_head'), [tenantId]);
-
-  if (locked === undefined) {
+  if (locked === 'busy') {
     const [current] = await ctx.exec.query(SEAL(ctx.n, 'head_sequence'), [tenantId]);
 
     return { sealed: 0, lastSequence: lastSequence(Number(current?.sequence ?? 0)) };
   }
 
-  const head = { sequence: Number(locked.sequence), hash: locked.hash ?? null };
+  const head = locked;
   const pending = await ctx.exec.query(SEAL(ctx.n, 'queued'), [tenantId, String(limit)]);
 
   if (pending.length === 0) return { sealed: 0, lastSequence: lastSequence(head.sequence) };
@@ -111,6 +109,29 @@ export async function sealPending(ctx: Ctx, tenantId: string, limit: number): Pr
   await appendSeals(ctx, tenantId, { head, entries, queued: true });
 
   return { sealed: entries.length, lastSequence: head.sequence + entries.length };
+}
+
+/**
+ * Locks the head without waiting. A head that exists but is not free is held by another
+ * sealer or an inline writer. Only a tenant with no head yet gets one created, and that insert
+ * can wait only on an inline writer creating the same first head.
+ */
+async function tryLockHead(ctx: Ctx, tenantId: string): Promise<Head | 'busy'> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const [locked] = await ctx.exec.query(SEAL(ctx.n, 'try_lock_head'), [tenantId]);
+
+    if (locked !== undefined) {
+      return { sequence: Number(locked.sequence), hash: locked.hash ?? null };
+    }
+
+    const [exists] = await ctx.exec.query(SEAL(ctx.n, 'head_sequence'), [tenantId]);
+
+    if (exists !== undefined) return 'busy';
+
+    await ctx.exec.query(SEAL(ctx.n, 'create_head'), [tenantId]);
+  }
+
+  return 'busy';
 }
 
 function lastSequence(sequence: number): number | null {

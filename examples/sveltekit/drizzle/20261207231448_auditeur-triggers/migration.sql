@@ -6,15 +6,19 @@ begin
   raise exception 'auditeur: % on % is not allowed, audit tables are insert-only', tg_op, tg_table_name;
 end;
 $$;
-
+--> statement-breakpoint
 create trigger auditeur_insert_only before update or delete on auditeur_events
   for each row execute function auditeur_refuse_change();
+--> statement-breakpoint
 create trigger auditeur_no_truncate before truncate on auditeur_events
   for each statement execute function auditeur_refuse_change();
+--> statement-breakpoint
 create trigger auditeur_insert_only before update or delete on auditeur_seals
   for each row execute function auditeur_refuse_change();
+--> statement-breakpoint
 create trigger auditeur_no_truncate before truncate on auditeur_seals
   for each statement execute function auditeur_refuse_change();
+--> statement-breakpoint
 
 insert into auditeur_meta (key, value) values
   ('schema_version', '1'),

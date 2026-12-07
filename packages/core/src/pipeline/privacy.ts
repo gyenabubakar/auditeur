@@ -1,5 +1,5 @@
 import { encryptValue, fingerprint } from '~/crypto.ts';
-import { getAt, setAt, wellFormed } from '~/data.ts';
+import { getAt, identifier, setAt, wellFormed } from '~/data.ts';
 import { jsonPointer } from '~/events/index.ts';
 import type { DataKey, KeySet, SubjectRef } from '~/adapter.ts';
 import type { Json } from '~/canonicalize.ts';
@@ -143,7 +143,7 @@ function subjectOf(subject: PiiSubject, args: TargetsRequest, owner: string | nu
 
   if (typeof id !== 'string' || id === '') missing('A pii() subject function must return an id');
 
-  return wellFormed(id, 'the pii() subject id');
+  return identifier(id, 'the pii() subject id');
 }
 
 function userTargets(base: string[], user: UserSnapshot): Target[] {

@@ -215,4 +215,35 @@ describe('memoryKeyStore', () => {
     expect(await store.getKey('t', created.kid)).toBeNull();
     expect((await subjectKey(store as KeyStore<unknown>, 't', 'usr_1')).kid).not.toBe(created.kid);
   });
+
+  it('makes a second transaction wait for a key another one is creating, as Postgres does', async () => {
+    const database = memoryAdapter();
+    const store = database.keyStore(await importKek(generateKek()));
+    const request = { subjects: ['usr_1'], tenant: [], entry: false };
+    let created!: () => void;
+    const first = new Promise<void>((resolve) => {
+      created = resolve;
+    });
+
+    const rolledBack = database
+      .transaction(async (tx) => {
+        await store.keysFor(tx, 't', request);
+        created();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        throw new Error('roll back');
+      })
+      .catch(() => undefined);
+    const second = first.then(() =>
+      database.transaction(async (tx) =>
+        (await store.keysFor(tx, 't', request)).subjects.get('usr_1')!,
+      ),
+    );
+
+    await rolledBack;
+
+    const kept = await second;
+
+    // The second transaction got a key of its own, which outlives the first one's rollback.
+    expect(await store.getKey('t', kept.kid)).not.toBeNull();
+  });
 });

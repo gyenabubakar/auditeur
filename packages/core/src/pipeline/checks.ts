@@ -1,4 +1,4 @@
-import { isPlainObject, wellFormed } from '~/data.ts';
+import { identifier, isPlainObject, wellFormed } from '~/data.ts';
 import { AuditValidationError } from '~/errors.ts';
 
 export function missing(message: string): never {
@@ -13,7 +13,7 @@ export function refOf(value: unknown, where: string): Ref {
     missing(`${where} must be an object with a non-empty id`);
   }
 
-  wellFormed(value.id, `${where}.id`);
+  identifier(value.id, `${where}.id`);
 
   for (const key of ['email', 'name', 'prefix']) optionalText(value[key], `${where}.${key}`);
 

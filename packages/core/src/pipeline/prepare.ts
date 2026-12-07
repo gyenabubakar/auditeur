@@ -1,4 +1,4 @@
-import { callerObject, isPlainObject, setOwn, wellFormed } from '~/data.ts';
+import { callerObject, identifier, isPlainObject, setOwn, wellFormed } from '~/data.ts';
 import { diff } from '~/diff.ts';
 import { AuditTenantError, AuditValidationError } from '~/errors.ts';
 import { declaredKeys, hidePrivateIssues, issueKeys, validate } from '~/schema.ts';
@@ -72,7 +72,7 @@ function tenantOf(value: unknown): string {
     );
   }
 
-  return wellFormed(value, 'tenantId');
+  return identifier(value, 'tenantId');
 }
 
 function reasonOf(value: unknown): string {
@@ -273,7 +273,8 @@ function optionalString(value: unknown, where: string): string | null {
 
   if (typeof value !== 'string' || value === '') missing(`${where} must be a non-empty string`);
 
-  return wellFormed(value, where);
+  // Kept in search columns: requestId and idempotencyKey.
+  return identifier(value, where);
 }
 
 function optionalObject<T>(value: unknown, where: string): T | null {

@@ -34,6 +34,19 @@ export function render(template: string, values: Record<string, string>): string
   });
 }
 
+/**
+ * Splits a migration into its statements, at the `--> statement-breakpoint` lines, so a driver
+ * that runs one statement per call (Drizzle's own) can apply it. Parts with only comments go.
+ */
+export function statements(sql: string): string[] {
+  return sql
+    .split(/^-->\s*statement-breakpoint\s*$/m)
+    .map((part) => part.trim())
+    .filter((part) =>
+      part.split('\n').some((line) => line.trim() !== '' && !line.trim().startsWith('--')),
+    );
+}
+
 /** Renders one named query of a file, for one set of table names. */
 export type Queries = (n: Names, name: string, values?: Record<string, string>) => string;
 

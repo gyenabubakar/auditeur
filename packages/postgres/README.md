@@ -22,11 +22,11 @@ await db.transaction(async (tx) => {
 });
 ```
 
-- [Setting up Postgres](../../docs/postgres/setup.md)
-- [The write path](../../docs/postgres/write-path.md)
-- [Running the sealer](../../docs/postgres/sealer.md)
-- [Hardening with roles](../../docs/postgres/roles.md)
-- [Backups and crypto-shredding](../../docs/postgres/backups.md)
-- [Performance](../../docs/postgres/performance.md)
+- [Setting up Postgres](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/setup.md)
+- [The write path](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/write-path.md)
+- [Running the sealer](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/sealer.md)
+- [Hardening with roles](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/roles.md)
+- [Backups and crypto-shredding](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/backups.md)
+- [Performance](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/performance.md)
 
 Postgres 15 to 18, through `pg` or Drizzle's own driver (`drizzle-orm/postgres`).

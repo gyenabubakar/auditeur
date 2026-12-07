@@ -1,5 +1,7 @@
 -- Auditeur schema version 1: tables and indexes.
 -- The body is the truth; the other columns of auditeur_events are copies used for searching.
+-- `--> statement-breakpoint` ends each statement, as drizzle-kit marks them, so a driver that
+-- runs one statement at a time can run this file.
 
 create table {{events}} (
   tenant_id        text        not null,
@@ -22,15 +24,25 @@ create table {{events}} (
   idempotency_key  text,
   constraint auditeur_events_pkey primary key (tenant_id, recorded_at, id)
 ){{partition_by}};
+--> statement-breakpoint
 create {{unique}}index auditeur_events_id on {{events}} (tenant_id, id);
+--> statement-breakpoint
 create index auditeur_events_time on {{events}} (tenant_id, (coalesce(occurred_at, recorded_at)) desc, id desc);
+--> statement-breakpoint
 create index auditeur_events_action on {{events}} (tenant_id, action text_pattern_ops);
+--> statement-breakpoint
 create index auditeur_events_actor on {{events}} (tenant_id, actor_id) where actor_id is not null;
+--> statement-breakpoint
 create index auditeur_events_affected_user on {{events}} (tenant_id, affected_user_id) where affected_user_id is not null;
+--> statement-breakpoint
 create index auditeur_events_target on {{events}} (tenant_id, target_type, target_id) where target_type is not null;
+--> statement-breakpoint
 create index auditeur_events_target_id on {{events}} (tenant_id, target_id) where target_id is not null;
+--> statement-breakpoint
 create index auditeur_events_request on {{events}} (tenant_id, request_id) where request_id is not null;
+--> statement-breakpoint
 create index auditeur_events_changed_fields on {{events}} using gin (changed_fields);
+--> statement-breakpoint
 
 -- The sealer's queue: written with each entry, deleted when the entry is sealed.
 create table {{pending}} (
@@ -39,7 +51,9 @@ create table {{pending}} (
   recorded_at timestamptz not null,
   constraint auditeur_pending_pkey primary key (tenant_id, id)
 );
+--> statement-breakpoint
 create index auditeur_pending_order on {{pending}} (tenant_id, recorded_at, id);
+--> statement-breakpoint
 
 -- One row per sealed entry. The primary key makes a fork in the chain impossible.
 create table {{seals}} (
@@ -53,6 +67,7 @@ create table {{seals}} (
   constraint auditeur_seals_event unique (tenant_id, event_id),
   constraint auditeur_seals_link check (sequence >= 1 and (sequence = 1) = (prev_hash is null))
 );
+--> statement-breakpoint
 
 -- One row per tenant: the last seal, and the lock sealers take.
 create table {{heads}} (
@@ -62,6 +77,7 @@ create table {{heads}} (
   constraint auditeur_chain_heads_pkey primary key (tenant_id),
   constraint auditeur_chain_heads_hash check ((sequence = 0) = (hash is null))
 );
+--> statement-breakpoint
 
 -- Data keys, wrapped with the KEK. Destroying a key (erasure) sets wrapped to null.
 create table {{keys}} (
@@ -78,8 +94,11 @@ create table {{keys}} (
   constraint auditeur_keys_subject check ((scope = 'subject') = (subject_id is not null)),
   constraint auditeur_keys_destroyed check ((wrapped is null) = (destroyed_at is not null))
 );
+--> statement-breakpoint
 create unique index auditeur_keys_one_per_subject on {{keys}} (tenant_id, subject_id) where scope = 'subject' and destroyed_at is null;
+--> statement-breakpoint
 create unique index auditeur_keys_one_per_tenant on {{keys}} (tenant_id, scope) where scope in ('secret-hmac', 'index') and destroyed_at is null;
+--> statement-breakpoint
 
 -- Finds a person by email without storing the email: HMAC(tenant index key, normalized email).
 create table {{subjects}} (
@@ -88,7 +107,9 @@ create table {{subjects}} (
   email_hmac bytea not null,
   constraint auditeur_subjects_pkey primary key (tenant_id, subject_id, email_hmac)
 );
+--> statement-breakpoint
 create index auditeur_subjects_email on {{subjects}} (tenant_id, email_hmac);
+--> statement-breakpoint
 
 -- Every person an entry mentions, and how: for subject export and erasure.
 create table {{subject_refs}} (
@@ -98,6 +119,7 @@ create table {{subject_refs}} (
   role       text not null,
   constraint auditeur_subject_refs_pkey primary key (tenant_id, subject_id, event_id, role)
 );
+--> statement-breakpoint
 
 -- Idempotency keys, in their own table so they stay unique when entries are partitioned.
 create table {{idempotency}} (
@@ -107,6 +129,7 @@ create table {{idempotency}} (
   recorded_at     timestamptz not null,
   constraint auditeur_idempotency_pkey primary key (tenant_id, idempotency_key)
 );
+--> statement-breakpoint
 
 -- The schema version, and when logging started.
 create table {{meta}} (
@@ -114,3 +137,4 @@ create table {{meta}} (
   value text not null,
   constraint auditeur_meta_pkey primary key (key)
 );
+--> statement-breakpoint

@@ -70,8 +70,10 @@ npx auditeur migrate --url "$DATABASE_URL"
 ```
 
 Options for both: `--schema <name>` puts the tables in a Postgres schema, and
-`--partition monthly` partitions `auditeur_events` by month (plain SQL only; run
-`select auditeur_create_partitions();` monthly to create the coming months).
+`--partition monthly` partitions `auditeur_events` by month (plain SQL only). With partitions,
+run `select auditeur_create_partitions();` every month to create the coming months, or
+`select <schema>.auditeur_create_partitions();` when you used `--schema`. A month with no
+partition yet goes to a default partition, so writes never fail.
 
 ## 2. Create the instance
 

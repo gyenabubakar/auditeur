@@ -32,8 +32,11 @@ begin
   end loop;
 end;
 $$;
-
+--> statement-breakpoint
 create table {{events}}_default partition of {{events}} default;
+--> statement-breakpoint
 create trigger auditeur_no_truncate before truncate on {{events}}_default
   for each statement execute function {{refuse_change}}();
+--> statement-breakpoint
 select {{create_partitions}}();
+--> statement-breakpoint

@@ -12,6 +12,18 @@ export function wellFormed(value: string, where: string): string {
 }
 
 /**
+ * An id kept in a search column, such as a tenant or user id. Databases cannot store the NUL
+ * character in text (Postgres refuses it), so it is rejected here, before anything is written.
+ */
+export function identifier(value: string, where: string): string {
+  if (value.includes('\u0000')) {
+    throw new AuditValidationError(`${where} must not contain the NUL character (\\u0000)`);
+  }
+
+  return wellFormed(value, where);
+}
+
+/**
  * Checks caller data against spec section 3.3 and returns it as plain JSON: object members
  * set to `undefined` are removed, and anything else that is not JSON is rejected, never
  * converted. Object keys may not start with `$`, which is reserved for envelopes.

@@ -22,10 +22,12 @@ with entry_key as (
 
 -- name: create
 -- Creates keys. A key another transaction created first is left alone: that key wins.
+-- Inserted in a fixed order, so two transactions creating the same keys cannot deadlock.
 -- $1: tenant, $2: KEK id, $3: a JSON list of { kid, scope, subject, wrapped }.
 insert into {{keys}} (tenant_id, kid, scope, subject_id, kek_id, wrapped)
 select $1, x.kid, x.scope, x.subject, $2, decode(x.wrapped, 'base64')
 from json_to_recordset($3::json) as x(kid text, scope text, subject text, wrapped text)
+order by x.scope, x.subject
 on conflict do nothing
 returning kid, scope, subject_id, kek_id, encode(wrapped, 'base64') as wrapped
 

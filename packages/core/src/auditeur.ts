@@ -5,7 +5,13 @@ import { AuditAdapterError, AuditConfigError, AuditError, AuditValidationError }
 import { bindEvent } from './events/index.ts';
 import { build, prepare } from './pipeline/index.ts';
 import { ulid } from './ulid.ts';
-import type { AdapterCapabilities, DatabaseAdapter, InsertResult, KeyStore } from './adapter.ts';
+import type {
+  AdapterCapabilities,
+  DatabaseAdapter,
+  InsertResult,
+  KeyStore,
+  SealResult,
+} from './adapter.ts';
 import type { ContextStore } from './context.ts';
 import type {
   AuditContext,
@@ -317,15 +323,32 @@ export function createInstance<Tx>(
         ? await database.pendingTenants({ limit })
         : [runOptions.tenantId];
     const run: SealRun = { sealed: 0, tenants: 0, more: tenants.length === limit };
+    const failures: unknown[] = [];
 
+    // One tenant that cannot be sealed must not hold up the others: it is the longest
+    // waiting, so it would come first in every run.
     for (const tenantId of tenants) {
-      const result = await database.seal(tenantId, { limit });
+      let result: SealResult;
+
+      try {
+        result = await database.seal(tenantId, { limit });
+      } catch (error) {
+        failures.push(new AuditAdapterError(`Sealing ${tenantId} failed`, { cause: error }));
+        continue;
+      }
 
       run.sealed += result.sealed;
 
       if (result.sealed > 0) run.tenants += 1;
 
       if (result.sealed === limit) run.more = true;
+    }
+
+    if (failures.length > 0) {
+      throw new AuditAdapterError(
+        `Sealing failed for ${failures.length} of ${tenants.length} tenants; the others were sealed (${run.sealed} entries)`,
+        { cause: new AggregateError(failures) },
+      );
     }
 
     return run;

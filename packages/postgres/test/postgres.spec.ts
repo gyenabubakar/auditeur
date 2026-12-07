@@ -1,4 +1,4 @@
-import { AuditConfigError, auditeur, generateKek, sealHash } from 'auditeur';
+import { AuditConfigError, auditeur, generateKek, importKek, sealHash } from 'auditeur';
 import { afterEach, describe, expect, it } from 'vitest';
 import { postgresAdapter } from '~/adapter/postgres-adapter.ts';
 import { migrate } from '~/migrate.ts';
@@ -239,6 +239,45 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
       ).rows;
 
       expect(started.value).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    });
+
+    it.each([null, 'monthly'] as const)(
+      'migrates through the Drizzle driver too (partition: %s)',
+      async (partition) => {
+        const db = await fresh(database, { binding: 'drizzle', migrate: false });
+
+        expect(await migrate(db.driver, { schema: db.schema, partition })).toEqual({
+          from: 0,
+          to: 1,
+        });
+        expect((await postgresAdapter(db.driver, db.options).health()).problems).toEqual([]);
+      },
+    );
+
+    it('never deadlocks when two transactions create the same new keys in opposite orders', async () => {
+      const db = await fresh(database);
+      const keys = postgresAdapter(db.driver, db.options).keyStore(await importKek(KEK));
+      const failures: unknown[] = [];
+
+      for (let round = 0; round < 40; round++) {
+        const a = `usr_${round}_a`;
+        const b = `usr_${round}_b`;
+
+        await Promise.all(
+          [
+            [a, b],
+            [b, a],
+          ].map((subjects) =>
+            db
+              .transaction((tx) =>
+                keys.keysFor(tx, 't', { subjects, tenant: ['index'], entry: false }),
+              )
+              .catch((error: unknown) => failures.push(error)),
+          ),
+        );
+      }
+
+      expect(failures).toEqual([]);
     });
 
     it('puts entries in the month partition, not the default one, when partitioned', async () => {
