@@ -1,0 +1,101 @@
+{
+  "format": 1,
+  "keys": [
+    {
+      "kid": "sk_usr_zoe",
+      "kind": "aes-gcm",
+      "raw": "ERERERERERERERERERERERERERERERERERERERERERE"
+    },
+    {
+      "kid": "sk_usr_ada",
+      "kind": "aes-gcm",
+      "raw": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI"
+    },
+    {
+      "kid": "ek_entry",
+      "kind": "aes-gcm",
+      "raw": "MzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM"
+    },
+    {
+      "kid": "hk_tenant",
+      "kind": "hmac",
+      "raw": "REREREREREREREREREREREREREREREREREREREREREQ"
+    }
+  ],
+  "secrets": [
+    {
+      "path": "/changes/before/webhookUrl",
+      "value": "https://hooks.example.com/old"
+    },
+    {
+      "path": "/changes/after/webhookUrl",
+      "value": "https://hooks.example.com/new"
+    }
+  ],
+  "body": "{\"action\":\"member.profile_updated\",\"actor\":{\"type\":\"user\",\"user\":{\"email\":{\"$enc\":{\"alg\":\"A256GCM\",\"ct\":\"1IMM859UE-BSyk6oqS4EJcKHRzox_zFIWV8XDKDJHtmp\",\"iv\":\"bJfCNk08si8K6GVl\",\"kid\":\"sk_usr_zoe\",\"v\":1}},\"id\":\"usr_zoe\",\"name\":{\"$enc\":{\"alg\":\"A256GCM\",\"ct\":\"egBTndBxizIbM16cnK-Vq_vP4KJ1YQ\",\"iv\":\"dh1j-dKMvPSo4PfQ\",\"kid\":\"sk_usr_zoe\",\"v\":1}}}},\"affectedUser\":{\"email\":{\"$enc\":{\"alg\":\"A256GCM\",\"ct\":\"o3G2eLxA6xzucJBSxbabPQXPqbZ-Bkgvjwr1A3m9Q94r\",\"iv\":\"Ds__xT8HrSsRa_OD\",\"kid\":\"sk_usr_ada\",\"v\":1}},\"id\":\"usr_ada\",\"name\":{\"$enc\":{\"alg\":\"A256GCM\",\"ct\":\"zdrnzYyF0p3agdVW9Unehkgsx76ureDbau2PBS6d\",\"iv\":\"T0fpHmydnS0S90xU\",\"kid\":\"sk_usr_ada\",\"v\":1}}},\"batchId\":null,\"causedBy\":null,\"changes\":{\"after\":{\"displayName\":\"Ada L.\",\"webhookUrl\":{\"$secret\":{\"mask\":\"fingerprint\",\"v\":1,\"value\":\"2537aca8\"}}},\"before\":{\"displayName\":\"Ada\",\"webhookUrl\":{\"$secret\":{\"mask\":\"fingerprint\",\"v\":1,\"value\":\"755fb459\"}}},\"fields\":[\"displayName\",\"webhookUrl\"]},\"denialReason\":null,\"eventVersion\":1,\"format\":1,\"id\":\"01M995YN68A8CAXEG1DWHYE7C8\",\"idempotencyKey\":null,\"metadata\":{\"contactEmail\":{\"$enc\":{\"alg\":\"A256GCM\",\"ct\":\"kM-vGO8okWACA0mekQsqObwDK56aURWB8Rf8pNMthS5b7Udutw\",\"iv\":\"1ScnfweEsL-q6bFQ\",\"kid\":\"sk_usr_ada\",\"v\":1}},\"größe\":1.5,\"note\":{\"$enc\":{\"alg\":\"A256GCM\",\"ct\":\"xsCnoqPFWzRMpRFDd7pt7x-kc6W9zjYoaYnb36WN8k7VAV_mSgNG4HOq\",\"iv\":\"ZYGjMKns17nKyrrN\",\"kid\":\"ek_entry\",\"v\":1}}},\"occurredAt\":null,\"origin\":{\"country\":\"GH\",\"ip\":{\"$enc\":{\"alg\":\"A256GCM\",\"ct\":\"QTRm1C7g-b7mdwATurjtile2WmxbVUxGVr3nQvQ\",\"iv\":\"x6shR35P_4u_bAAP\",\"kid\":\"sk_usr_zoe\",\"v\":1}},\"userAgent\":{\"$enc\":{\"alg\":\"A256GCM\",\"ct\":\"L7A0g1h_plDTirpJ0jVAP2wImSdlyLMKq4A8bGI\",\"iv\":\"nLM3rFCMdftQ3lIH\",\"kid\":\"sk_usr_zoe\",\"v\":1}}},\"outcome\":\"allowed\",\"requestId\":\"req_7\",\"source\":\"internal\",\"target\":{\"id\":\"mem_1\",\"name\":\"Ada\",\"type\":\"member\"},\"tenantId\":\"tenant_acme\"}",
+  "bodyHash": "6d25a2f55ea95f2afd75cb412b3b16b015d18a24a8f6c201a24a66ee103a583e",
+  "decoded": {
+    "action": "member.profile_updated",
+    "actor": {
+      "type": "user",
+      "user": {
+        "email": "zoe@example.com",
+        "id": "usr_zoe",
+        "name": "Zoë"
+      }
+    },
+    "affectedUser": {
+      "email": "ada@example.com",
+      "id": "usr_ada",
+      "name": "Ada Lovelace"
+    },
+    "batchId": null,
+    "causedBy": null,
+    "changes": {
+      "after": {
+        "displayName": "Ada L.",
+        "webhookUrl": {
+          "$secret": {
+            "mask": "fingerprint",
+            "v": 1,
+            "value": "2537aca8"
+          }
+        }
+      },
+      "before": {
+        "displayName": "Ada",
+        "webhookUrl": {
+          "$secret": {
+            "mask": "fingerprint",
+            "v": 1,
+            "value": "755fb459"
+          }
+        }
+      },
+      "fields": ["displayName", "webhookUrl"]
+    },
+    "denialReason": null,
+    "eventVersion": 1,
+    "id": "01M995YN68A8CAXEG1DWHYE7C8",
+    "idempotencyKey": null,
+    "metadata": {
+      "contactEmail": "ada@private.example",
+      "größe": 1.5,
+      "note": "Asked to update her name"
+    },
+    "origin": {
+      "country": "GH",
+      "ip": "203.0.113.9",
+      "userAgent": "Firefox/140"
+    },
+    "outcome": "allowed",
+    "requestId": "req_7",
+    "source": "internal",
+    "target": {
+      "id": "mem_1",
+      "name": "Ada",
+      "type": "member"
+    },
+    "tenantId": "tenant_acme"
+  }
+}

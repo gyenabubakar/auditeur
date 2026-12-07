@@ -1,0 +1,863 @@
+import * as v from 'valibot';
+import { describe, expect, it, vi } from 'vitest';
+import * as z from 'zod';
+import {
+  ALL_EVENTS,
+  ApiKeyCreated,
+  InvoicePaid,
+  LoginFailed,
+  MemberRoleUpdated,
+  MonitorPaused,
+  NotifierUpdated,
+  SupportNoteAdded,
+} from './_test/events.ts';
+import { auditeur, createInstance } from './auditeur.ts';
+import { canonicalize } from './canonicalize.ts';
+import { generateKek, importKek } from './crypto.ts';
+import { decodeEntry } from './decode.ts';
+import { diff } from './diff.ts';
+import {
+  AuditAdapterError,
+  AuditConfigError,
+  AuditTenantError,
+  AuditValidationError,
+} from './errors.ts';
+import { defineEvent, pii, secret } from './events/index.ts';
+import { memoryAdapter } from './memory/adapter.ts';
+import { memoryKeyStore } from './memory/key-store.ts';
+import { sha256Hex } from './seal-hash.ts';
+import type { AuditeurOptions } from './auditeur.ts';
+import type { MemoryTx } from './memory/adapter.ts';
+
+const TENANT = 'tenant_acme';
+const ZOE = { id: 'usr_zoe', email: 'zoe@example.com', name: 'Zoë' };
+
+async function setup(extra: Partial<AuditeurOptions<MemoryTx>> = {}) {
+  const kek = generateKek();
+  const database = memoryAdapter();
+  const keyStore = memoryKeyStore(await importKek(kek));
+  const audit = createInstance({ database, events: ALL_EVENTS, keys: keyStore, ...extra }, true);
+  const context = { tenantId: TENANT, actor: { type: 'user' as const, user: ZOE } };
+
+  async function stored() {
+    return database.scan(TENANT, { limit: 100 });
+  }
+
+  async function decoded() {
+    return Promise.all((await stored()).map((entry) => decodeEntry(entry, keyStore)));
+  }
+
+  return { audit, database, keyStore, context, stored, decoded };
+}
+
+function roleChange(tx: MemoryTx) {
+  return {
+    tx,
+    target: { id: 'mem_1', name: 'Ada' },
+    affectedUser: { id: 'usr_ada', email: 'ada@example.com', name: 'Ada' },
+    changes: diff({ role: 'viewer' as const }, { role: 'admin' as const }),
+    metadata: { ticket: 'SUP-123' },
+  };
+}
+
+describe('writing in the app transaction', () => {
+  it('commits with the transaction', async () => {
+    const t = await setup();
+    const entry = await t.audit.context.run(t.context, () =>
+      t.database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx))),
+    );
+
+    expect(entry).toMatchObject({
+      tenantId: TENANT,
+      action: 'member.role_updated',
+      eventVersion: 1,
+      source: 'internal',
+      outcome: 'allowed',
+      actor: { type: 'user', user: ZOE },
+      target: { type: 'member', id: 'mem_1', name: 'Ada' },
+      changes: { fields: ['role'], before: { role: 'viewer' }, after: { role: 'admin' } },
+      metadata: { ticket: 'SUP-123' },
+      seal: null,
+    });
+    expect(entry.occurredAt).toBe(entry.recordedAt);
+    expect(await t.decoded()).toEqual([entry]);
+  });
+
+  it('leaves nothing behind when the transaction rolls back', async () => {
+    const t = await setup();
+
+    await expect(
+      t.audit.context.run(t.context, () =>
+        t.database.transaction(async (tx) => {
+          await MemberRoleUpdated.log(roleChange(tx));
+          throw new Error('the business write failed');
+        }),
+      ),
+    ).rejects.toThrow('the business write failed');
+
+    expect(await t.stored()).toEqual([]);
+  });
+
+  it('refuses to log without tx', async () => {
+    const t = await setup();
+    const input = { ...roleChange(null as never), tx: undefined };
+
+    await expect(
+      t.audit.context.run(t.context, () => MemberRoleUpdated.log(input as never)),
+    ).rejects.toThrow(/needs tx/);
+  });
+
+  it('commits a denial even when the transaction rolls back', async () => {
+    const t = await setup();
+
+    await t.audit.context
+      .run(t.context, () =>
+        t.database.transaction(async () => {
+          await MemberRoleUpdated.deny({
+            target: { id: 'mem_1' },
+            affectedUser: { id: 'usr_ada' },
+            reason: 'scope members:write not granted',
+          });
+          throw new Error('denied');
+        }),
+      )
+      .catch(() => undefined);
+
+    const [entry] = await t.decoded();
+
+    expect(entry).toMatchObject({
+      outcome: 'denied',
+      denialReason: 'scope members:write not granted',
+    });
+    expect(entry!.changes).toBeNull();
+  });
+});
+
+describe('what is stored', () => {
+  it('stores the canonical body and its hash', async () => {
+    const t = await setup();
+
+    await t.audit.context.run(t.context, () =>
+      t.database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx))),
+    );
+
+    const [row] = await t.stored();
+    const text = new TextDecoder().decode(row!.body);
+
+    expect(canonicalize(JSON.parse(text))).toBe(text);
+    expect(row!.bodyHash).toBe(await sha256Hex(text));
+    expect(Object.keys(JSON.parse(text))).toEqual([
+      'action',
+      'actor',
+      'affectedUser',
+      'batchId',
+      'causedBy',
+      'changes',
+      'denialReason',
+      'eventVersion',
+      'format',
+      'id',
+      'idempotencyKey',
+      'metadata',
+      'occurredAt',
+      'origin',
+      'outcome',
+      'requestId',
+      'source',
+      'target',
+      'tenantId',
+    ]);
+  });
+
+  it('encrypts personal data, so no email or IP is in the stored bytes', async () => {
+    const t = await setup();
+    const context = { ...t.context, origin: { ip: '203.0.113.9', userAgent: 'Firefox' } };
+
+    await t.audit.context.run(context, () =>
+      t.database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx))),
+    );
+
+    const [row] = await t.stored();
+    const text = new TextDecoder().decode(row!.body);
+
+    for (const plain of ['zoe@example.com', 'Zoë', 'ada@example.com', '203.0.113.9', 'Firefox']) {
+      expect(text).not.toContain(plain);
+    }
+
+    expect(text).toContain('"$enc"');
+
+    const [entry] = await t.decoded();
+
+    expect(entry!.actor).toEqual({ type: 'user', user: ZOE });
+    expect(entry!.origin).toEqual({ ip: '203.0.113.9', userAgent: 'Firefox', country: null });
+  });
+
+  it('encrypts a person target’s name under their key, and leaves other targets plain', async () => {
+    const t = await setup();
+
+    await t.audit.context.run(t.context, () =>
+      t.database.transaction(async (tx) => {
+        await MemberRoleUpdated.log({
+          ...roleChange(tx),
+          target: { id: 'usr_grace', name: 'Grace Hopper' },
+        });
+        await MonitorPaused.log({
+          tx,
+          target: { id: 'mon_1', name: 'API uptime' },
+          metadata: { reason: 'x' },
+        });
+      }),
+    );
+
+    const [member, monitor] = await t.stored();
+    const memberBody = JSON.parse(new TextDecoder().decode(member!.body));
+
+    expect(JSON.stringify(memberBody)).not.toContain('Grace Hopper');
+    expect(new TextDecoder().decode(monitor!.body)).toContain('API uptime');
+
+    // Erasing the person hides their name as a target; the id stays.
+    await t.keyStore.destroy(TENANT, [memberBody.target.name.$enc.kid]);
+
+    const [entry] = await t.decoded();
+
+    expect(entry!.target).toEqual({ type: 'member', id: 'usr_grace', name: null });
+  });
+
+  it('encrypts a person target’s name that resolveTarget filled in', async () => {
+    const t = await setup({ resolveTarget: { member: async () => ({ name: 'Grace Hopper' }) } });
+
+    const entry = await t.audit.context.run(t.context, () =>
+      t.database.transaction((tx) =>
+        MemberRoleUpdated.log({ ...roleChange(tx), target: { id: 'usr_grace' } }),
+      ),
+    );
+
+    const [stored] = await t.stored();
+
+    expect(entry.target).toEqual({ type: 'member', id: 'usr_grace', name: 'Grace Hopper' });
+    expect(new TextDecoder().decode(stored!.body)).not.toContain('Grace Hopper');
+  });
+
+  it('refuses targetIsPerson without a target', () => {
+    expect(() => defineEvent('member.noted', { targetIsPerson: true as never })).toThrow(
+      /targetIsPerson needs a target/,
+    );
+  });
+
+  it('shows erased data as null and keeps the ids', async () => {
+    const t = await setup();
+
+    await t.audit.context.run(t.context, () =>
+      t.database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx))),
+    );
+
+    const [row] = await t.stored();
+    const body = JSON.parse(new TextDecoder().decode(row!.body));
+
+    await t.keyStore.destroy(TENANT, [body.affectedUser.email.$enc.kid]);
+
+    const [entry] = await t.decoded();
+
+    expect(entry!.affectedUser).toEqual({ id: 'usr_ada', email: null, name: null });
+    expect(entry!.actor).toEqual({ type: 'user', user: ZOE });
+  });
+
+  it('never stores secrets, whatever the mask', async () => {
+    const t = await setup();
+
+    await t.audit.context.run(t.context, () =>
+      t.database.transaction(async (tx) => {
+        await NotifierUpdated.log({
+          tx,
+          target: { id: 'ntf_1' },
+          changes: {
+            before: { url: 'https://hooks.slack.com/T0/B0/old', severityFilter: 'all' },
+            after: { url: 'https://hooks.slack.com/T0/B0/new', severityFilter: 'all' },
+          },
+        });
+        await ApiKeyCreated.log({
+          tx,
+          target: { id: 'key_1' },
+          changes: { before: null, after: { name: 'CI', scopes: ['read'] } },
+          metadata: { token: 'sk_live_abc', hookPath: '/hooks/T0/xyz' },
+        });
+      }),
+    );
+
+    const text = (await t.stored()).map((row) => new TextDecoder().decode(row.body)).join('\n');
+
+    for (const secretValue of ['hooks.slack.com', 'sk_live_abc', 'T0/xyz']) {
+      expect(text).not.toContain(secretValue);
+    }
+
+    const [notifier, apiKey] = await t.decoded();
+
+    // The URL changed, even though neither value is stored.
+    expect(notifier!.changes!.fields).toEqual(['url']);
+    expect(notifier!.changes!.before!.url).toMatchObject({ $secret: { mask: 'fingerprint' } });
+    expect(notifier!.changes!.before!.url).not.toEqual(notifier!.changes!.after!.url);
+    expect(apiKey!.metadata).toEqual({
+      token: { $secret: { v: 1, mask: 'drop', value: null } },
+      hookPath: { $secret: { v: 1, mask: 'custom', value: '/hooks…' } },
+    });
+  });
+
+  it('encrypts sensitive values under the entry key and pii under the subject key', async () => {
+    const t = await setup();
+
+    await t.audit.context.run(t.context, () =>
+      t.database.transaction((tx) =>
+        SupportNoteAdded.log({
+          tx,
+          target: { id: 'mem_1' },
+          affectedUser: { id: 'usr_ada' },
+          metadata: { note: 'Asked to reset MFA', contactEmail: 'ada@private.example' },
+        }),
+      ),
+    );
+
+    const [row] = await t.stored();
+    const body = JSON.parse(new TextDecoder().decode(row!.body));
+
+    expect(body.metadata.note.$enc.kid).toMatch(/^ek_/);
+    expect(body.metadata.contactEmail.$enc.kid).toMatch(/^sk_/);
+    expect(row!.index.affectedUserId).toBe('usr_ada');
+
+    const [entry] = await t.decoded();
+
+    expect(entry!.metadata).toEqual({
+      note: 'Asked to reset MFA',
+      contactEmail: 'ada@private.example',
+    });
+  });
+
+  it('encrypts an anonymous actor’s origin under the entry key', async () => {
+    const t = await setup();
+
+    await t.audit.context.run(
+      { tenantId: TENANT, actor: { type: 'anonymous' }, origin: { ip: '198.51.100.7' } },
+      () => LoginFailed.log({ metadata: { username: 'mallory' } }),
+    );
+
+    const [row] = await t.stored();
+    const body = JSON.parse(new TextDecoder().decode(row!.body));
+
+    expect(body.origin.ip.$enc.kid).toMatch(/^ek_/);
+    expect(row!.index.actorType).toBe('anonymous');
+    expect(row!.index.actorId).toBeNull();
+  });
+
+  it('fills the search columns', async () => {
+    const t = await setup({ resolveCountry: () => 'GH' });
+
+    await t.audit.context.run(
+      { ...t.context, requestId: 'req_1', origin: { ip: '203.0.113.9' } },
+      () =>
+        t.database.transaction((tx) =>
+          MemberRoleUpdated.log({ ...roleChange(tx), idempotencyKey: 'k1' }),
+        ),
+    );
+
+    const [row] = await t.stored();
+
+    expect(row!.index).toEqual({
+      action: 'member.role_updated',
+      actorType: 'user',
+      actorId: 'usr_zoe',
+      affectedUserId: 'usr_ada',
+      targetType: 'member',
+      targetId: 'mem_1',
+      outcome: 'allowed',
+      changedFields: ['role'],
+      requestId: 'req_1',
+      country: 'GH',
+      occurredAt: null,
+      idempotencyKey: 'k1',
+    });
+  });
+});
+
+describe('context and snapshots', () => {
+  it('resolves an id-only user once per context', async () => {
+    const resolveUser = vi.fn(async (id: string) => ({ email: `${id}@example.com`, name: id }));
+    const t = await setup({ resolveUser });
+    const context = { tenantId: TENANT, actor: { type: 'user' as const, id: 'usr_zoe' } };
+
+    const entries = await t.audit.context.run(context, () =>
+      t.database.transaction(async (tx) => [
+        await MemberRoleUpdated.log(roleChange(tx)),
+        await MemberRoleUpdated.log(roleChange(tx)),
+      ]),
+    );
+
+    expect(entries[0]!.actor).toEqual({
+      type: 'user',
+      user: { id: 'usr_zoe', email: 'usr_zoe@example.com', name: 'usr_zoe' },
+    });
+    expect(resolveUser).toHaveBeenCalledTimes(1);
+
+    await t.audit.context.run(context, () =>
+      t.database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx))),
+    );
+
+    expect(resolveUser).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets the input override the context, and nests contexts', async () => {
+    const t = await setup();
+
+    const entry = await t.audit.context.run(t.context, () =>
+      t.audit.context.run({ requestId: 'req_inner' }, () =>
+        t.database.transaction((tx) =>
+          MemberRoleUpdated.log({ ...roleChange(tx), tenantId: 'tenant_other' }),
+        ),
+      ),
+    );
+
+    expect(entry).toMatchObject({
+      tenantId: 'tenant_other',
+      requestId: 'req_inner',
+      actor: { type: 'user' },
+    });
+  });
+
+  it('works without async context through bind()', async () => {
+    const t = await setup();
+    const bound = t.audit.bind(t.context);
+
+    const entry = await t.database.transaction((tx) =>
+      bound.log(MemberRoleUpdated, roleChange(tx)),
+    );
+
+    expect(entry.actor).toEqual({ type: 'user', user: ZOE });
+  });
+
+  it('needs a tenant', async () => {
+    const t = await setup();
+
+    await expect(
+      t.audit.context.run({ actor: t.context.actor }, () =>
+        t.database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx))),
+      ),
+    ).rejects.toThrow(AuditTenantError);
+  });
+
+  it('uses the default tenant', async () => {
+    const t = await setup({ tenant: { default: TENANT } });
+    const entry = await t.audit.context.run({ actor: t.context.actor }, () =>
+      t.database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx))),
+    );
+
+    expect(entry.tenantId).toBe(TENANT);
+  });
+
+  it('records every actor shape', async () => {
+    const t = await setup();
+    const actors = [
+      { type: 'api_key', key: { id: 'key_1', name: 'CI', prefix: 'sk_' }, issuedBy: ZOE },
+      { type: 'system', name: 'nightly-cleanup' },
+      { type: 'agent', name: 'support-bot', onBehalfOf: { id: 'usr_ada' } },
+      { type: 'impersonation', operator: ZOE, subject: { id: 'usr_ada', name: 'Ada' } },
+    ] as const;
+
+    for (const actor of actors) {
+      const entry = await t.audit.context.run({ tenantId: TENANT, actor }, () =>
+        t.database.transaction((tx) =>
+          MonitorPaused.log({ tx, target: { id: 'mon_1' }, metadata: { reason: 'deploy' } }),
+        ),
+      );
+
+      expect(entry.actor.type).toBe(actor.type);
+    }
+
+    const roles = (await t.decoded()).map((entry) => entry.actor);
+
+    expect(roles).toEqual([
+      { type: 'api_key', key: { id: 'key_1', name: 'CI', prefix: 'sk_' }, issuedBy: ZOE },
+      { type: 'system', name: 'nightly-cleanup' },
+      {
+        type: 'agent',
+        name: 'support-bot',
+        onBehalfOf: { id: 'usr_ada', email: null, name: null },
+      },
+      {
+        type: 'impersonation',
+        operator: ZOE,
+        subject: { id: 'usr_ada', email: null, name: 'Ada' },
+      },
+    ]);
+  });
+});
+
+describe('validation', () => {
+  async function attempt(
+    input: Record<string, unknown>,
+    event = MemberRoleUpdated,
+  ): Promise<unknown> {
+    const t = await setup();
+
+    return t.audit.context.run(t.context, () =>
+      t.database.transaction((tx) => event.log({ ...roleChange(tx), ...input } as never)),
+    );
+  }
+
+  it.each<[string, Record<string, unknown>, RegExp]>([
+    [
+      'a value the schema rejects',
+      { changes: { before: null, after: { role: 'owner' } } },
+      /changes.after/,
+    ],
+    [
+      'fields that do not match',
+      { changes: { ...diff({ role: 'viewer' }, { role: 'admin' }), fields: ['name'] } },
+      /fields/,
+    ],
+    ['an unknown input field', { tag: 'x' }, /unknown input field "tag"/],
+    ['a missing target', { target: undefined }, /needs a target/],
+    [
+      'a key starting with $',
+      { changes: { before: null, after: { role: 'admin', $enc: 1 } } },
+      /reserved/,
+    ],
+    ['occurredAt on an internal event', { occurredAt: new Date() }, /internal/],
+    [
+      'a Date in the data',
+      { changes: { before: null, after: { role: new Date() } } },
+      /not JSON|changes.after/,
+    ],
+    ['a lone surrogate in metadata', { metadata: { ticket: 'a\ud800b' } }, /not valid Unicode/],
+    [
+      'a lone surrogate in a key',
+      { changes: { before: null, after: { role: 'admin', ['\ud800']: 1 } } },
+      /not valid Unicode/,
+    ],
+    [
+      'a lone surrogate in a target name',
+      { target: { id: 'm', name: '\udc00' } },
+      /not valid Unicode/,
+    ],
+    ['a lone surrogate in a tenant id', { tenantId: 't\ud800' }, /not valid Unicode/],
+    ['an IP that is not a string', { origin: { ip: 12345 } }, /origin.ip/],
+  ])('rejects %s', async (_name, input, message) => {
+    await expect(attempt(input)).rejects.toThrow(message);
+    await expect(attempt(input)).rejects.toBeInstanceOf(AuditValidationError);
+  });
+
+  it('never stores fields the changes schema does not declare', async () => {
+    const t = await setup();
+    const row = JSON.parse('{"role":"viewer","passwordHash":"$2b$10$abc","__proto__":{"x":1}}') as {
+      role: 'viewer';
+    };
+
+    await t.audit.context.run(t.context, () =>
+      t.database.transaction((tx) =>
+        MemberRoleUpdated.log({
+          ...roleChange(tx),
+          changes: { before: row, after: { ...row, role: 'admin' as const } },
+        }),
+      ),
+    );
+
+    const [stored] = await t.stored();
+    const text = new TextDecoder().decode(stored!.body);
+
+    expect(text).not.toContain('passwordHash');
+    expect(text).not.toContain('__proto__');
+    expect((await t.decoded())[0]!.changes).toEqual({
+      fields: ['role'],
+      before: { role: 'viewer' },
+      after: { role: 'admin' },
+    });
+  });
+
+  it('accepts diff() of whole rows when undeclared columns changed too', async () => {
+    const t = await setup();
+    const row: { role: 'viewer' | 'admin'; updatedAt: string; passwordHash: string } = {
+      role: 'viewer',
+      updatedAt: '2026-01-01',
+      passwordHash: 'h1',
+    };
+
+    const next = { ...row, role: 'admin' as const, updatedAt: '2026-01-02' };
+
+    const entry = await t.audit.context.run(t.context, () =>
+      t.database.transaction((tx) =>
+        MemberRoleUpdated.log({ ...roleChange(tx), changes: diff(row, next) }),
+      ),
+    );
+
+    expect(entry.changes).toEqual({
+      fields: ['role'],
+      before: { role: 'viewer' },
+      after: { role: 'admin' },
+    });
+  });
+
+  it('checks the output of custom masks and pii() subject functions for valid Unicode', async () => {
+    const Cut = defineEvent('hook.cut', {
+      standalone: true,
+      metadata: z.object({ url: z.string(), note: z.string() }),
+      privacy: {
+        'metadata.url': secret({ mask: (value) => String(value).slice(0, 1) }),
+        'metadata.note': pii(() => '\ud800'),
+      },
+    });
+    const t = await setup({ events: [Cut] });
+
+    await expect(
+      t.audit.context.run(t.context, () => Cut.log({ metadata: { url: '😂 hook', note: 'n' } })),
+    ).rejects.toThrow(AuditValidationError);
+  });
+
+  it('honors strict schemas and refinements on changes', async () => {
+    const Strict = defineEvent('plan.updated', {
+      standalone: true,
+      changes: z.strictObject({ seats: z.number() }).refine((value) => value.seats > 0),
+    });
+    const t = await setup({ events: [Strict] });
+
+    async function setSeats(after: Record<string, unknown>): Promise<unknown> {
+      return t.audit.context.run(t.context, () =>
+        Strict.log({ changes: { before: null, after: after as { seats: number } } }),
+      );
+    }
+
+    await expect(setSeats({ seats: 3, extra: 1 })).rejects.toThrow(AuditValidationError);
+    await expect(setSeats({ seats: -5 })).rejects.toThrow(AuditValidationError);
+    await expect(setSeats({ seats: 3 })).resolves.toMatchObject({
+      changes: { after: { seats: 3 } },
+    });
+  });
+
+  it('refuses a partial side when the schema cannot list its fields (valibot)', async () => {
+    const Renamed = defineEvent('team.renamed', {
+      standalone: true,
+      changes: v.object({ name: v.string(), slug: v.string() }),
+    });
+    const t = await setup({ events: [Renamed] });
+
+    await expect(
+      t.audit.context.run(t.context, () =>
+        Renamed.log({ changes: { before: { name: 'A' }, after: { name: 'B' } } }),
+      ),
+    ).rejects.toThrow(/cannot list the fields/);
+    await expect(
+      t.audit.context.run(t.context, () =>
+        Renamed.log({
+          changes: { before: { name: 'A', slug: 'a' }, after: { name: 'B', slug: 'a' } },
+        }),
+      ),
+    ).resolves.toMatchObject({ changes: { fields: ['name'] } });
+  });
+
+  it('hides private values in validation errors', async () => {
+    const Rotated = defineEvent('webhook.rotated', {
+      standalone: true,
+      metadata: v.object({ token: v.pipe(v.string(), v.regex(/^sk_live_[a-z]{10}$/)) }),
+      privacy: { 'metadata.token': secret() },
+    });
+    const t = await setup({ events: [Rotated] });
+    const error = (await t.audit.context
+      .run(t.context, () => Rotated.log({ metadata: { token: 'sk_live_REALSECRET123' } }))
+      .catch((caught: unknown) => caught)) as AuditValidationError;
+
+    expect(error).toBeInstanceOf(AuditValidationError);
+    expect(error.message).not.toContain('REALSECRET');
+    expect(JSON.stringify(error.issues)).not.toContain('REALSECRET');
+    expect(error.message).toContain('token');
+  });
+
+  it('accepts a side that leaves fields out (Partial<T>)', async () => {
+    const changes = { before: { url: 'https://a.dev' }, after: { url: 'https://b.dev' } };
+    const t = await setup();
+
+    await expect(
+      t.audit.context.run(t.context, () =>
+        t.database.transaction((tx) => NotifierUpdated.log({ tx, target: { id: 'n' }, changes })),
+      ),
+    ).resolves.toMatchObject({ changes: { fields: ['url'] } });
+  });
+
+  it('checks metadata with valibot and arktype schemas too', async () => {
+    const t = await setup();
+
+    await expect(
+      t.audit.context.run(t.context, () =>
+        t.database.transaction((tx) =>
+          MonitorPaused.log({ tx, target: { id: 'mon_1' }, metadata: { reason: 1 as never } }),
+        ),
+      ),
+    ).rejects.toThrow(/metadata is not valid/);
+  });
+
+  it('requires occurredAt for external events and keeps it', async () => {
+    const t = await setup();
+    const entry = await t.audit.context.run(t.context, () =>
+      InvoicePaid.log({ occurredAt: '2026-01-31T09:15:00Z', metadata: { invoiceId: 'in_1' } }),
+    );
+
+    expect(entry.occurredAt).toBe('2026-01-31T09:15:00.000Z');
+    expect(entry.recordedAt).not.toBe(entry.occurredAt);
+  });
+
+  it.each<[string, string | Date]>([
+    ['loose text', 'March 3 2020'],
+    ['a date with no time', '2026-01-31'],
+    ['a year past 9999', new Date(Date.UTC(12000, 0, 1))],
+  ])('rejects occurredAt as %s', async (_name, occurredAt) => {
+    const t = await setup();
+
+    await expect(
+      t.audit.context.run(t.context, () =>
+        InvoicePaid.log({ occurredAt, metadata: { invoiceId: 'in_1' } }),
+      ),
+    ).rejects.toThrow(/RFC 3339/);
+  });
+
+  it('rejects a lone surrogate in a denial reason, as a validation error', async () => {
+    const t = await setup();
+
+    await expect(
+      t.audit.context.run({ tenantId: TENANT, actor: { type: 'anonymous' } }, () =>
+        MemberRoleUpdated.deny({
+          target: { id: 'm' },
+          affectedUser: { id: 'u' },
+          reason: 'x\ud800',
+        }),
+      ),
+    ).rejects.toThrow(AuditValidationError);
+  });
+});
+
+describe('idempotency, linked and batch writes', () => {
+  it('returns the original entry for a repeated idempotency key', async () => {
+    const t = await setup();
+
+    function log() {
+      return t.audit.context.run(t.context, () =>
+        t.database.transaction((tx) =>
+          MemberRoleUpdated.log({ ...roleChange(tx), idempotencyKey: 'once' }),
+        ),
+      );
+    }
+
+    const first = await log();
+    const second = await log();
+
+    expect(second).toEqual(first);
+    expect(await t.stored()).toHaveLength(1);
+  });
+
+  it('links effects to their cause in one insert', async () => {
+    const t = await setup();
+    const entries = await t.audit.context.run(t.context, async () => {
+      const cause = await t.audit.stage(MonitorPaused, {
+        target: { id: 'mon_1' },
+        metadata: { reason: 'incident' },
+      });
+      const effect = await t.audit.stage(MonitorPaused, {
+        target: { id: 'mon_2' },
+        metadata: { reason: 'incident' },
+      });
+
+      return t.database.transaction((tx) => t.audit.logLinked({ tx, cause, effects: [effect] }));
+    });
+
+    expect(entries[0]!.causedBy).toBeNull();
+    expect(entries[1]!.causedBy).toBe(entries[0]!.id);
+  });
+
+  it('writes the same staged entry correctly twice (a retried batch)', async () => {
+    const t = await setup();
+
+    const entries = await t.audit.context.run(t.context, async () => {
+      const staged = await t.audit.stage(SupportNoteAdded, {
+        target: { id: 'mem_1' },
+        affectedUser: { id: 'usr_ada' },
+        metadata: { note: 'hello', contactEmail: 'ada@private.example' },
+      });
+      const first = await t.database.transaction((tx) =>
+        t.audit.logBatch({ tx, entries: [staged] }),
+      );
+      const second = await t.database.transaction((tx) =>
+        t.audit.logBatch({ tx, entries: [staged] }),
+      );
+
+      return [...first, ...second];
+    });
+
+    expect(entries.map((entry) => entry.metadata.note)).toEqual(['hello', 'hello']);
+    expect((await t.decoded()).map((entry) => entry.metadata)).toEqual([
+      { note: 'hello', contactEmail: 'ada@private.example' },
+      { note: 'hello', contactEmail: 'ada@private.example' },
+    ]);
+  });
+
+  it('writes a batch all or nothing, with one batchId', async () => {
+    const t = await setup();
+
+    const entries = await t.audit.context.run(t.context, async () => {
+      const staged = await Promise.all(
+        ['mon_1', 'mon_2', 'mon_3'].map((id) =>
+          t.audit.stage(MonitorPaused, { target: { id }, metadata: { reason: 'maintenance' } }),
+        ),
+      );
+
+      return t.database.transaction((tx) => t.audit.logBatch({ tx, entries: staged }));
+    });
+
+    expect(new Set(entries.map((entry) => entry.batchId)).size).toBe(1);
+    expect(entries[0]!.batchId).not.toBeNull();
+    expect(await t.stored()).toHaveLength(3);
+  });
+
+  it('refuses a batch larger than the adapter allows, instead of splitting it', async () => {
+    const database = memoryAdapter();
+    const limited = { ...database, capabilities: { ...database.capabilities, maxBatch: 1 } };
+    const audit = auditeur({
+      database: limited,
+      events: [MonitorPaused],
+      keys: { kek: generateKek() },
+    });
+
+    await expect(
+      audit.context.run({ tenantId: TENANT, actor: { type: 'system', name: 'job' } }, async () => {
+        const entries = [
+          await audit.stage(MonitorPaused, { target: { id: 'a' }, metadata: { reason: 'x' } }),
+          await audit.stage(MonitorPaused, { target: { id: 'b' }, metadata: { reason: 'x' } }),
+        ];
+
+        return database.transaction((tx) => audit.logBatch({ tx, entries }));
+      }),
+    ).rejects.toThrow(AuditAdapterError);
+  });
+});
+
+describe('registration', () => {
+  it('makes Event.log() throw when two instances registered the event', async () => {
+    const Shared = defineEvent('workspace.renamed', { standalone: true });
+    const options = { database: memoryAdapter(), events: [Shared], keys: { kek: generateKek() } };
+    const first = auditeur(options);
+
+    auditeur({ ...options, database: memoryAdapter() });
+
+    await expect(
+      first.context.run({ tenantId: TENANT, actor: { type: 'system', name: 'job' } }, () =>
+        Shared.log({}),
+      ),
+    ).rejects.toThrow(/more than one instance/);
+  });
+
+  it('refuses an event that is not registered', async () => {
+    const Unregistered = defineEvent('workspace.deleted', { standalone: true });
+    const audit = auditeur({ database: memoryAdapter(), events: [], keys: { kek: generateKek() } });
+
+    await expect(Unregistered.log({})).rejects.toThrow(AuditConfigError);
+    await expect(audit.log(Unregistered, {})).rejects.toThrow(AuditConfigError);
+  });
+
+  it('checks action names', () => {
+    expect(() => defineEvent('MemberUpdated', {})).toThrow(AuditConfigError);
+    expect(() => defineEvent('audit_log.viewed', {})).toThrow(/reserved/);
+  });
+});

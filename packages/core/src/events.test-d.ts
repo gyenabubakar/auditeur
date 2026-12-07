@@ -1,0 +1,120 @@
+// Type tests, checked by `tsc`. Each @ts-expect-error line must stay an error.
+import { expectTypeOf } from 'vitest';
+import * as z from 'zod';
+import {
+  ApiKeyCreated,
+  InvoicePaid,
+  LoginFailed,
+  MemberRoleUpdated,
+  MonitorPaused,
+} from './_test/events.ts';
+import { auditeur } from './auditeur.ts';
+import { diff } from './diff.ts';
+import { defineEvent, pii, secret } from './events/index.ts';
+import { memoryAdapter } from './memory/adapter.ts';
+import type { MemoryTx } from './memory/adapter.ts';
+import type { AuditEntry } from './types.ts';
+
+declare const tx: MemoryTx;
+
+const base = {
+  tx,
+  target: { id: 'mem_1' },
+  affectedUser: { id: 'usr_ada' },
+  changes: diff({ role: 'viewer' as const }, { role: 'admin' as const }),
+};
+
+// The happy path, and its result.
+expectTypeOf(MemberRoleUpdated.log(base)).toEqualTypeOf<Promise<AuditEntry>>();
+
+// A typo in a changes field.
+// @ts-expect-error `rol` is not a field of the changes schema
+void MemberRoleUpdated.log({ ...base, changes: { before: null, after: { rol: 'admin' } } });
+
+// A value outside the schema's type.
+// @ts-expect-error 'owner' is not a role
+void MemberRoleUpdated.log({ ...base, changes: { before: null, after: { role: 'owner' } } });
+
+// A missing transaction.
+const { tx: _tx, ...withoutTx } = base;
+// @ts-expect-error log() needs tx
+void MemberRoleUpdated.log(withoutTx);
+
+// A standalone event does not need tx.
+void LoginFailed.log({ metadata: { username: 'mallory' } });
+
+// deny() never takes a transaction: a denial commits on its own.
+// @ts-expect-error tx is not accepted by deny()
+void MemberRoleUpdated.deny({ ...withoutTx, tx, reason: 'no' });
+void MemberRoleUpdated.deny({
+  target: { id: 'mem_1' },
+  affectedUser: { id: 'usr_ada' },
+  reason: 'no',
+});
+
+// occurredAt is only for external events.
+// @ts-expect-error internal events take their time from the database
+void MemberRoleUpdated.log({ ...base, occurredAt: new Date() });
+// @ts-expect-error external events must say when the thing happened
+void InvoicePaid.log({ metadata: { invoiceId: 'in_1' } });
+void InvoicePaid.log({ occurredAt: '2026-01-31T09:15:00Z', metadata: { invoiceId: 'in_1' } });
+
+// affectedUser follows the event's mode.
+const { affectedUser: _affected, ...withoutAffected } = base;
+// @ts-expect-error this event needs an affectedUser
+void MemberRoleUpdated.log(withoutAffected);
+const withAffected = {
+  tx,
+  target: { id: 'm' },
+  metadata: { reason: 'x' },
+  affectedUser: { id: 'u' },
+};
+
+// @ts-expect-error this event has no affectedUser
+void MonitorPaused.log(withAffected);
+
+// Metadata is typed by the schema: zod, valibot and arktype alike.
+// @ts-expect-error reason must be a string (arktype)
+void MonitorPaused.log({ tx, target: { id: 'm' }, metadata: { reason: 1 } });
+const badScopes = {
+  tx,
+  target: { id: 'k' },
+  changes: { before: null, after: { scopes: [1] } },
+  metadata: { token: 't', hookPath: 'p' },
+};
+
+// @ts-expect-error scopes must be strings (valibot)
+void ApiKeyCreated.log(badScopes);
+
+// Privacy paths are checked against the schemas.
+defineEvent('notifier.created', {
+  changes: z.object({ url: z.string(), config: z.object({ token: z.string() }) }),
+  metadata: z.object({ contact: z.string() }),
+  privacy: {
+    'changes.url': secret(),
+    'changes.config.token': secret(),
+    'metadata.contact': pii('actor'),
+  },
+});
+
+defineEvent('notifier.deleted', {
+  changes: z.object({ url: z.string() }),
+  // @ts-expect-error `ur` is a typo
+  privacy: { 'changes.ur': secret() },
+});
+
+defineEvent('notifier.paused', {
+  // @ts-expect-error the event has no metadata schema
+  privacy: { 'metadata.note': secret() },
+});
+
+// The instance types tx from its adapter.
+const audit = auditeur({
+  database: memoryAdapter(),
+  events: [MemberRoleUpdated],
+  keys: { kek: '' },
+});
+
+void audit.log(MemberRoleUpdated, base);
+// @ts-expect-error a plain object is not a MemoryTx
+void audit.log(MemberRoleUpdated, { ...base, tx: {} });

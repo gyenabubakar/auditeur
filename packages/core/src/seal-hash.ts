@@ -1,4 +1,5 @@
 import { canonicalize } from './canonicalize.ts';
+import { toHex, utf8 } from './encoding.ts';
 
 export const FORMAT_VERSION = 1;
 
@@ -19,10 +20,12 @@ const RECORDED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /** SHA-256 as lowercase hex. A string is hashed as its UTF-8 bytes. */
 export async function sha256Hex(data: string | Uint8Array<ArrayBuffer>): Promise<string> {
-  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    typeof data === 'string' ? utf8(data) : data,
+  );
 
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return toHex(new Uint8Array(digest));
 }
 
 /**

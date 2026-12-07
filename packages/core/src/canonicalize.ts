@@ -6,6 +6,11 @@ export interface JsonObject {
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
+/** Whether a string is valid Unicode, as RFC 8785 requires: no lone surrogates. */
+export function isWellFormed(value: string): boolean {
+  return !LONE_SURROGATE.test(value);
+}
+
 /**
  * Serialize a JSON value with the JSON Canonicalization Scheme (RFC 8785): object keys sorted
  * by UTF-16 code units, no whitespace, ECMAScript number and string formatting.

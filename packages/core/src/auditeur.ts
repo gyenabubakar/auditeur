@@ -1,0 +1,324 @@
+import { currentStore, newStore, runInContext } from './context.ts';
+import { importKek } from './crypto.ts';
+import { decodeEntry } from './decode.ts';
+import { AuditAdapterError, AuditConfigError, AuditValidationError } from './errors.ts';
+import { bindEvent } from './events/index.ts';
+import { build, prepare } from './pipeline/index.ts';
+import { ulid } from './ulid.ts';
+import type { DatabaseAdapter, InsertResult, KeyStore } from './adapter.ts';
+import type { ContextStore } from './context.ts';
+import type {
+  AuditContext,
+  AuditEvent,
+  DenyInput,
+  EventDef,
+  EventHandle,
+  EventRunner,
+  LogInput,
+  StagedEntry,
+  StageInput,
+} from './events/index.ts';
+import type { Built, Prepared, PrepareRequest, Resolvers } from './pipeline/index.ts';
+import type { AuditEntry } from './types.ts';
+
+export interface KekOptions {
+  /** 32 random bytes in base64url. Generate one with `generateKek()`. */
+  kek: string;
+  /** Names the KEK, so it can be rotated later. Defaults to `kek_1`. */
+  kekId?: string;
+}
+
+export interface AuditeurOptions<Tx> extends Resolvers {
+  database: DatabaseAdapter<Tx>;
+  /** Every event this instance writes (ADR 002). */
+  events: readonly EventHandle[];
+  /** The KEK, for a key store in the same database, or a key store of your own. */
+  keys: KekOptions | KeyStore<Tx>;
+  tenant?: TenantOptions;
+}
+
+export interface TenantOptions {
+  /** Used when neither the input nor the context names a tenant. */
+  default?: string;
+}
+
+export interface LinkedInput<Tx> {
+  tx: Tx;
+  cause: StagedEntry;
+  effects: StagedEntry[];
+}
+
+export interface BatchInput<Tx> {
+  tx: Tx;
+  entries: StagedEntry[];
+}
+
+/** The write methods, with a context bound in. */
+export interface AuditWriter<Tx> {
+  log<D extends EventDef>(event: AuditEvent<D>, input: LogInput<D, Tx>): Promise<AuditEntry>;
+  deny<D extends EventDef>(event: AuditEvent<D>, input: DenyInput<D>): Promise<AuditEntry>;
+  stage<D extends EventDef>(event: AuditEvent<D>, input: StageInput<D>): Promise<StagedEntry>;
+  /** Writes a cause and its effects in one insert. Each effect's `causedBy` is the cause's id. */
+  logLinked(input: LinkedInput<Tx>): Promise<AuditEntry[]>;
+  /** Writes entries in one insert, all or none, with a shared `batchId`. */
+  logBatch(input: BatchInput<Tx>): Promise<AuditEntry[]>;
+}
+
+export interface Auditeur<Tx> extends AuditWriter<Tx> {
+  readonly database: DatabaseAdapter<Tx>;
+  readonly context: {
+    /** Runs `fn` with this context; calls inside it inherit the tenant, actor and so on. */
+    run<R>(context: AuditContext, fn: () => R): R;
+    get(): AuditContext | undefined;
+  };
+  /** The write methods with a fixed context, for code where async context does not carry over. */
+  bind(context: AuditContext): AuditWriter<Tx>;
+}
+
+interface Staged extends StagedEntry {
+  readonly prepared: Prepared;
+}
+
+const STAGED = new WeakSet<StagedEntry>();
+
+export function auditeur<Tx>(options: AuditeurOptions<Tx>): Auditeur<Tx> {
+  return createInstance(options, false);
+}
+
+/**
+ * Builds an instance. `replaceable` instances (from `createTestAudit`) take over their events,
+ * so each test can use a fresh one.
+ */
+export function createInstance<Tx>(
+  options: AuditeurOptions<Tx>,
+  replaceable: boolean,
+): Auditeur<Tx> {
+  const { database } = options;
+  const events = registerEvents(options.events);
+  const capabilities = database.capabilities;
+  let keyStorePromise: Promise<KeyStore<unknown>> | undefined;
+
+  checkKeys(options);
+
+  function keyStore(): Promise<KeyStore<unknown>> {
+    keyStorePromise ??= keyStoreOf(options);
+
+    return keyStorePromise;
+  }
+
+  function checkEvent(event: EventHandle): void {
+    if (!events.has(event)) {
+      throw new AuditConfigError(`${event.action} is not in this instance's events`);
+    }
+  }
+
+  async function prepareFor(request: Omit<PrepareRequest, 'defaultTenant'>): Promise<Prepared> {
+    checkEvent(request.event);
+
+    return prepare({ ...request, defaultTenant: options.tenant?.default });
+  }
+
+  async function write(tx: unknown, prepared: Prepared[], links: Links): Promise<AuditEntry[]> {
+    if (capabilities.maxBatch !== null && prepared.length > capabilities.maxBatch) {
+      throw new AuditAdapterError(
+        `This adapter takes at most ${capabilities.maxBatch} entries at once, not ${prepared.length}`,
+      );
+    }
+
+    const store = await keyStore();
+    const built: Built[] = [];
+
+    for (const [index, item] of prepared.entries()) {
+      const causedBy = index === 0 ? null : links.causedBy(built[0]!);
+
+      built.push(
+        await build({
+          prepared: item,
+          keyStore: store,
+          tx,
+          resolvers: options,
+          causedBy,
+          batchId: links.batchId,
+        }),
+      );
+    }
+
+    let results: InsertResult[];
+
+    try {
+      results = await database.insert(
+        tx as Tx | null,
+        built.map((item) => item.row),
+      );
+    } catch (error) {
+      if (error instanceof AuditAdapterError) throw error;
+
+      throw new AuditAdapterError(`The database adapter failed to insert: ${String(error)}`, {
+        cause: error,
+      });
+    }
+
+    return Promise.all(
+      results.map((result, index) =>
+        result.inserted
+          ? {
+              ...built[index]!.entry,
+              occurredAt: built[index]!.entry.occurredAt ?? result.entry.recordedAt,
+              recordedAt: result.entry.recordedAt,
+            }
+          : decodeEntry(result.entry, store),
+      ),
+    );
+  }
+
+  function txOf(tx: unknown, written: readonly EventHandle[]): unknown {
+    const needsTx =
+      capabilities.transactions === 'interactive' &&
+      written.some((event) => !event.options.standalone);
+
+    if ((tx === null || tx === undefined) && needsTx) {
+      throw new AuditValidationError(
+        `${written[0]!.action}: log() needs tx, the transaction of the change it records. ` +
+          'Use deny() for denials, or define the event with standalone: true.',
+      );
+    }
+
+    return tx ?? null;
+  }
+
+  function writer(bound: AuditContext | null): AuditWriter<Tx> {
+    function store(): ContextStore {
+      const current = currentStore();
+
+      return bound === null ? (current ?? newStore({})) : newStore(bound, current);
+    }
+
+    return {
+      async log(event, input) {
+        const prepared = await prepareFor({ event, input, mode: 'log', store: store() });
+        const tx = (input as { tx?: unknown }).tx;
+        const [entry] = await write(txOf(tx, [event]), [prepared], NO_LINKS);
+
+        return entry!;
+      },
+
+      async deny(event, input) {
+        const prepared = await prepareFor({ event, input, mode: 'deny', store: store() });
+        // A denial commits on its own: the business transaction usually rolls back.
+        const [entry] = await write(null, [prepared], NO_LINKS);
+
+        return entry!;
+      },
+
+      async stage(event, input) {
+        const prepared = await prepareFor({ event, input, mode: 'stage', store: store() });
+        const staged: Staged = { event: event, input: input as Record<string, unknown>, prepared };
+
+        STAGED.add(staged);
+
+        return staged;
+      },
+
+      async logLinked(input) {
+        const prepared = [input.cause, ...input.effects].map(stagedOf);
+        const tx = txOf(
+          input.tx,
+          prepared.map((item) => item.event),
+        );
+
+        return write(tx, prepared, { batchId: null, causedBy: (cause) => cause.row.id });
+      },
+
+      async logBatch(input) {
+        const prepared = input.entries.map(stagedOf);
+
+        if (prepared.length === 0) return [];
+
+        const tx = txOf(
+          input.tx,
+          prepared.map((item) => item.event),
+        );
+
+        return write(tx, prepared, { batchId: ulid(), causedBy: () => null });
+      },
+    };
+  }
+
+  function stagedOf(entry: StagedEntry): Prepared {
+    if (!STAGED.has(entry)) throw new AuditValidationError('Pass entries returned by stage()');
+
+    checkEvent(entry.event);
+
+    return (entry as Staged).prepared;
+  }
+
+  const unbound = writer(null);
+  const instance: Auditeur<Tx> = {
+    ...unbound,
+    database,
+    context: {
+      run: (context, fn) => runInContext(context, fn),
+      get: () => currentStore()?.context,
+    },
+    bind: (context) => writer(context),
+  };
+
+  const runner: EventRunner = {
+    log: (event, input) => unbound.log(event as AuditEvent, input as never),
+    deny: (event, input) => unbound.deny(event as AuditEvent, input as never),
+    stage: (event, input) => unbound.stage(event as AuditEvent, input as never),
+  };
+
+  for (const event of events) bindEvent(event, runner, replaceable);
+
+  return instance;
+}
+
+interface Links {
+  batchId: string | null;
+  causedBy: (cause: Built) => string | null;
+}
+
+const NO_LINKS: Links = { batchId: null, causedBy: () => null };
+
+function checkKeys<Tx>(options: AuditeurOptions<Tx>): void {
+  const keys = options.keys as unknown;
+
+  if (typeof keys !== 'object' || keys === null) {
+    throw new AuditConfigError('keys must be { kek } or a KeyStore');
+  }
+
+  if ('kek' in keys) {
+    if (typeof keys.kek !== 'string') throw new AuditConfigError('keys.kek must be a string');
+
+    if (options.database.keyStore === undefined) {
+      throw new AuditConfigError('This database adapter has no key store: pass keys as a KeyStore');
+    }
+  }
+}
+
+function registerEvents(list: readonly EventHandle[]): Set<EventHandle> {
+  const events = new Set<EventHandle>();
+  const actions = new Map<string, EventHandle>();
+
+  for (const item of list) {
+    const other = actions.get(item.action);
+
+    if (other !== undefined && other !== item) {
+      throw new AuditConfigError(`Two different events are named ${item.action}`);
+    }
+
+    actions.set(item.action, item);
+    events.add(item);
+  }
+
+  return events;
+}
+
+async function keyStoreOf<Tx>(options: AuditeurOptions<Tx>): Promise<KeyStore<unknown>> {
+  const keys = options.keys;
+
+  if (!('kek' in keys)) return keys as KeyStore<unknown>;
+
+  return options.database.keyStore!(await importKek(keys.kek, keys.kekId)) as KeyStore<unknown>;
+}

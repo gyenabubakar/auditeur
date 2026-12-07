@@ -11,7 +11,9 @@
       "project": ["scripts/**", "lint-rules/**", "*.{js,ts}"],
     },
     "packages/core": {
-      "project": ["src/**/*.ts"],
+      // Only tsc checks the type tests: `src/**/*.test-d.ts`, and `type-tests/`, its own project.
+      "entry": ["src/**/*.test-d.ts", "type-tests/*.ts"],
+      "project": ["src/**/*.ts", "type-tests/*.ts"],
     },
   },
 }

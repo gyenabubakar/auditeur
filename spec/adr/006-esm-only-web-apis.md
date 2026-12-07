@@ -14,7 +14,9 @@ ways it can go wrong.
 - Core uses Web-standard APIs only (Web Crypto, `TextEncoder` and so on), plus
   `AsyncLocalStorage` from `node:async_hooks`, which every supported runtime provides
   (Cloudflare Workers with the `nodejs_compat` flag).
-- Core has no runtime dependencies.
+- Core has no runtime dependencies. Its one dependency, `@standard-schema/spec`, holds only
+  TypeScript types (its JavaScript is empty); it is a dependency because core's published types
+  refer to it.
 
 ## Consequences
 

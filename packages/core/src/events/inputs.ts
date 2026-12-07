@@ -1,0 +1,132 @@
+import type { DatabaseAdapter } from '../adapter.ts';
+import type { ApiKeySnapshot, EventSource } from '../types.ts';
+
+/**
+ * Augment this to type `tx` in `Event.log()` with your adapter's transaction:
+ *
+ * ```ts
+ * declare module 'auditeur' {
+ *   interface Register {
+ *     database: typeof database;
+ *   }
+ * }
+ * ```
+ */
+// oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type
+export interface Register {}
+
+export type RegisteredTx = Register extends { database: DatabaseAdapter<infer Tx> } ? Tx : unknown;
+
+export type AffectedUserMode = 'required' | 'optional' | 'none';
+
+/** A user by id (resolved with `resolveUser`) or with the snapshot fields filled in. */
+export interface UserRef {
+  id: string;
+  email?: string | null;
+  name?: string | null;
+}
+
+export interface ApiKeyRef {
+  id: string;
+  name?: string | null;
+  prefix?: string | null;
+}
+
+export interface TargetRef {
+  id: string;
+  name?: string | null;
+}
+
+export type ActorInput =
+  | { type: 'user'; id: string }
+  | { type: 'user'; user: UserRef }
+  | { type: 'api_key'; key: ApiKeyRef | ApiKeySnapshot; issuedBy: UserRef }
+  | { type: 'system'; name: string }
+  | { type: 'agent'; name: string; onBehalfOf?: UserRef | null }
+  | { type: 'impersonation'; operator: UserRef; subject: UserRef }
+  | { type: 'anonymous' };
+
+export interface OriginInput {
+  ip?: string | null;
+  userAgent?: string | null;
+  country?: string | null;
+}
+
+/** What `audit.context.run()` carries. Each field can also be passed to a single call. */
+export interface AuditContext {
+  tenantId?: string;
+  actor?: ActorInput;
+  requestId?: string | null;
+  origin?: OriginInput | null;
+}
+
+export interface ChangesInput<T> {
+  before: Partial<T> | null;
+  after: Partial<T> | null;
+  /** Checked against `before` and `after` when given; computed when left out. */
+  fields?: string[];
+}
+
+/** An event's types, as `defineEvent()` infers them. */
+export interface EventDef {
+  action: string;
+  changes: unknown;
+  metadata: unknown;
+  metadataInput: unknown;
+  target: string | undefined;
+  affectedUser: AffectedUserMode;
+  source: EventSource;
+  standalone: boolean;
+}
+
+type TargetField<D extends EventDef> = D['target'] extends string
+  ? { target: TargetRef }
+  : { target?: never };
+
+type AffectedUserField<D extends EventDef> = D['affectedUser'] extends 'required'
+  ? { affectedUser: UserRef }
+  : D['affectedUser'] extends 'optional'
+    ? { affectedUser?: UserRef | null }
+    : { affectedUser?: never };
+
+type MetadataField<D extends EventDef> = [D['metadata']] extends [never]
+  ? { metadata?: never }
+  : object extends D['metadataInput']
+    ? { metadata?: D['metadataInput'] }
+    : { metadata: D['metadataInput'] };
+
+type OccurredAtField<D extends EventDef> = D['source'] extends 'external'
+  ? { occurredAt: string | Date }
+  : { occurredAt?: never };
+
+interface CommonFields extends AuditContext {
+  idempotencyKey?: string;
+}
+
+type ChangesField<D extends EventDef, Required extends boolean> = [D['changes']] extends [never]
+  ? { changes?: never }
+  : Required extends true
+    ? { changes: ChangesInput<D['changes']> }
+    : { changes?: ChangesInput<D['changes']> };
+
+type EntryFields<D extends EventDef, ChangesRequired extends boolean> = TargetField<D> &
+  AffectedUserField<D> &
+  MetadataField<D> &
+  OccurredAtField<D> &
+  ChangesField<D, ChangesRequired> &
+  CommonFields;
+
+/** `tx` is required unless the event is standalone or the adapter has no transactions. */
+export type TxField<Tx, Standalone extends boolean> = Standalone extends true
+  ? { tx?: Tx | null }
+  : [Tx] extends [null]
+    ? { tx?: null }
+    : { tx: Tx };
+
+export type LogInput<D extends EventDef, Tx = RegisteredTx> = EntryFields<D, true> &
+  TxField<Tx, D['standalone']>;
+
+export type StageInput<D extends EventDef> = EntryFields<D, true>;
+
+/** A denial needs no `tx`: it always commits on its own. */
+export type DenyInput<D extends EventDef> = EntryFields<D, false> & { reason: string };
