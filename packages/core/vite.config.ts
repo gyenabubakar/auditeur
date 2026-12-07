@@ -1,12 +1,14 @@
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import dts from 'vite-plugin-dts';
+import { tildeAlias } from '../../scripts/tilde-alias.ts';
 import { relativizeTildeImports } from '../../scripts/vite-dts.ts';
 
 const distRoot = resolve(import.meta.dirname, 'dist');
 
 export default defineConfig({
   plugins: [
+    tildeAlias(),
     dts({
       exclude: ['**/*.spec.ts', '**/*.test.ts', '**/*.test-d.ts', '**/*.bench.ts', '**/_test/**'],
       beforeWriteFile: (filePath, content) =>
@@ -14,11 +16,6 @@ export default defineConfig({
         filePath.includes('/_types/') ? false : relativizeTildeImports(distRoot)(filePath, content),
     }),
   ],
-  resolve: {
-    alias: {
-      '~': resolve(import.meta.dirname, 'src'),
-    },
-  },
   build: {
     lib: {
       entry: {

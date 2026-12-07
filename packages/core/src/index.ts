@@ -4,8 +4,14 @@ export type {
   Auditeur,
   AuditeurOptions,
   BatchInput,
+  Health,
   KekOptions,
   LinkedInput,
+  SealRun,
+  SealRunOptions,
+  Sealer,
+  SealerOptions,
+  SealingMode,
   TenantOptions,
 } from './auditeur.ts';
 export { defineEvent, pii, secret, sensitive } from './events/index.ts';
@@ -38,7 +44,8 @@ export type {
 } from './events/index.ts';
 export { diff } from './diff.ts';
 export type { DiffOptions, DiffResult, Jsonify } from './diff.ts';
-export { generateKek } from './crypto.ts';
+export { createDataKey, generateKek, importKek, unwrapDataKey } from './crypto.ts';
+export type { DataKeyKind } from './crypto.ts';
 export type { EncryptedValue, MaskedSecret } from './crypto.ts';
 export {
   AuditAdapterError,
@@ -50,11 +57,16 @@ export {
 export type { ResolvedTarget, ResolvedUser, Resolvers } from './pipeline/index.ts';
 export type {
   AdapterCapabilities,
+  AdapterHealth,
   DataKey,
   DatabaseAdapter,
+  DirectoryEntry,
   IndexColumns,
+  InsertOptions,
   InsertResult,
   KeyEncryptionKey,
+  KeyRequest,
+  KeySet,
   KeyStore,
   NewEntry,
   ScanOptions,

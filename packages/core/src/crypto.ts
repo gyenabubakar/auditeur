@@ -137,6 +137,17 @@ export async function fingerprint(key: DataKey, value: Json): Promise<string> {
   return toHex(new Uint8Array(mac)).slice(0, 8);
 }
 
+/**
+ * HMAC-SHA-256 of an email under the tenant's `index` key, as hex. The email is trimmed,
+ * NFC-normalized and lowercased first, so `Ada@Example.com ` and `ada@example.com` match.
+ */
+export async function emailIndex(key: DataKey, email: string): Promise<string> {
+  const normalized = email.trim().normalize('NFC').toLowerCase();
+  const mac = await crypto.subtle.sign('HMAC', key.key, utf8(normalized));
+
+  return toHex(new Uint8Array(mac));
+}
+
 export function isEncryptedValue(value: unknown): value is EncryptedValue {
   return isEnvelope(value, '$enc');
 }

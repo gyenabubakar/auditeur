@@ -1,8 +1,8 @@
-import type { KeyStore, NewEntry } from '../adapter.ts';
-import type { JsonObject } from '../canonicalize.ts';
-import type { ContextStore } from '../context.ts';
-import type { ActorInput, EventHandle, OriginInput, TargetRef, UserRef } from '../events/index.ts';
-import type { AuditEntry, Changes, Outcome } from '../types.ts';
+import type { KeyStore, NewEntry } from '~/adapter.ts';
+import type { JsonObject } from '~/canonicalize.ts';
+import type { ContextStore } from '~/context.ts';
+import type { ActorInput, EventHandle, OriginInput, TargetRef, UserRef } from '~/events/index.ts';
+import type { AuditEntry, Changes, Outcome } from '~/types.ts';
 
 export interface ResolvedUser {
   email?: string | null;

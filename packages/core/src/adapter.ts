@@ -3,6 +3,7 @@ import type { ActorType, Outcome, Seal } from './types.ts';
 export interface AdapterCapabilities {
   /** `interactive`: the app's own transaction is passed as `tx`. */
   transactions: 'interactive' | 'batch' | 'none';
+  /** `inline`: entries can be sealed inside the transaction that writes them. */
   sealing: 'inline' | 'deferred' | 'both';
   /** The most entries one `insert` accepts, or `null` for no limit. */
   maxBatch: number | null;
@@ -35,6 +36,13 @@ export interface SubjectRef {
   role: SubjectRole;
 }
 
+/** Lets a person be found by email without storing the email: see `emailIndex()`. */
+export interface DirectoryEntry {
+  subjectId: string;
+  /** HMAC-SHA-256 of the normalized email, under the tenant's `index` key, as hex. */
+  emailHmac: string;
+}
+
 export interface NewEntry {
   tenantId: string;
   id: string;
@@ -44,6 +52,7 @@ export interface NewEntry {
   bodyHash: string;
   index: IndexColumns;
   subjects: SubjectRef[];
+  directory: DirectoryEntry[];
 }
 
 export interface StoredEntry {
@@ -56,6 +65,11 @@ export interface StoredEntry {
   /** Assigned by the database clock at insert, in milliseconds. */
   recordedAt: string;
   seal: Seal | null;
+}
+
+export interface InsertOptions {
+  /** Seal the new entries before the transaction commits (ADR 009). */
+  seal: boolean;
 }
 
 export interface InsertResult {
@@ -80,12 +94,37 @@ export interface SealResult {
   lastSequence: number | null;
 }
 
+export interface AdapterHealth {
+  /** Committed entries that are not sealed yet. */
+  pending: number;
+  /** How long the oldest of them has waited, by the database clock. */
+  oldestPendingMs: number | null;
+  /** What is wrong with the tables, such as a missing column. Empty when they are fine. */
+  problems: string[];
+}
+
 export interface DataKey {
   kid: string;
   key: CryptoKey;
 }
 
-export type TenantKeyScope = 'secret-hmac';
+/** Keys a tenant has one of: `secret-hmac` fingerprints secrets, `index` hashes emails. */
+export type TenantKeyScope = 'secret-hmac' | 'index';
+
+/** The keys one entry needs. */
+export interface KeyRequest {
+  /** Subjects whose personal data the entry holds. */
+  subjects: readonly string[];
+  tenant: readonly TenantKeyScope[];
+  /** A new key, used by this entry only, for values that belong to no one. */
+  entry: boolean;
+}
+
+export interface KeySet {
+  subjects: ReadonlyMap<string, DataKey>;
+  tenant: ReadonlyMap<TenantKeyScope, DataKey>;
+  entry: DataKey | null;
+}
 
 /** The key-encryption key: wraps every data key at rest. */
 export interface KeyEncryptionKey {
@@ -98,9 +137,11 @@ export interface KeyEncryptionKey {
  * that is how erasure and redaction work.
  */
 export interface KeyStore<Tx = unknown> {
-  getOrCreateSubjectKey(tx: Tx | null, tenantId: string, subjectId: string): Promise<DataKey>;
-  createEntryKey(tx: Tx | null, tenantId: string): Promise<DataKey>;
-  getOrCreateTenantKey(tx: Tx | null, tenantId: string, scope: TenantKeyScope): Promise<DataKey>;
+  /**
+   * Gets or creates every key one entry needs, in one call. Keys created with `tx` are kept
+   * only if it commits. A subject whose key was destroyed gets a new one.
+   */
+  keysFor(tx: Tx | null, tenantId: string, request: KeyRequest): Promise<KeySet>;
   getKey(tenantId: string, kid: string): Promise<DataKey | null>;
   destroy(tenantId: string, kids: string[]): Promise<void>;
 }
@@ -112,11 +153,17 @@ export interface KeyStore<Tx = unknown> {
 export interface DatabaseAdapter<Tx = unknown> {
   readonly capabilities: AdapterCapabilities;
   /** Inserts all rows or none. With `tx`, inside the app's transaction. */
-  insert(tx: Tx | null, rows: NewEntry[]): Promise<InsertResult[]>;
+  insert(tx: Tx | null, rows: NewEntry[], options?: InsertOptions): Promise<InsertResult[]>;
   getById(tenantId: string, id: string): Promise<StoredEntry | null>;
   scan(tenantId: string, options: ScanOptions): Promise<StoredEntry[]>;
-  /** Assigns sequences and seal hashes to the tenant's unsealed entries, oldest first. */
+  /**
+   * Assigns sequences and seal hashes to the tenant's unsealed entries, oldest first. Returns
+   * `sealed: 0` at once if another sealer is working on the tenant.
+   */
   seal(tenantId: string, options: SealOptions): Promise<SealResult>;
+  /** Tenants with unsealed entries, the longest waiting first. */
+  pendingTenants(options: SealOptions): Promise<string[]>;
+  health(): Promise<AdapterHealth>;
   /** A key store kept in the same database, used when the app passes `keys: { kek }`. */
   keyStore?(kek: KeyEncryptionKey): KeyStore<Tx>;
 }

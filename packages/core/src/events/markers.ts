@@ -1,4 +1,4 @@
-import type { Json } from '../canonicalize.ts';
+import type { Json } from '~/canonicalize.ts';
 
 /**
  * Whose key encrypts a `pii` value. A function receives the entry's tenant, actor, target

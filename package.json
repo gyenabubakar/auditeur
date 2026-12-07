@@ -10,6 +10,9 @@
     "prepare": "husky",
     "build": "pnpm -r --workspace-concurrency=1 run build",
     "test": "pnpm -r --parallel run test",
+    "test:pg": "pnpm --filter @auditeur/postgres run test:pg",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down -v",
     "typecheck": "pnpm run build && pnpm -r --parallel run typecheck",
     "dup": "jscpd",
     "knip": "knip",
@@ -39,6 +42,7 @@
     "oxlint": "^1.81.0",
     "oxlint-plugin-eslint": "^1.81.0",
     "prettier": "^3.5.3",
-    "typescript": "^6.0.2"
+    "typescript": "^6.0.2",
+    "vite": "^8.4.1"
   }
 }

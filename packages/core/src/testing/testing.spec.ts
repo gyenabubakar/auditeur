@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_EVENTS, LoginFailed, MemberRoleUpdated, MonitorPaused } from '../_test/events.ts';
-import { diff } from '../diff.ts';
-import { AuditError } from '../errors.ts';
+import { ALL_EVENTS, LoginFailed, MemberRoleUpdated, MonitorPaused } from '~/_test/events.ts';
+import { diff } from '~/diff.ts';
+import { AuditError } from '~/errors.ts';
 import { createTestAudit, TEST_NOW } from './index.ts';
 
 const context = { tenantId: 'tenant_acme', actor: { type: 'user' as const, id: 'usr_zoe' } };

@@ -1,13 +1,13 @@
-import { encryptValue, fingerprint } from '../crypto.ts';
-import { getAt, setAt, wellFormed } from '../data.ts';
-import { jsonPointer } from '../events/index.ts';
+import { encryptValue, fingerprint } from '~/crypto.ts';
+import { getAt, setAt, wellFormed } from '~/data.ts';
+import { jsonPointer } from '~/events/index.ts';
+import type { DataKey, KeySet, SubjectRef } from '~/adapter.ts';
+import type { Json } from '~/canonicalize.ts';
+import type { MaskedSecret } from '~/crypto.ts';
+import type { PiiSubject, SecretMask } from '~/events/index.ts';
+import type { Actor, TargetSnapshot, UserSnapshot } from '~/types.ts';
 import { missing } from './checks.ts';
 import { actorSubjectId } from './snapshots.ts';
-import type { DataKey, SubjectRef } from '../adapter.ts';
-import type { Json } from '../canonicalize.ts';
-import type { MaskedSecret } from '../crypto.ts';
-import type { PiiSubject, SecretMask } from '../events/index.ts';
-import type { Actor, TargetSnapshot, UserSnapshot } from '../types.ts';
 import type { BuildRequest } from './types.ts';
 
 /** A value to encrypt, by its keys in the body. */
@@ -27,44 +27,49 @@ export interface TargetsRequest {
   subjects: SubjectRef[];
 }
 
-/** Replaces every `secret()` value with its mask, so it never reaches storage. */
-export async function maskSecrets(
-  body: Record<string, Json>,
-  request: BuildRequest,
-): Promise<void> {
-  let hmacKey: Promise<DataKey> | undefined;
+interface SecretValue {
+  keys: string[];
+  mask: SecretMask;
+}
+
+/** Every `secret()` value present in the body. */
+export function secretValues(body: Record<string, Json>, request: BuildRequest): SecretValue[] {
+  const found: SecretValue[] = [];
 
   for (const [path, marker] of Object.entries(request.prepared.event.options.privacy)) {
     if (marker.kind !== 'secret') continue;
 
     for (const keys of bodyKeys(path)) {
-      const value = getAt(body, keys);
-
-      if (value === undefined) continue;
-
-      if (marker.mask === 'fingerprint') {
-        hmacKey ??= request.keyStore.getOrCreateTenantKey(
-          request.tx,
-          request.prepared.tenantId,
-          'secret-hmac',
-        );
-      }
-
-      setAt(body, keys, await mask(marker.mask, value as Json, hmacKey));
+      if (getAt(body, keys) !== undefined) found.push({ keys, mask: marker.mask });
     }
+  }
+
+  return found;
+}
+
+/** Replaces every `secret()` value with its mask, so it never reaches storage. */
+export async function maskSecrets(
+  body: Record<string, Json>,
+  secrets: SecretValue[],
+  keys: KeySet,
+): Promise<void> {
+  for (const secret of secrets) {
+    const value = getAt(body, secret.keys) as Json;
+
+    setAt(body, secret.keys, await mask(secret.mask, value, keys.tenant.get('secret-hmac')));
   }
 }
 
 async function mask(
   how: SecretMask,
   value: Json,
-  hmacKey: Promise<DataKey> | undefined,
+  hmacKey: DataKey | undefined,
 ): Promise<MaskedSecret> {
   if (how === 'drop') return { $secret: { v: 1, mask: 'drop', value: null } };
 
   if (how === 'fingerprint') {
     return {
-      $secret: { v: 1, mask: 'fingerprint', value: await fingerprint(await hmacKey!, value) },
+      $secret: { v: 1, mask: 'fingerprint', value: await fingerprint(hmacKey!, value) },
     };
   }
 
@@ -172,30 +177,26 @@ function actorTargets(actor: Actor): Target[] {
   }
 }
 
+/** Targets with a value. Null and absent values are not encrypted: there is nothing to hide. */
+export function presentTargets(body: Record<string, Json>, targets: Target[]): Target[] {
+  return targets.filter((target) => getAt(body, target.keys) != null);
+}
+
 /** Encrypts each target in place, under its subject's key or the entry's own key. */
 export async function encrypt(
   body: Record<string, Json>,
   targets: Target[],
-  request: BuildRequest,
+  keys: KeySet,
 ): Promise<void> {
-  const { keyStore, tx } = request;
-  const tenantId = request.prepared.tenantId;
+  const tenantId = body.tenantId as string;
   const eventId = body.id as string;
-  let entryKey: Promise<DataKey> | undefined;
 
   async function encryptOne(target: Target): Promise<void> {
-    const value = getAt(body, target.keys);
-
-    // Null and absent values are not encrypted: there is nothing to hide.
-    if (value === undefined || value === null) return;
-
-    const key =
-      target.subject === null
-        ? (entryKey ??= keyStore.createEntryKey(tx, tenantId))
-        : keyStore.getOrCreateSubjectKey(tx, tenantId, target.subject);
+    const value = getAt(body, target.keys) as Json;
+    const key = target.subject === null ? keys.entry : keys.subjects.get(target.subject);
     const context = { tenantId, eventId, path: jsonPointer(target.keys) };
 
-    setAt(body, target.keys, await encryptValue(await key, value as Json, context));
+    setAt(body, target.keys, await encryptValue(key!, value, context));
   }
 
   // Values at the same depth cannot contain each other, so each depth is encrypted at once.

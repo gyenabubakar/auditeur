@@ -1,7 +1,7 @@
 import { type } from 'arktype';
 import * as v from 'valibot';
 import * as z from 'zod';
-import { defineEvent, pii, secret, sensitive } from '../events/index.ts';
+import { defineEvent, pii, secret, sensitive } from '~/events/index.ts';
 
 export const MemberRoleUpdated = defineEvent('member.role_updated', {
   target: 'member',

@@ -12,7 +12,7 @@ import { auditeur } from './auditeur.ts';
 import { diff } from './diff.ts';
 import { defineEvent, pii, secret } from './events/index.ts';
 import { memoryAdapter } from './memory/adapter.ts';
-import type { MemoryTx } from './memory/adapter.ts';
+import type { MemoryTx } from './memory/tx.ts';
 import type { AuditEntry } from './types.ts';
 
 declare const tx: MemoryTx;

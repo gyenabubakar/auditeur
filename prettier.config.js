@@ -13,10 +13,13 @@ const config = {
   tabWidth: 2,
   trailingComma: 'all',
   plugins: ['@ianvs/prettier-plugin-sort-imports'],
+  // Packages, then the package's own src (`~/`), then the same folder (`./`); types after each.
   importOrder: [
     '<THIRD_PARTY_MODULES>',
     '<TYPES><THIRD_PARTY_MODULES>',
     '<TYPES>',
+    '^~/',
+    '<TYPES>^~/',
     '^[.]',
     '<TYPES>^[.]',
     '',

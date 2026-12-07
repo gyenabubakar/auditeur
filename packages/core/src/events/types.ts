@@ -1,5 +1,5 @@
-import type { AnySchema } from '../schema.ts';
-import type { AuditEntry, EventSource } from '../types.ts';
+import type { AnySchema } from '~/schema.ts';
+import type { AuditEntry, EventSource } from '~/types.ts';
 import type { AffectedUserMode, DenyInput, EventDef, LogInput, StageInput } from './inputs.ts';
 import type { PrivacyMarker } from './markers.ts';
 

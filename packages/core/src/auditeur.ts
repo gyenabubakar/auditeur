@@ -1,11 +1,11 @@
 import { currentStore, newStore, runInContext } from './context.ts';
 import { importKek } from './crypto.ts';
 import { decodeEntry } from './decode.ts';
-import { AuditAdapterError, AuditConfigError, AuditValidationError } from './errors.ts';
+import { AuditAdapterError, AuditConfigError, AuditError, AuditValidationError } from './errors.ts';
 import { bindEvent } from './events/index.ts';
 import { build, prepare } from './pipeline/index.ts';
 import { ulid } from './ulid.ts';
-import type { DatabaseAdapter, InsertResult, KeyStore } from './adapter.ts';
+import type { AdapterCapabilities, DatabaseAdapter, InsertResult, KeyStore } from './adapter.ts';
 import type { ContextStore } from './context.ts';
 import type {
   AuditContext,
@@ -35,6 +35,51 @@ export interface AuditeurOptions<Tx> extends Resolvers {
   /** The KEK, for a key store in the same database, or a key store of your own. */
   keys: KekOptions | KeyStore<Tx>;
   tenant?: TenantOptions;
+  /**
+   * `deferred` (the default): entries are sealed after they commit, by `seal()` or
+   * `startSealer()`. `inline`: each write seals its entries before its transaction commits.
+   * No unsealed window, but writes for one tenant run one at a time (ADR 009).
+   */
+  sealing?: SealingMode;
+}
+
+export type SealingMode = 'deferred' | 'inline';
+
+export interface SealRunOptions {
+  /** The most entries to seal per tenant in this run. Defaults to 1000. */
+  limit?: number;
+  /** Seal this tenant only. By default, every tenant with unsealed entries. */
+  tenantId?: string;
+}
+
+export interface SealRun {
+  sealed: number;
+  /** Tenants that had entries sealed. */
+  tenants: number;
+  /** `true` when entries may be left that this run's limits did not reach. */
+  more: boolean;
+}
+
+export interface SealerOptions extends Omit<SealRunOptions, 'tenantId'> {
+  /** How long to wait after a run that left nothing behind. Defaults to 1000 ms. */
+  intervalMs?: number;
+  /** Called when a run fails; the sealer keeps going. Defaults to `console.error`. */
+  onError?: (error: unknown) => void;
+}
+
+export interface Sealer {
+  /** Stops the loop and waits for the run in progress, if any. */
+  stop(): Promise<void>;
+}
+
+export interface Health {
+  sealing: SealingMode;
+  /** Committed entries that are not sealed yet: they are not tamper-evident yet. */
+  pending: number;
+  /** How long the oldest unsealed entry has waited. Alert when it passes about 60 s. */
+  oldestPendingMs: number | null;
+  /** What is wrong with the database tables. Empty when they are fine. */
+  problems: string[];
 }
 
 export interface TenantOptions {
@@ -73,7 +118,15 @@ export interface Auditeur<Tx> extends AuditWriter<Tx> {
   };
   /** The write methods with a fixed context, for code where async context does not carry over. */
   bind(context: AuditContext): AuditWriter<Tx>;
+  /** Seals unsealed entries once. Call it from a cron job when nothing can run in the background. */
+  seal(options?: SealRunOptions): Promise<SealRun>;
+  /** Seals in a loop, for long-running servers. */
+  startSealer(options?: SealerOptions): Sealer;
+  health(): Promise<Health>;
 }
+
+const DEFAULT_SEAL_LIMIT = 1000;
+const DEFAULT_SEAL_INTERVAL_MS = 1000;
 
 interface Staged extends StagedEntry {
   readonly prepared: Prepared;
@@ -96,9 +149,11 @@ export function createInstance<Tx>(
   const { database } = options;
   const events = registerEvents(options.events);
   const capabilities = database.capabilities;
+  const sealing = options.sealing ?? 'deferred';
   let keyStorePromise: Promise<KeyStore<unknown>> | undefined;
 
   checkKeys(options);
+  checkSealing(sealing, capabilities);
 
   function keyStore(): Promise<KeyStore<unknown>> {
     keyStorePromise ??= keyStoreOf(options);
@@ -149,9 +204,11 @@ export function createInstance<Tx>(
       results = await database.insert(
         tx as Tx | null,
         built.map((item) => item.row),
+        { seal: sealing === 'inline' },
       );
     } catch (error) {
-      if (error instanceof AuditAdapterError) throw error;
+      // The adapter's own errors, such as a config error about its tables, pass through.
+      if (error instanceof AuditError) throw error;
 
       throw new AuditAdapterError(`The database adapter failed to insert: ${String(error)}`, {
         cause: error,
@@ -165,6 +222,7 @@ export function createInstance<Tx>(
               ...built[index]!.entry,
               occurredAt: built[index]!.entry.occurredAt ?? result.entry.recordedAt,
               recordedAt: result.entry.recordedAt,
+              seal: result.entry.seal,
             }
           : decodeEntry(result.entry, store),
       ),
@@ -252,6 +310,27 @@ export function createInstance<Tx>(
     return (entry as Staged).prepared;
   }
 
+  async function seal(runOptions: SealRunOptions = {}): Promise<SealRun> {
+    const limit = runOptions.limit ?? DEFAULT_SEAL_LIMIT;
+    const tenants =
+      runOptions.tenantId === undefined
+        ? await database.pendingTenants({ limit })
+        : [runOptions.tenantId];
+    const run: SealRun = { sealed: 0, tenants: 0, more: tenants.length === limit };
+
+    for (const tenantId of tenants) {
+      const result = await database.seal(tenantId, { limit });
+
+      run.sealed += result.sealed;
+
+      if (result.sealed > 0) run.tenants += 1;
+
+      if (result.sealed === limit) run.more = true;
+    }
+
+    return run;
+  }
+
   const unbound = writer(null);
   const instance: Auditeur<Tx> = {
     ...unbound,
@@ -261,6 +340,11 @@ export function createInstance<Tx>(
       get: () => currentStore()?.context,
     },
     bind: (context) => writer(context),
+    seal,
+    startSealer: (sealerOptions = {}) => startSealer(seal, sealerOptions),
+    async health() {
+      return { sealing, ...(await database.health()) };
+    },
   };
 
   const runner: EventRunner = {
@@ -295,6 +379,61 @@ function checkKeys<Tx>(options: AuditeurOptions<Tx>): void {
       throw new AuditConfigError('This database adapter has no key store: pass keys as a KeyStore');
     }
   }
+}
+
+function checkSealing(sealing: SealingMode, capabilities: AdapterCapabilities): void {
+  if (sealing !== 'deferred' && sealing !== 'inline') {
+    throw new AuditConfigError('sealing must be deferred or inline');
+  }
+
+  if (sealing === 'inline' && capabilities.sealing === 'deferred') {
+    throw new AuditConfigError('This database adapter cannot seal inline');
+  }
+}
+
+function startSealer(
+  seal: (options: SealRunOptions) => Promise<SealRun>,
+  options: SealerOptions,
+): Sealer {
+  const intervalMs = options.intervalMs ?? DEFAULT_SEAL_INTERVAL_MS;
+  const onError = options.onError ?? ((error: unknown) => console.error('auditeur sealer:', error));
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let running: Promise<void> | undefined;
+
+  function schedule(delay: number): void {
+    if (stopped) return;
+
+    timer = setTimeout(() => {
+      running = tick();
+    }, delay);
+    // A sealer alone should not keep a Node process running.
+    (timer as { unref?: () => void }).unref?.();
+  }
+
+  async function tick(): Promise<void> {
+    let delay = intervalMs;
+
+    try {
+      const run = await seal(options.limit === undefined ? {} : { limit: options.limit });
+
+      if (run.more) delay = 0;
+    } catch (error) {
+      onError(error);
+    }
+
+    schedule(delay);
+  }
+
+  schedule(0);
+
+  return {
+    async stop() {
+      stopped = true;
+      clearTimeout(timer);
+      await running;
+    },
+  };
 }
 
 function registerEvents(list: readonly EventHandle[]): Set<EventHandle> {

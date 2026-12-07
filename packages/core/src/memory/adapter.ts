@@ -1,6 +1,5 @@
-import { AuditAdapterError } from '../errors.ts';
-import { sealHash } from '../seal-hash.ts';
-import { memoryKeyStore } from './key-store.ts';
+import { AuditAdapterError } from '~/errors.ts';
+import { sealHash } from '~/seal-hash.ts';
 import type {
   DatabaseAdapter,
   InsertResult,
@@ -11,22 +10,9 @@ import type {
   SealOptions,
   SealResult,
   StoredEntry,
-} from '../adapter.ts';
-
-/** A transaction of the memory adapter. Get one from `adapter.transaction()`. */
-export class MemoryTx {
-  state: 'open' | 'committed' | 'rolled back' = 'open';
-  readonly rows: StoredEntry[] = [];
-  readonly reserved: string[] = [];
-  readonly finished: Promise<void>;
-  finish!: () => void;
-
-  constructor() {
-    this.finished = new Promise((resolve) => {
-      this.finish = resolve;
-    });
-  }
-}
+} from '~/adapter.ts';
+import { memoryKeyStore } from './key-store.ts';
+import { MemoryTx } from './tx.ts';
 
 export interface MemoryAdapterOptions {
   /** The database clock. Tests can fix it. */
@@ -80,6 +66,8 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
           byIdempotencyKey.set(entryKey(row.tenantId, row.index.idempotencyKey), row);
         }
       }
+    } else {
+      for (const undo of tx.onRollback) undo();
     }
 
     for (const key of tx.reserved) reservations.delete(key);
@@ -144,11 +132,13 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
     return results;
   }
 
-  async function sealTenant(tenantId: string, limit: number): Promise<SealResult> {
-    const pending = [...committed.values()]
+  function pendingOf(tenantId: string): StoredEntry[] {
+    return [...committed.values()]
       .filter((entry) => entry.tenantId === tenantId && entry.seal === null)
-      .sort(byPosition)
-      .slice(0, limit);
+      .sort(byPosition);
+  }
+
+  async function sealTenant(tenantId: string, pending: StoredEntry[]): Promise<SealResult> {
     let head = heads.get(tenantId) ?? null;
 
     for (const entry of pending) {
@@ -171,6 +161,20 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
     return { sealed: pending.length, lastSequence: head?.sequence ?? null };
   }
 
+  /** Waits for the tenant's lock, as a writer sealing inline waits for the chain head. */
+  function sealLocked(tenantId: string, pick: () => StoredEntry[]): Promise<SealResult> {
+    const previous = sealLocks.get(tenantId) ?? Promise.resolve();
+    const run = previous.then(() => sealTenant(tenantId, pick()));
+    const settled = run.catch(() => undefined);
+
+    sealLocks.set(tenantId, settled);
+    void settled.then(() => {
+      if (sealLocks.get(tenantId) === settled) sealLocks.delete(tenantId);
+    });
+
+    return run;
+  }
+
   const adapter: MemoryAdapter = {
     capabilities: { transactions: 'interactive', sealing: 'both', maxBatch: null },
 
@@ -188,13 +192,19 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
 
       finish(tx, 'committed');
 
+      for (const tenantId of new Set(tx.sealOnCommit.map((entry) => entry.tenantId))) {
+        await sealLocked(tenantId, () =>
+          tx.sealOnCommit.filter((entry) => entry.tenantId === tenantId),
+        );
+      }
+
       return result;
     },
 
-    async insert(tx, rows) {
+    async insert(tx, rows, insertOptions) {
       const own = tx === null || (options.acceptAnyTx === true && !(tx instanceof MemoryTx));
 
-      if (own) return adapter.transaction((fresh) => insertAll(fresh, rows));
+      if (own) return adapter.transaction((fresh) => adapter.insert(fresh, rows, insertOptions));
 
       if (!(tx instanceof MemoryTx)) {
         throw new AuditAdapterError(
@@ -206,7 +216,12 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
         throw new AuditAdapterError(`The transaction is already ${tx.state}`);
       }
 
-      return insertAll(tx, rows);
+      const before = tx.rows.length;
+      const results = await insertAll(tx, rows);
+
+      if (insertOptions?.seal === true) tx.sealOnCommit.push(...tx.rows.slice(before));
+
+      return results;
     },
 
     entries: () => [...committed.values()].sort(byPosition).map(copy),
@@ -236,16 +251,35 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
       return entries.slice(start, start + scanOptions.limit).map(copy);
     },
 
-    seal(tenantId, sealOptions: SealOptions) {
-      const previous = sealLocks.get(tenantId) ?? Promise.resolve();
-      const run = previous.then(() => sealTenant(tenantId, sealOptions.limit));
+    async seal(tenantId, sealOptions: SealOptions) {
+      // Another sealer holds the tenant: skip it, as Postgres does with `skip locked`.
+      if (sealLocks.has(tenantId)) {
+        return { sealed: 0, lastSequence: heads.get(tenantId)?.sequence ?? null };
+      }
 
-      sealLocks.set(
-        tenantId,
-        run.catch(() => undefined),
-      );
+      return sealLocked(tenantId, () => pendingOf(tenantId).slice(0, sealOptions.limit));
+    },
 
-      return run;
+    async pendingTenants(sealOptions) {
+      const oldest = new Map<string, StoredEntry>();
+
+      for (const entry of [...committed.values()].sort(byPosition)) {
+        if (entry.seal === null && !oldest.has(entry.tenantId)) oldest.set(entry.tenantId, entry);
+      }
+
+      return [...oldest.keys()].slice(0, sealOptions.limit);
+    },
+
+    async health() {
+      const pending = [...committed.values()].filter((entry) => entry.seal === null);
+      const oldest = pending.sort(byPosition)[0];
+
+      return {
+        pending: pending.length,
+        oldestPendingMs:
+          oldest === undefined ? null : clock().getTime() - Date.parse(oldest.recordedAt),
+        problems: [],
+      };
     },
 
     keyStore: (kek) => memoryKeyStore(kek),

@@ -1,0 +1,35 @@
+# Postgres for tests and benchmarks, one server per supported version.
+#   pnpm db:up     starts them and waits until they accept connections
+#   pnpm db:down   stops them and deletes their data
+# Data lives in tmpfs, so nothing is kept between runs.
+x-postgres: &postgres
+  environment:
+    POSTGRES_USER: auditeur
+    POSTGRES_PASSWORD: auditeur
+    POSTGRES_DB: auditeur
+  tmpfs:
+    - /var/lib/postgresql
+  command: ['postgres', '-c', 'max_connections=200']
+  healthcheck:
+    test: ['CMD-SHELL', 'pg_isready -U auditeur -d auditeur']
+    interval: 1s
+    timeout: 3s
+    retries: 30
+
+services:
+  pg15:
+    <<: *postgres
+    image: postgres:15
+    ports: ['54315:5432']
+  pg16:
+    <<: *postgres
+    image: postgres:16
+    ports: ['54316:5432']
+  pg17:
+    <<: *postgres
+    image: postgres:17
+    ports: ['54317:5432']
+  pg18:
+    <<: *postgres
+    image: postgres:18
+    ports: ['54318:5432']

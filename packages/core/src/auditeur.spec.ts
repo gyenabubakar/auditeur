@@ -13,7 +13,7 @@ import {
 } from './_test/events.ts';
 import { auditeur, createInstance } from './auditeur.ts';
 import { canonicalize } from './canonicalize.ts';
-import { generateKek, importKek } from './crypto.ts';
+import { emailIndex, generateKek, importKek } from './crypto.ts';
 import { decodeEntry } from './decode.ts';
 import { diff } from './diff.ts';
 import {
@@ -26,8 +26,9 @@ import { defineEvent, pii, secret } from './events/index.ts';
 import { memoryAdapter } from './memory/adapter.ts';
 import { memoryKeyStore } from './memory/key-store.ts';
 import { sha256Hex } from './seal-hash.ts';
+import type { NewEntry } from './adapter.ts';
 import type { AuditeurOptions } from './auditeur.ts';
-import type { MemoryTx } from './memory/adapter.ts';
+import type { MemoryTx } from './memory/tx.ts';
 
 const TENANT = 'tenant_acme';
 const ZOE = { id: 'usr_zoe', email: 'zoe@example.com', name: 'Zoë' };
@@ -859,5 +860,164 @@ describe('registration', () => {
   it('checks action names', () => {
     expect(() => defineEvent('MemberUpdated', {})).toThrow(AuditConfigError);
     expect(() => defineEvent('audit_log.viewed', {})).toThrow(/reserved/);
+  });
+});
+
+describe('sealing and health', () => {
+  async function writeRoleChanges(t: Awaited<ReturnType<typeof setup>>, tenants: string[]) {
+    for (const tenantId of tenants) {
+      await t.audit.context.run({ ...t.context, tenantId }, () =>
+        t.database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx))),
+      );
+    }
+  }
+
+  it('seals every tenant with unsealed entries, and reports the backlog in health', async () => {
+    const t = await setup();
+
+    await writeRoleChanges(t, ['tenant_a', 'tenant_b', 'tenant_a']);
+
+    expect(await t.audit.health()).toMatchObject({ sealing: 'deferred', pending: 3, problems: [] });
+    expect(await t.audit.seal()).toEqual({ sealed: 3, tenants: 2, more: false });
+    expect(await t.audit.health()).toMatchObject({ pending: 0, oldestPendingMs: null });
+    expect(await t.audit.seal()).toEqual({ sealed: 0, tenants: 0, more: false });
+  });
+
+  it('seals one tenant at a time when asked, and says when its limit left entries behind', async () => {
+    const t = await setup();
+
+    await writeRoleChanges(t, ['tenant_a', 'tenant_a', 'tenant_b']);
+
+    expect(await t.audit.seal({ tenantId: 'tenant_a', limit: 1 })).toEqual({
+      sealed: 1,
+      tenants: 1,
+      more: true,
+    });
+    expect((await t.audit.health()).pending).toBe(2);
+  });
+
+  it('seals in the background until stopped', async () => {
+    const t = await setup();
+    const sealer = t.audit.startSealer({ intervalMs: 5 });
+
+    await writeRoleChanges(t, ['tenant_a', 'tenant_b']);
+    await vi.waitFor(async () => expect((await t.audit.health()).pending).toBe(0));
+    await sealer.stop();
+    await writeRoleChanges(t, ['tenant_a']);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect((await t.audit.health()).pending).toBe(1);
+  });
+
+  it('keeps sealing after a run fails, and reports the failure', async () => {
+    const t = await setup();
+    const errors: unknown[] = [];
+    let calls = 0;
+    const flaky = {
+      ...t.database,
+      async pendingTenants(options: { limit: number }) {
+        calls += 1;
+
+        if (calls === 1) throw new Error('database is down');
+
+        return t.database.pendingTenants(options);
+      },
+    };
+
+    const audit = createInstance(
+      { database: flaky, events: [MonitorPaused], keys: t.keyStore },
+      true,
+    );
+
+    const sealer = audit.startSealer({ intervalMs: 5, onError: (error) => errors.push(error) });
+
+    await audit.context.run(t.context, () =>
+      t.database.transaction((tx) =>
+        MonitorPaused.log({ tx, target: { id: 'mon_1' }, metadata: { reason: 'deploy' } }),
+      ),
+    );
+    await vi.waitFor(async () => expect((await t.audit.health()).pending).toBe(0));
+    await sealer.stop();
+
+    expect(errors).toEqual([new Error('database is down')]);
+  });
+
+  it('seals inline, inside the transaction that writes the entry', async () => {
+    const t = await setup({ sealing: 'inline' });
+
+    await writeRoleChanges(t, ['tenant_a', 'tenant_a']);
+
+    const entries = await t.database.scan('tenant_a', { limit: 10 });
+
+    expect(entries.map((entry) => entry.seal?.sequence)).toEqual([1, 2]);
+    expect(await t.audit.health()).toMatchObject({ sealing: 'inline', pending: 0 });
+  });
+
+  it('refuses inline sealing on an adapter that cannot do it, and an unknown mode', async () => {
+    const t = await setup();
+    const deferredOnly = {
+      ...t.database,
+      capabilities: { ...t.database.capabilities, sealing: 'deferred' as const },
+    };
+
+    expect(() =>
+      createInstance(
+        { database: deferredOnly, events: [], keys: t.keyStore, sealing: 'inline' },
+        true,
+      ),
+    ).toThrow(AuditConfigError);
+    expect(() =>
+      createInstance(
+        { database: t.database, events: [], keys: t.keyStore, sealing: 'later' as never },
+        true,
+      ),
+    ).toThrow(AuditConfigError);
+  });
+});
+
+describe('the subject directory', () => {
+  it('lists every person with an email, by an HMAC of the email, never the email itself', async () => {
+    const t = await setup();
+    const rows: NewEntry[][] = [];
+    const insert = t.database.insert;
+
+    t.database.insert = (tx, entries, options) => {
+      rows.push(entries);
+
+      return insert(tx, entries, options);
+    };
+
+    await t.audit.context.run(t.context, () =>
+      t.database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx))),
+    );
+
+    const directory = rows[0]![0]!.directory;
+    const indexKey = (
+      await t.keyStore.keysFor(null, TENANT, { subjects: [], tenant: ['index'], entry: false })
+    ).tenant.get('index')!;
+
+    expect(directory).toEqual([
+      { subjectId: 'usr_zoe', emailHmac: await emailIndex(indexKey, 'zoe@example.com') },
+      { subjectId: 'usr_ada', emailHmac: await emailIndex(indexKey, 'ada@example.com') },
+    ]);
+    expect(JSON.stringify(directory)).not.toContain('example.com');
+  });
+
+  it('is empty when no one in the entry has a known email', async () => {
+    const t = await setup();
+    const rows: NewEntry[][] = [];
+    const insert = t.database.insert;
+
+    t.database.insert = (tx, entries, options) => {
+      rows.push(entries);
+
+      return insert(tx, entries, options);
+    };
+
+    await t.audit.context.run({ tenantId: TENANT, actor: { type: 'system', name: 'job' } }, () =>
+      LoginFailed.deny({ reason: 'bad password', metadata: { username: 'zoe' } }),
+    );
+
+    expect(rows[0]![0]!.directory).toEqual([]);
   });
 });

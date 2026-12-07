@@ -3,10 +3,10 @@
 // augmentation, so it shares this project.
 import type { PostgresDatabase } from 'drizzle-orm/postgres';
 import type { PoolClient } from 'pg';
-import { MemberRoleUpdated } from '../src/_test/events.ts';
-import { auditeur } from '../src/auditeur.ts';
-import { diff } from '../src/diff.ts';
-import type { DatabaseAdapter } from '../src/adapter.ts';
+import { MemberRoleUpdated } from '~/_test/events.ts';
+import { auditeur } from '~/auditeur.ts';
+import { diff } from '~/diff.ts';
+import type { DatabaseAdapter } from '~/adapter.ts';
 
 // The transaction type carries the app's relations, so a binding takes it from the app's db.
 type TxOf<Db extends PostgresDatabase> = Parameters<Parameters<Db['transaction']>[0]>[0];

@@ -1,5 +1,5 @@
-import { AuditConfigError } from '../errors.ts';
-import type { AuditEntry } from '../types.ts';
+import { AuditConfigError } from '~/errors.ts';
+import type { AuditEntry } from '~/types.ts';
 import type { EventHandle, StagedEntry } from './types.ts';
 
 /** What an instance does for `Event.log()`, `Event.deny()` and `Event.stage()`. */

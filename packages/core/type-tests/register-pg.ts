@@ -1,14 +1,14 @@
 // Shows that `Register` types `tx` in `Event.log()` with the app's own transaction type.
 // This folder is its own TypeScript project: an augmentation applies to the whole program.
 import type { PoolClient } from 'pg';
-import { MemberRoleUpdated } from '../src/_test/events.ts';
-import { diff } from '../src/diff.ts';
-import type { DatabaseAdapter } from '../src/adapter.ts';
+import { MemberRoleUpdated } from '~/_test/events.ts';
+import { diff } from '~/diff.ts';
+import type { DatabaseAdapter } from '~/adapter.ts';
 
 declare const database: DatabaseAdapter<PoolClient>;
 declare const client: PoolClient;
 
-declare module '../src/events/inputs.ts' {
+declare module '~/events/inputs.ts' {
   interface Register {
     database: typeof database;
   }

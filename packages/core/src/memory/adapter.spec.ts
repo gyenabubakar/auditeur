@@ -1,4 +1,4 @@
-import { describeAdapterConformance } from '../adapter-tests/index.ts';
+import { describeAdapterConformance } from '~/adapter-tests/index.ts';
 import { memoryAdapter } from './adapter.ts';
 
 describeAdapterConformance('memoryAdapter', () => {

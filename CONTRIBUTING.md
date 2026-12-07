@@ -6,7 +6,7 @@ A change that breaks one of these is not merged, whatever else it adds.
 
 1. **No silent loss.** `log()` either commits with the transaction or throws. There is no
    fire-and-forget mode.
-2. **Insert-only.** No code path issues `UPDATE` or `DELETE` on `audit_events`, with one
+2. **Insert-only.** No code path issues `UPDATE` or `DELETE` on `auditeur_events`, with one
    exception: the retention purge, which writes a signed record of what it removed.
 3. **Secrets never reach storage.** A `secret()` field is masked before it is encoded.
 4. **Personal data is always encrypted at rest**, under a key that can be destroyed.

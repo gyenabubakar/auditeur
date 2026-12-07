@@ -15,5 +15,18 @@
       "entry": ["src/**/*.test-d.ts", "type-tests/*.ts"],
       "project": ["src/**/*.ts", "type-tests/*.ts"],
     },
+    "packages/postgres": {
+      // The build names its entries itself (dist/pg.js is src/pg/index.ts), so list them.
+      "entry": [
+        "src/index.ts",
+        "src/pg/index.ts",
+        "src/drizzle/index.ts",
+        "src/drizzle/schema.ts",
+        "src/cli/main.ts",
+        "bench/*.ts",
+        "chaos/*.ts",
+      ],
+      "project": ["src/**/*.ts", "test/**/*.ts", "bench/**/*.ts", "chaos/**/*.ts"],
+    },
   },
 }

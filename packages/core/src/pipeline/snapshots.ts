@@ -1,7 +1,7 @@
-import { isPlainObject, wellFormed } from '../data.ts';
+import { isPlainObject, wellFormed } from '~/data.ts';
+import type { ActorInput, OriginInput, TargetRef, UserRef } from '~/events/index.ts';
+import type { Actor, Origin, TargetSnapshot, UserSnapshot } from '~/types.ts';
 import { missing, optionalText, refOf } from './checks.ts';
-import type { ActorInput, OriginInput, TargetRef, UserRef } from '../events/index.ts';
-import type { Actor, Origin, TargetSnapshot, UserSnapshot } from '../types.ts';
 import type { BuildRequest } from './types.ts';
 
 /** Caches a lookup in the context, so it runs once per request, not once ever. */

@@ -1,11 +1,12 @@
-import { resolve } from 'node:path';
 import { cloudflareTest } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
+import { tildeAlias } from '../../scripts/tilde-alias.ts';
 
 // Runs the same specs inside workerd, the Cloudflare Workers runtime. `nodejs_compat` is on
 // because that is how apps run core there (it needs `node:async_hooks`).
 export default defineConfig({
   plugins: [
+    tildeAlias(),
     cloudflareTest({
       miniflare: {
         compatibilityDate: '2026-12-01',
@@ -13,11 +14,6 @@ export default defineConfig({
       },
     }),
   ],
-  resolve: {
-    alias: {
-      '~': resolve(import.meta.dirname, 'src'),
-    },
-  },
   test: {
     include: ['src/**/*.spec.ts'],
   },

@@ -1,11 +1,17 @@
-import { canonicalize } from '../canonicalize.ts';
-import { utf8 } from '../encoding.ts';
-import { FORMAT_VERSION, sha256Hex } from '../seal-hash.ts';
-import { ulid } from '../ulid.ts';
-import { encrypt, maskSecrets, privacyTargets } from './privacy.ts';
-import { actorOf, actorSubjectId, originOf, targetSnapshot, userSnapshot } from './snapshots.ts';
-import type { IndexColumns, SubjectRef } from '../adapter.ts';
-import type { Json } from '../canonicalize.ts';
+import { canonicalize } from '~/canonicalize.ts';
+import { emailIndex } from '~/crypto.ts';
+import { utf8 } from '~/encoding.ts';
+import { FORMAT_VERSION, sha256Hex } from '~/seal-hash.ts';
+import { ulid } from '~/ulid.ts';
+import type {
+  DirectoryEntry,
+  IndexColumns,
+  KeyRequest,
+  KeySet,
+  SubjectRef,
+  TenantKeyScope,
+} from '~/adapter.ts';
+import type { Json } from '~/canonicalize.ts';
 import type {
   Actor,
   AuditEntry,
@@ -14,7 +20,10 @@ import type {
   Outcome,
   TargetSnapshot,
   UserSnapshot,
-} from '../types.ts';
+} from '~/types.ts';
+import { encrypt, maskSecrets, presentTargets, privacyTargets, secretValues } from './privacy.ts';
+import { actorOf, actorSubjectId, originOf, targetSnapshot, userSnapshot } from './snapshots.ts';
+import type { Target } from './privacy.ts';
 import type { BuildRequest, Built } from './types.ts';
 
 /** Resolves snapshots, masks secrets, encrypts, and encodes the body (spec section 3). */
@@ -51,20 +60,35 @@ export async function build(request: BuildRequest): Promise<Built> {
     occurredAt: p.occurredAt,
   };
 
-  await maskSecrets(body, request);
-
-  const visible = structuredClone(body);
   const subjects = subjectRefs(actor, affectedUser);
 
   if (target !== null && p.event.options.targetIsPerson) {
     subjects.push({ subjectId: target.id, role: 'target' });
   }
 
-  await encrypt(
+  const secrets = secretValues(body, request);
+  const targets = presentTargets(
     body,
     privacyTargets({ body, actor, target, affectedUser, request, subjects }),
-    request,
   );
+  const emails = emailsOf(actor, affectedUser);
+  const keys = await request.keyStore.keysFor(
+    request.tx,
+    p.tenantId,
+    keyRequest(
+      targets,
+      secrets.some((secret) => secret.mask === 'fingerprint'),
+      emails.length > 0,
+    ),
+  );
+
+  await maskSecrets(body, secrets, keys);
+
+  // Before encryption, which replaces the emails in these snapshots.
+  const directory = await directoryOf(emails, keys);
+  const visible = structuredClone(body);
+
+  await encrypt(body, targets, keys);
 
   const text = canonicalize(body);
 
@@ -77,9 +101,77 @@ export async function build(request: BuildRequest): Promise<Built> {
       bodyHash: await sha256Hex(text),
       index: indexOf(body, actor, actorSubjectId(actor)),
       subjects: dedupe(subjects),
+      directory,
     },
     entry: logicalEntry(visible),
   };
+}
+
+function keyRequest(targets: Target[], fingerprints: boolean, emails: boolean): KeyRequest {
+  const tenant: TenantKeyScope[] = [];
+
+  if (fingerprints) tenant.push('secret-hmac');
+
+  if (emails) tenant.push('index');
+
+  return {
+    subjects: [
+      ...new Set(targets.flatMap((target) => (target.subject === null ? [] : [target.subject]))),
+    ],
+    tenant,
+    entry: targets.some((target) => target.subject === null),
+  };
+}
+
+/** Every person in the entry with a known email, for the subject directory. */
+function emailsOf(actor: Actor, affectedUser: UserSnapshot | null): UserSnapshot[] {
+  const users: UserSnapshot[] = [];
+
+  switch (actor.type) {
+    case 'user':
+      users.push(actor.user);
+      break;
+
+    case 'api_key':
+      users.push(actor.issuedBy);
+      break;
+
+    case 'agent':
+      if (actor.onBehalfOf !== null) users.push(actor.onBehalfOf);
+
+      break;
+
+    case 'impersonation':
+      users.push(actor.operator, actor.subject);
+      break;
+
+    default:
+      break;
+  }
+
+  if (affectedUser !== null) users.push(affectedUser);
+
+  return users.filter((user) => user.email !== null);
+}
+
+async function directoryOf(users: UserSnapshot[], keys: KeySet): Promise<DirectoryEntry[]> {
+  const entries = await Promise.all(
+    users.map(async (user) => ({
+      subjectId: user.id,
+      emailHmac: await emailIndex(keys.tenant.get('index')!, user.email!),
+    })),
+  );
+  const seen = new Set<string>();
+
+  return entries.filter((entry) => {
+    const key = `${entry.subjectId}\u0000${entry.emailHmac}`;
+
+    if (seen.has(key)) return false;
+
+    seen.add(key);
+
+    return true;
+  });
 }
 
 function subjectRefs(actor: Actor, affectedUser: UserSnapshot | null): SubjectRef[] {

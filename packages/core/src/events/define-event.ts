@@ -1,7 +1,7 @@
-import { AuditConfigError } from '../errors.ts';
+import { AuditConfigError } from '~/errors.ts';
+import type { AnySchema, SchemaInput, SchemaOutput } from '~/schema.ts';
+import type { EventSource } from '~/types.ts';
 import { boundInstance } from './registry.ts';
-import type { AnySchema, SchemaInput, SchemaOutput } from '../schema.ts';
-import type { EventSource } from '../types.ts';
 import type { AffectedUserMode } from './inputs.ts';
 import type { PrivacyMarker } from './markers.ts';
 import type { PrivacyPath } from './paths.ts';

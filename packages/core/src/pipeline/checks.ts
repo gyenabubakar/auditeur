@@ -1,5 +1,5 @@
-import { isPlainObject, wellFormed } from '../data.ts';
-import { AuditValidationError } from '../errors.ts';
+import { isPlainObject, wellFormed } from '~/data.ts';
+import { AuditValidationError } from '~/errors.ts';
 
 export function missing(message: string): never {
   throw new AuditValidationError(message);

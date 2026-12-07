@@ -1,12 +1,8 @@
-import { resolve } from 'node:path';
 import { defineConfig } from 'vitest/config';
+import { tildeAlias } from '../../scripts/tilde-alias.ts';
 
 export default defineConfig({
-  resolve: {
-    alias: {
-      '~': resolve(import.meta.dirname, 'src'),
-    },
-  },
+  plugins: [tildeAlias()],
   test: {
     include: ['src/**/*.spec.ts'],
   },

@@ -1,0 +1,116 @@
+-- Auditeur schema version 1: tables and indexes.
+-- The body is the truth; the other columns of auditeur_events are copies used for searching.
+
+create table {{events}} (
+  tenant_id        text        not null,
+  recorded_at      timestamptz not null default date_trunc('milliseconds', clock_timestamp()),
+  id               text        not null,
+  format           smallint    not null,
+  body             bytea       not null,
+  body_hash        bytea       not null,
+  action           text        not null,
+  actor_type       text        not null,
+  actor_id         text,
+  affected_user_id text,
+  target_type      text,
+  target_id        text,
+  outcome          text        not null,
+  changed_fields   text[]      not null default '{}',
+  request_id       text,
+  country          char(2),
+  occurred_at      timestamptz,
+  idempotency_key  text,
+  constraint auditeur_events_pkey primary key (tenant_id, recorded_at, id)
+){{partition_by}};
+create {{unique}}index auditeur_events_id on {{events}} (tenant_id, id);
+create index auditeur_events_time on {{events}} (tenant_id, (coalesce(occurred_at, recorded_at)) desc, id desc);
+create index auditeur_events_action on {{events}} (tenant_id, action text_pattern_ops);
+create index auditeur_events_actor on {{events}} (tenant_id, actor_id) where actor_id is not null;
+create index auditeur_events_affected_user on {{events}} (tenant_id, affected_user_id) where affected_user_id is not null;
+create index auditeur_events_target on {{events}} (tenant_id, target_type, target_id) where target_type is not null;
+create index auditeur_events_target_id on {{events}} (tenant_id, target_id) where target_id is not null;
+create index auditeur_events_request on {{events}} (tenant_id, request_id) where request_id is not null;
+create index auditeur_events_changed_fields on {{events}} using gin (changed_fields);
+
+-- The sealer's queue: written with each entry, deleted when the entry is sealed.
+create table {{pending}} (
+  tenant_id   text        not null,
+  id          text        not null,
+  recorded_at timestamptz not null,
+  constraint auditeur_pending_pkey primary key (tenant_id, id)
+);
+create index auditeur_pending_order on {{pending}} (tenant_id, recorded_at, id);
+
+-- One row per sealed entry. The primary key makes a fork in the chain impossible.
+create table {{seals}} (
+  tenant_id text        not null,
+  sequence  bigint      not null,
+  event_id  text        not null,
+  prev_hash bytea,
+  hash      bytea       not null,
+  sealed_at timestamptz not null default date_trunc('milliseconds', clock_timestamp()),
+  constraint auditeur_seals_pkey primary key (tenant_id, sequence),
+  constraint auditeur_seals_event unique (tenant_id, event_id),
+  constraint auditeur_seals_link check (sequence >= 1 and (sequence = 1) = (prev_hash is null))
+);
+
+-- One row per tenant: the last seal, and the lock sealers take.
+create table {{heads}} (
+  tenant_id text   not null,
+  sequence  bigint not null,
+  hash      bytea,
+  constraint auditeur_chain_heads_pkey primary key (tenant_id),
+  constraint auditeur_chain_heads_hash check ((sequence = 0) = (hash is null))
+);
+
+-- Data keys, wrapped with the KEK. Destroying a key (erasure) sets wrapped to null.
+create table {{keys}} (
+  tenant_id    text        not null,
+  kid          text        not null,
+  scope        text        not null,
+  subject_id   text,
+  kek_id       text        not null,
+  wrapped      bytea,
+  created_at   timestamptz not null default clock_timestamp(),
+  destroyed_at timestamptz,
+  constraint auditeur_keys_pkey primary key (tenant_id, kid),
+  constraint auditeur_keys_scope check (scope in ('subject', 'entry', 'secret-hmac', 'index')),
+  constraint auditeur_keys_subject check ((scope = 'subject') = (subject_id is not null)),
+  constraint auditeur_keys_destroyed check ((wrapped is null) = (destroyed_at is not null))
+);
+create unique index auditeur_keys_one_per_subject on {{keys}} (tenant_id, subject_id) where scope = 'subject' and destroyed_at is null;
+create unique index auditeur_keys_one_per_tenant on {{keys}} (tenant_id, scope) where scope in ('secret-hmac', 'index') and destroyed_at is null;
+
+-- Finds a person by email without storing the email: HMAC(tenant index key, normalized email).
+create table {{subjects}} (
+  tenant_id  text  not null,
+  subject_id text  not null,
+  email_hmac bytea not null,
+  constraint auditeur_subjects_pkey primary key (tenant_id, subject_id, email_hmac)
+);
+create index auditeur_subjects_email on {{subjects}} (tenant_id, email_hmac);
+
+-- Every person an entry mentions, and how: for subject export and erasure.
+create table {{subject_refs}} (
+  tenant_id  text not null,
+  event_id   text not null,
+  subject_id text not null,
+  role       text not null,
+  constraint auditeur_subject_refs_pkey primary key (tenant_id, subject_id, event_id, role)
+);
+
+-- Idempotency keys, in their own table so they stay unique when entries are partitioned.
+create table {{idempotency}} (
+  tenant_id       text        not null,
+  idempotency_key text        not null,
+  event_id        text        not null,
+  recorded_at     timestamptz not null,
+  constraint auditeur_idempotency_pkey primary key (tenant_id, idempotency_key)
+);
+
+-- The schema version, and when logging started.
+create table {{meta}} (
+  key   text not null,
+  value text not null,
+  constraint auditeur_meta_pkey primary key (key)
+);

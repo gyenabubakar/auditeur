@@ -1,5 +1,5 @@
-import type { DatabaseAdapter } from '../adapter.ts';
-import type { ApiKeySnapshot, EventSource } from '../types.ts';
+import type { DatabaseAdapter } from '~/adapter.ts';
+import type { ApiKeySnapshot, EventSource } from '~/types.ts';
 
 /**
  * Augment this to type `tx` in `Event.log()` with your adapter's transaction:

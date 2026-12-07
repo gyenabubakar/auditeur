@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+// oxlint-disable-next-line no-restricted-imports -- the shared vectors live in the repo's spec/
 import vector from '../../../spec/vectors/entry-v1.json' with { type: 'json' };
 import { canonicalize } from './canonicalize.ts';
 import { fingerprint } from './crypto.ts';

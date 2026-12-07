@@ -118,6 +118,28 @@
   },
   "overrides": [
     {
+      "files": [
+        "packages/*/src/**",
+        "packages/*/test/**",
+        "packages/*/type-tests/**",
+        "packages/*/bench/**",
+        "packages/*/chaos/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../*", "../**"],
+                "message": "Import from the package's src with '~/', or from the same folder with './'."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["**/*.svelte"],
       "rules": {
         "auditeur/max-consecutive-statements": "off",

@@ -1,11 +1,11 @@
-import { callerObject, isPlainObject, setOwn, wellFormed } from '../data.ts';
-import { diff } from '../diff.ts';
-import { AuditTenantError, AuditValidationError } from '../errors.ts';
-import { declaredKeys, hidePrivateIssues, issueKeys, validate } from '../schema.ts';
+import { callerObject, isPlainObject, setOwn, wellFormed } from '~/data.ts';
+import { diff } from '~/diff.ts';
+import { AuditTenantError, AuditValidationError } from '~/errors.ts';
+import { declaredKeys, hidePrivateIssues, issueKeys, validate } from '~/schema.ts';
+import type { JsonObject } from '~/canonicalize.ts';
+import type { ActorInput, EventHandle, OriginInput, TargetRef, UserRef } from '~/events/index.ts';
+import type { Changes } from '~/types.ts';
 import { missing, refOf } from './checks.ts';
-import type { JsonObject } from '../canonicalize.ts';
-import type { ActorInput, EventHandle, OriginInput, TargetRef, UserRef } from '../events/index.ts';
-import type { Changes } from '../types.ts';
 import type { Prepared, PrepareRequest } from './types.ts';
 
 const INPUT_KEYS = new Set([

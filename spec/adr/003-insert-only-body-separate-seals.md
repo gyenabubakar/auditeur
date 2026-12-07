@@ -11,7 +11,7 @@ insert-only.
 ## Decision
 
 Entry rows are never updated. The sealer writes each seal as a new row in its own table
-(`audit_seals`), keyed by tenant and sequence.
+(`auditeur_seals`), keyed by tenant and sequence.
 
 ## Consequences
 
