@@ -1,0 +1,41 @@
+{
+  "name": "@auditeur/monorepo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "prepare": "husky",
+    "build": "pnpm -r --workspace-concurrency=1 run build",
+    "test": "pnpm -r --parallel run test",
+    "typecheck": "pnpm run build && pnpm -r --parallel run typecheck",
+    "dup": "jscpd",
+    "knip": "knip",
+    "commitlint": "commitlint --edit",
+    "commitlint:last": "commitlint --from HEAD~1 --to HEAD --verbose",
+    "lint": "oxlint --fix .",
+    "lint:check": "oxlint .",
+    "format": "prettier --cache --log-level=error --write .",
+    "format:check": "prettier --cache --log-level=error --check .",
+    "clean": "pnpm -r --parallel run clean && rm -rf node_modules",
+    "check": "pnpm format && pnpm typecheck && pnpm lint && pnpm knip && pnpm dup && pnpm test",
+    "check:ci": "pnpm format:check && pnpm typecheck && pnpm lint:check && pnpm knip && pnpm dup && pnpm test"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^20.5.0",
+    "@commitlint/config-conventional": "^20.5.0",
+    "@ianvs/prettier-plugin-sort-imports": "^4.4.2",
+    "@types/node": "^24.12.0",
+    "husky": "^9.1.7",
+    "jscpd": "^4.2.3",
+    "knip": "6.41.0",
+    "lint-staged": "^15.4.3",
+    "oxlint": "^1.81.0",
+    "oxlint-plugin-eslint": "^1.81.0",
+    "prettier": "^3.5.3",
+    "typescript": "^6.0.2",
+    "vitest": "^4.1.2"
+  }
+}

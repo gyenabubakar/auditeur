@@ -1,0 +1,13 @@
+{
+  "gitignore": true,
+  "ignore": [
+    "**/*.spec.ts",
+    "**/*.test.ts",
+    "**/*.test-d.ts",
+    "**/*.bench.ts",
+    "**/dist/**",
+    "**/.svelte-kit/**"
+  ],
+  "reporters": ["console"],
+  "threshold": 5
+}

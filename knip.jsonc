@@ -1,0 +1,17 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  // Tag an export `@declarationEmit` when nothing imports it, but tsc needs it
+  // exported to write another file's .d.ts (error TS4058).
+  "tags": ["-declarationEmit"],
+  // Knip reads each package's `exports` and finds the src file behind each dist
+  // path, and reads vitest configs for `*.spec.ts`. Add `*.test.ts` and `*.test-d.ts`
+  // type tests to a workspace's `entry` once it has some, since only `tsc` checks them.
+  "workspaces": {
+    ".": {
+      "project": ["scripts/**", "lint-rules/**", "*.{js,ts}"],
+    },
+    "packages/core": {
+      "project": ["src/**/*.ts"],
+    },
+  },
+}

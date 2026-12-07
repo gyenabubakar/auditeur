@@ -1,0 +1,102 @@
+# CI gate for pull requests and direct pushes to main.
+#
+# Security: `pull_request` (not `pull_request_target`) → fork PRs run with a
+# read-only token and no secret access. No secrets are used here, and actions
+# are pinned to commit SHAs. Never interpolate untrusted input into `run:`.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: ['**/*.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**/*.md']
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: Decide whether CI is needed
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.filter.outputs.should_run }}
+    steps:
+      - id: filter
+        name: Skip merged pull request pushes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          if [[ "$EVENT_NAME" != "push" ]]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! merged_pr="$(gh api \
+            "/repos/${REPOSITORY}/commits/${SHA}/pulls" \
+            --jq 'any(.[]; .merged_at != null)')"; then
+            echo "::warning::Could not check whether this push came from a merged pull request; running CI."
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "$merged_pr" == "true" ]]; then
+            echo "This push is a merged pull request; skipping duplicate CI."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "This is a direct push; running CI."
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  checks:
+    name: Checks + unit tests
+    needs: gate
+    if: needs.gate.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Format check
+        run: pnpm format:check
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint:check
+
+      - name: Unused code and dependencies
+        run: pnpm knip
+
+      - name: Duplication check
+        run: pnpm dup
+
+      - name: Unit tests
+        run: pnpm test
