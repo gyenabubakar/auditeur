@@ -33,12 +33,16 @@
   "scripts": {
     "build": "tsc && vite build",
     "prepack": "pnpm run build",
-    "test": "vitest run --passWithNoTests",
+    "test": "vitest run",
+    "test:bun": "bun --bun x vitest run",
+    "test:deno": "deno run -A ../../node_modules/vitest/vitest.mjs run",
+    "test:workers": "vitest run --config vitest.workers.config.ts",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf dist node_modules"
   },
   "devDependencies": {
+    "@cloudflare/vitest-plugin": "~1.10.3",
     "vite": "^8.0.8",
     "vite-plugin-dts": "^4.5.4"
   }

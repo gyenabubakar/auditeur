@@ -1,0 +1,65 @@
+{
+  "format": 1,
+  "vectors": [
+    {
+      "name": "first entry of a tenant",
+      "body": "{\"action\":\"member.role_updated\",\"format\":1,\"id\":\"01JF6Z3M4K7Q8R9S0T1V2W3X4Y\",\"outcome\":\"allowed\",\"tenantId\":\"tenant_acme\"}",
+      "bodyHash": "bf282273cde2b2b3652b08ae73bbfd5482d2638e2b6f69b54db0cff7634c612f",
+      "seal": {
+        "tenantId": "tenant_acme",
+        "sequence": 1,
+        "eventId": "01JF6Z3M4K7Q8R9S0T1V2W3X4Y",
+        "recordedAt": "2026-01-31T09:15:00.000Z",
+        "bodyHash": "bf282273cde2b2b3652b08ae73bbfd5482d2638e2b6f69b54db0cff7634c612f",
+        "prevHash": null
+      },
+      "sealInput": "{\"bodyHash\":\"bf282273cde2b2b3652b08ae73bbfd5482d2638e2b6f69b54db0cff7634c612f\",\"eventId\":\"01JF6Z3M4K7Q8R9S0T1V2W3X4Y\",\"format\":1,\"prevHash\":null,\"recordedAt\":\"2026-01-31T09:15:00.000Z\",\"sequence\":1,\"tenantId\":\"tenant_acme\"}",
+      "sealHash": "892a0f0157ac486a1dbeebfb6b5c4045b2b5decb8b947604c9fb63d85525d870"
+    },
+    {
+      "name": "second entry, non-ASCII text in the body",
+      "body": "{\"action\":\"member.invited\",\"format\":1,\"id\":\"01JF6Z3M4K7Q8R9S0T1V2W3X4Z\",\"metadata\":{\"note\":\"Zoë ✓ 😂\"},\"outcome\":\"allowed\",\"tenantId\":\"tenant_acme\"}",
+      "bodyHash": "137913cd7a746cbb951f93786054ec2fd2611df124f61950199a5d69a8c6a3cb",
+      "seal": {
+        "tenantId": "tenant_acme",
+        "sequence": 2,
+        "eventId": "01JF6Z3M4K7Q8R9S0T1V2W3X4Z",
+        "recordedAt": "2026-01-31T09:15:00.001Z",
+        "bodyHash": "137913cd7a746cbb951f93786054ec2fd2611df124f61950199a5d69a8c6a3cb",
+        "prevHash": "892a0f0157ac486a1dbeebfb6b5c4045b2b5decb8b947604c9fb63d85525d870"
+      },
+      "sealInput": "{\"bodyHash\":\"137913cd7a746cbb951f93786054ec2fd2611df124f61950199a5d69a8c6a3cb\",\"eventId\":\"01JF6Z3M4K7Q8R9S0T1V2W3X4Z\",\"format\":1,\"prevHash\":\"892a0f0157ac486a1dbeebfb6b5c4045b2b5decb8b947604c9fb63d85525d870\",\"recordedAt\":\"2026-01-31T09:15:00.001Z\",\"sequence\":2,\"tenantId\":\"tenant_acme\"}",
+      "sealHash": "db720c521f6ad75d2435646966feec0cef5acbc9897ae5ec0db3f9fd3a04fe8a"
+    },
+    {
+      "name": "third entry, same recordedAt as the second",
+      "body": "{\"action\":\"member.removed\",\"denialReason\":\"scope members:write not granted\",\"format\":1,\"id\":\"01JF6Z3M4K7Q8R9S0T1V2W3X50\",\"outcome\":\"denied\",\"tenantId\":\"tenant_acme\"}",
+      "bodyHash": "593b2c1c6847efd3d81a9d84b46ca1e8b48011391a4ae3e4771fc32561166868",
+      "seal": {
+        "tenantId": "tenant_acme",
+        "sequence": 3,
+        "eventId": "01JF6Z3M4K7Q8R9S0T1V2W3X50",
+        "recordedAt": "2026-01-31T09:15:00.001Z",
+        "bodyHash": "593b2c1c6847efd3d81a9d84b46ca1e8b48011391a4ae3e4771fc32561166868",
+        "prevHash": "db720c521f6ad75d2435646966feec0cef5acbc9897ae5ec0db3f9fd3a04fe8a"
+      },
+      "sealInput": "{\"bodyHash\":\"593b2c1c6847efd3d81a9d84b46ca1e8b48011391a4ae3e4771fc32561166868\",\"eventId\":\"01JF6Z3M4K7Q8R9S0T1V2W3X50\",\"format\":1,\"prevHash\":\"db720c521f6ad75d2435646966feec0cef5acbc9897ae5ec0db3f9fd3a04fe8a\",\"recordedAt\":\"2026-01-31T09:15:00.001Z\",\"sequence\":3,\"tenantId\":\"tenant_acme\"}",
+      "sealHash": "69353649ee3a66a5bd41b85e4dd3cae74f744075e8612aad22fc05e612bb3549"
+    },
+    {
+      "name": "first entry of another tenant, non-ASCII tenant id",
+      "body": "{\"action\":\"auth.login_failed\",\"format\":1,\"id\":\"01JF6Z3M4K7Q8R9S0T1V2W3X51\",\"outcome\":\"denied\",\"tenantId\":\"tenant_glöbex\"}",
+      "bodyHash": "00360bca1061e1c33422804e954b1788ebf5cb9d78da465048f11e9244e519de",
+      "seal": {
+        "tenantId": "tenant_glöbex",
+        "sequence": 1,
+        "eventId": "01JF6Z3M4K7Q8R9S0T1V2W3X51",
+        "recordedAt": "2026-02-01T00:00:00.000Z",
+        "bodyHash": "00360bca1061e1c33422804e954b1788ebf5cb9d78da465048f11e9244e519de",
+        "prevHash": null
+      },
+      "sealInput": "{\"bodyHash\":\"00360bca1061e1c33422804e954b1788ebf5cb9d78da465048f11e9244e519de\",\"eventId\":\"01JF6Z3M4K7Q8R9S0T1V2W3X51\",\"format\":1,\"prevHash\":null,\"recordedAt\":\"2026-02-01T00:00:00.000Z\",\"sequence\":1,\"tenantId\":\"tenant_glöbex\"}",
+      "sealHash": "9e1e3fec27fb57d94b5b6d151793b735992adf3f62c2eb682640429fda190f03"
+    }
+  ]
+}

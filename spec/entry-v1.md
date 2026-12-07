@@ -1,0 +1,265 @@
+# Entry format, version 1
+
+Status: **draft**. It may change in ways that break stored entries until the first release
+candidate of `1.0.0`. Entries written by alpha or beta releases may then fail to verify or
+decrypt with later releases. From the first release candidate on, entries that are already
+stored must always verify and decrypt, so a change that would break them needs a new format
+version (`"format": 2`) that readers support alongside this one.
+
+This is the contract for what auditeur stores and hashes. Anyone can build a verifier from it
+and the test vectors in [`vectors/`](./vectors/), without reading auditeur's code.
+
+The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
+
+## 1. Overview
+
+- Each audit entry is stored as one **body**: a canonical JSON text (section 3).
+- The body is the source of truth. Database columns used for search are copies of body
+  fields, and verification checks that they match.
+- Personal data in the body is encrypted, so destroying a key makes it unreadable without
+  changing a single hashed byte (section 4).
+- The database assigns `recordedAt`. A separate sealer then assigns each entry a
+  `sequence` and links it into a **hash chain**, one chain per tenant (section 5).
+
+## 2. The logical entry
+
+This is the entry as readers see it, after decryption. Field types are TypeScript.
+
+```ts
+type AuditEntry = {
+  id: string; // ULID, section 6.1
+  tenantId: string;
+  action: string; // "category.operation", past tense, section 7
+  eventVersion: number;
+  source: 'internal' | 'external';
+
+  actor: Actor;
+  target: TargetSnapshot | null;
+  affectedUser: UserSnapshot | null;
+
+  outcome: 'allowed' | 'denied';
+  denialReason: string | null;
+
+  changes: Changes | null;
+  metadata: Record<string, Json>;
+  origin: Origin | null;
+
+  requestId: string | null;
+  causedBy: string | null; // id of the entry that triggered this one
+  batchId: string | null;
+  idempotencyKey: string | null;
+
+  occurredAt: string; // equals recordedAt unless source is 'external'
+  recordedAt: string; // assigned by the database clock, never by the caller
+
+  seal: Seal | null; // null until the entry is sealed
+};
+
+type Actor =
+  | { type: 'user'; user: UserSnapshot }
+  | { type: 'api_key'; key: ApiKeySnapshot; issuedBy: UserSnapshot }
+  | { type: 'system'; name: string }
+  | { type: 'agent'; name: string; onBehalfOf: UserSnapshot | null }
+  | { type: 'impersonation'; operator: UserSnapshot; subject: UserSnapshot }
+  | { type: 'anonymous' }; // for example, a failed login with an unknown username
+
+type UserSnapshot = { id: string; email: string | null; name: string | null };
+type ApiKeySnapshot = { id: string; name: string | null; prefix: string | null };
+type TargetSnapshot = { type: string; id: string; name: string | null };
+
+type Changes = {
+  fields: string[]; // the fields that changed, sorted
+  before: Record<string, Json> | null; // null: the target did not exist
+  after: Record<string, Json> | null; // null: the target no longer exists
+};
+
+type Origin = { ip: string | null; userAgent: string | null; country: string | null };
+
+type Seal = { sequence: number; prevHash: string | null; hash: string; sealedAt: string };
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+```
+
+- `outcome` is `'denied'` exactly when `denialReason` is not null.
+- `changes.fields` lists every top-level key whose value differs between `before` and
+  `after`, sorted by UTF-16 code units. Setting a field to the value it already had is not a
+  change.
+- `changes` is a diff, not a copy of the record. When `before` and `after` are both objects,
+  each holds exactly the keys in `fields`. When one side is `null`, `fields` lists every key of
+  the other side.
+- `country` is an ISO 3166-1 alpha-2 code in upper case.
+
+## 3. The stored body
+
+### 3.1 Encoding
+
+- The body is the object described in 3.2, serialized with the **JSON
+  Canonicalization Scheme** ([RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)) and encoded
+  as UTF-8.
+- It is stored as raw bytes (Postgres `bytea`), never as `json` or `jsonb`: those reorder
+  keys and rewrite numbers, which would change the hash.
+- `bodyHash` is `SHA-256(body bytes)`.
+
+### 3.2 Fields
+
+The body is a JSON object with exactly these members:
+
+- `format`: the number `1`.
+- `id`, `tenantId`, `action`, `eventVersion`, `source`, `actor`, `target`, `affectedUser`,
+  `outcome`, `denialReason`, `changes`, `metadata`, `origin`, `requestId`, `causedBy`,
+  `batchId` and `idempotencyKey`: as in section 2, with the privacy envelopes of section 4.
+- `occurredAt`: the caller's time when `source` is `'external'`, else `null`.
+
+- `recordedAt` and `seal` are **not** in the body. The database assigns `recordedAt` at
+  insert and the sealer assigns the seal, both after the body is hashed. The seal hash covers
+  `recordedAt` (section 5).
+- For an internal entry, a reader sets `occurredAt` to `recordedAt`. A stored `occurred_at`
+  column, if there is one, holds `recordedAt` for internal entries, and verification checks it
+  against that.
+- **Every member is always present.** A missing value is written as `null` (or `{}` for
+  `metadata`), never left out, so one entry has exactly one encoding. The same holds inside
+  the snapshot objects of section 2.
+- A reader MUST refuse a body whose `format` it does not know, and MUST NOT guess.
+
+### 3.3 Values
+
+- Numbers MUST be finite. Integers MUST be in the safe range, `-(2^53 - 1)` to `2^53 - 1`.
+  A larger integer MUST be written as a string.
+- Strings MUST be valid Unicode: no lone surrogates (RFC 8785 requires I-JSON).
+- Times are RFC 3339 in UTC with exactly three fractional digits:
+  `2026-01-31T09:15:00.000Z`.
+- In caller data (`metadata`, `changes.before`, `changes.after`), a writer MUST remove an
+  object member whose value is `undefined` before building the body, as `JSON.stringify`
+  does, and MUST reject `undefined` inside an array. Any other value that is not JSON, such as
+  a `Date` or a function, MUST be rejected, never converted.
+- An object key in caller data MUST NOT start
+  with `$`. Keys that start with `$` are reserved for the envelopes in section 4, so a reader
+  can always tell an envelope from data.
+
+## 4. Privacy envelopes
+
+A value that must not be stored as plain text is replaced, at its place in the body, by an
+object with a single `$`-prefixed key.
+
+### 4.1 Encrypted values
+
+```json
+{ "$enc": { "v": 1, "alg": "A256GCM", "kid": "…", "iv": "…", "ct": "…" } }
+```
+
+- `alg` is `A256GCM`: AES-256 in GCM mode with a 96-bit IV and a 128-bit tag.
+- `kid` names the data key in the tenant's key store.
+- `iv` is the 12-byte IV, and `ct` is the ciphertext with the 16-byte tag appended (the
+  output of Web Crypto's `encrypt`). Both are base64url without padding.
+- The plaintext is the UTF-8 bytes of the JCS serialization of the original JSON value, so any
+  JSON value can be encrypted, not only strings.
+- The additional authenticated data is the UTF-8 bytes of
+  `JCS({ "tenantId": …, "eventId": …, "path": …, "kid": … })`, where `path` is the
+  member's location in the body as a JSON Pointer (RFC 6901), such as `/metadata/note`. A
+  ciphertext copied to another entry or another field fails to decrypt.
+- Each encryption MUST use a fresh random IV.
+- The body hash covers the envelope, ciphertext included. Destroying the key makes the value
+  unreadable and changes no hashed byte.
+- A reader shows a value whose key was destroyed as `null`. This is how an erased person's
+  `email` and `name` become `null`, while their `id` stays.
+
+### 4.2 Masked secrets
+
+```json
+{ "$secret": { "v": 1, "mask": "fingerprint", "value": "a1b2c3d4" } }
+```
+
+A secret is masked before the body is built, so its plain value never reaches storage.
+
+`value` depends on `mask`:
+
+- `drop`: `null`. Shown as `[secret]`.
+- `fingerprint`: the first 8 lowercase hex characters of HMAC-SHA-256, keyed with the
+  tenant's `secret-hmac` key, over the UTF-8 JCS of the value. It shows that the value changed
+  without revealing it.
+- `custom`: the string the event's own mask function returned.
+
+## 5. The hash chain
+
+```
+sealHash = SHA-256( UTF-8( JCS({
+  "format": 1,
+  "tenantId": …,
+  "sequence": …,
+  "eventId": …,
+  "recordedAt": …,
+  "bodyHash": …,
+  "prevHash": …
+}) ) )
+```
+
+- `sequence` starts at 1 in each tenant and increases by exactly 1. A missing number is a
+  gap, and a gap is evidence that an entry was removed.
+- `prevHash` is the `sealHash` of `sequence - 1` in the same tenant, and `null` for
+  sequence 1 only.
+- `bodyHash` and `prevHash` are written as 64 lowercase hex characters, `recordedAt` as in
+  section 3.3, and `sequence` as a JSON number.
+- There is one chain per tenant. A global chain would make every write in the system wait in
+  one line.
+- `sequence` proves the **order of sealing** and that nothing is missing. It does not prove
+  the order things happened in: a transaction that started first but committed later gets a
+  later sequence. `occurredAt` and `recordedAt` carry time.
+- Hashes are lowercase hex in the logical entry and raw 32-byte values in storage.
+
+## 6. Identifiers and time
+
+### 6.1 Entry ids
+
+`id` is a [ULID](https://github.com/ulid/spec) in its canonical form: 26 upper-case Crockford
+base32 characters. It is generated by the writer and only breaks ties between entries with the
+same `recordedAt`. Ordering is proved by `sequence`, not by the id.
+
+### 6.2 `recordedAt`
+
+`recordedAt` comes from the **database clock** at insert time (Postgres `clock_timestamp()`),
+so there is one time source per database, not one per app server. It is truncated to
+milliseconds when it is assigned, so the stored value and the hashed value are the same. In
+Postgres, the column default is `date_trunc('milliseconds', clock_timestamp())`.
+
+## 7. Actions
+
+- `action` MUST match `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`, and SHOULD be in the past tense,
+  such as `member.role_updated`.
+- These categories are reserved for entries auditeur writes itself:
+  - `audit_log.*`: reads, exports, holds, purges and erasures of the log
+  - `data.*`: erasure records
+
+## 8. Test vectors
+
+[`vectors/seal-v1.json`](./vectors/seal-v1.json) holds a short chain for two tenants. Each
+vector gives:
+
+- `body`: the canonical body text, and `bodyHash`, its SHA-256
+- `seal`: the inputs of section 5, and `sealInput`, their exact JCS text
+- `sealHash`: the expected result
+
+The vector bodies are short examples, not complete entries: the seal hash treats the body as
+bytes. A verifier is correct when it reproduces every `bodyHash`, `sealInput` and `sealHash`,
+and when each `prevHash` equals the previous `sealHash` in the same tenant.
+
+## 9. Differences from auditlog.dev
+
+The entry is based on the event model at [auditlog.dev](https://auditlog.dev). Every field it
+defines is here. These are the places where this format differs, and why:
+
+- **Names.** Fields are camelCase, `workspace_id` is `tenantId`, and the actor's snapshot is
+  named for what it holds (`user`, `key`) instead of `snapshot`.
+- **`origin` and `requestId` can be `null`.** A scheduled job or a system actor has no network
+  origin and no request.
+- **An `anonymous` actor is added**, for denials with no known user, such as a failed login
+  for an unknown username. Without it, the actor would be `null`, the gap the tagged union
+  exists to close.
+- **Masked secrets keep how they were masked.** Instead of a fixed text like
+  `[redacted:write-time]`, a secret is stored as a `$secret` envelope (section 4.2), which can
+  carry a fingerprint that shows a value changed without revealing it.
+- **Erasure destroys keys instead of nulling columns.** auditlog.dev mentions this as an
+  option. It needs no `UPDATE`, and the hash chain still verifies after an erasure.
+- **`sequence` is part of the seal, not the body**, because it is assigned after commit
+  (section 5).
+- **Fields are added** for what auditlog.dev leaves out: `eventVersion`, `source`,
+  `causedBy`, `batchId`, `idempotencyKey`, `format` and the seal.
