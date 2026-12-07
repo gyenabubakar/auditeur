@@ -167,3 +167,93 @@ jobs:
         run: pnpm run "$SCRIPT"
         env:
           SCRIPT: ${{ matrix.script }}
+
+  # The Postgres adapter, through both bindings, on every supported Postgres version.
+  postgres:
+    name: Postgres ${{ matrix.postgres }}
+    needs: gate
+    if: needs.gate.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: [15, 16, 17, 18]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: auditeur
+          POSTGRES_PASSWORD: auditeur
+          POSTGRES_DB: auditeur
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U auditeur -d auditeur"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Postgres tests
+        run: pnpm --filter @auditeur/postgres test
+        env:
+          AUDITEUR_PG_URLS: pg${{ matrix.postgres }}=postgres://auditeur:auditeur@localhost:5432/auditeur
+          AUDITEUR_PG_REQUIRED: '1'
+
+      # Writers and sealers are killed and their connections cut under load; every chain must
+      # end whole. Once, on the newest Postgres.
+      - name: Chaos test
+        if: matrix.postgres == 18
+        run: node packages/postgres/chaos/run.ts 20
+        env:
+          CHAOS_URL: postgres://auditeur:auditeur@localhost:5432/auditeur
+
+  example:
+    name: SvelteKit example builds
+    needs: gate
+    if: needs.gate.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the packages and the example
+        run: pnpm build && pnpm --filter @auditeur/example-sveltekit build
+        env:
+          # SvelteKit checks the env vars while it builds; nothing connects.
+          DATABASE_URL: postgres://build
+          AUDITEUR_KEK: build
