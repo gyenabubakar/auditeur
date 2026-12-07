@@ -158,15 +158,20 @@ export function sqlKeyStore(
   return {
     keysFor,
 
-    async getKey(tenantId, kid) {
+    async getKey(tenantId, kid, tx = null) {
       const id = `${tenantId}\u0000${kid}`;
       const hit = cache.get(id);
 
       if (hit !== undefined && hit.expires > Date.now()) return hit.key;
 
-      const [row] = await db.executor(null).query(KEYS(n, 'get'), [tenantId, kid]);
+      const [row] = await db.executor(tx).query(KEYS(n, 'get'), [tenantId, kid]);
 
-      const key = row === undefined ? Promise.resolve(null) : unwrapForWrite(row);
+      // Not cached: a key `tx` sees may yet roll back, and a missing one may yet commit.
+      if (row === undefined) return null;
+
+      if (tx !== null) return unwrapForWrite(row);
+
+      const key = unwrapForWrite(row);
 
       cache.set(id, { key, expires: Date.now() + ttl });
       key.catch(() => cache.delete(id));

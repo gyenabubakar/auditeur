@@ -119,7 +119,7 @@ export function createTestAudit(options: TestAuditOptions): TestAudit {
 function lazyKeyStore(store: Promise<KeyStore<unknown>>): KeyStore<unknown> {
   return {
     keysFor: async (tx, tenantId, request) => (await store).keysFor(tx, tenantId, request),
-    getKey: async (tenantId, kid) => (await store).getKey(tenantId, kid),
+    getKey: async (tenantId, kid, tx) => (await store).getKey(tenantId, kid, tx),
     destroy: async (tenantId, kids) => (await store).destroy(tenantId, kids),
   };
 }

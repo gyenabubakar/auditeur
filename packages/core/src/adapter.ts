@@ -142,7 +142,8 @@ export interface KeyStore<Tx = unknown> {
    * only if it commits. A subject whose key was destroyed gets a new one.
    */
   keysFor(tx: Tx | null, tenantId: string, request: KeyRequest): Promise<KeySet>;
-  getKey(tenantId: string, kid: string): Promise<DataKey | null>;
+  /** With `tx`, also finds keys that `tx` created and has not committed yet. */
+  getKey(tenantId: string, kid: string, tx?: Tx | null): Promise<DataKey | null>;
   destroy(tenantId: string, kids: string[]): Promise<void>;
 }
 

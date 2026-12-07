@@ -219,10 +219,30 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
 
     it('reports missing tables', async () => {
       const db = await fresh(database, { migrate: false });
-      const problems = (await postgresAdapter(db.driver, db.options).health()).problems;
+      const adapter = postgresAdapter(db.driver, db.options);
+      const problems = (await adapter.health()).problems;
 
       expect(problems).toContain("auditeur_events is missing: apply Auditeur's migrations");
       expect(problems).toHaveLength(9);
+      await expect(adapter.pendingTenants({ limit: 10 })).rejects.toThrow(AuditConfigError);
+    });
+
+    it('returns the personal data of a replayed entry in the transaction that wrote it', async () => {
+      const db = await fresh(database);
+      const { audit } = instance(db);
+      function event(tx: unknown) {
+        return { ...roleChange(tx), idempotencyKey: 'once' };
+      }
+
+      const [first, replay] = await audit.context.run(CONTEXT, () =>
+        db.transaction(async (tx) => [
+          await audit.log(RoleChanged, event(tx)),
+          await audit.log(RoleChanged, event(tx)),
+        ]),
+      );
+
+      expect(replay!.id).toBe(first!.id);
+      expect(replay!.metadata).toEqual({ contact: 'ada@example.com' });
     });
 
     it('migrates once, and does nothing the second time', async () => {

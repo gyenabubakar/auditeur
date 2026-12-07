@@ -302,6 +302,21 @@ async function sealPass(adapter: PostgresAdapter<unknown>, options: SealOptions,
   return pass;
 }
 
+/** A pass that cannot stop the watcher: a lost connection is reported, and the next pass retries. */
+async function watchedPass(
+  adapter: PostgresAdapter<unknown>,
+  options: SealOptions,
+  io: Io,
+): Promise<SealPass> {
+  try {
+    return await sealPass(adapter, options, io);
+  } catch (error) {
+    io.err(`auditeur: sealing failed: ${(error as Error).message}\n`);
+
+    return { sealed: 0, failed: 1, more: false };
+  }
+}
+
 async function seal(options: SealOptions, db: Connection, io: Io): Promise<number> {
   const adapter = postgresAdapter(db.driver, adapterOptions(options));
   const watch = options.watch === true;
@@ -314,7 +329,9 @@ async function seal(options: SealOptions, db: Connection, io: Io): Promise<numbe
   });
 
   do {
-    const pass = await sealPass(adapter, options, io);
+    const pass = watch
+      ? await watchedPass(adapter, options, io)
+      : await sealPass(adapter, options, io);
 
     failed += pass.failed;
 

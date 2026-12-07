@@ -17,6 +17,9 @@ export async function connect(url: string): Promise<Connection> {
     const { pgDriver } = await import('~/pg/pg-adapter.ts');
     const pool = new pg.default.Pool({ connectionString: url, max: 2 });
 
+    // An idle connection that drops is replaced on the next query; unheard, its error ends the process.
+    pool.on('error', () => undefined);
+
     return { driver: pgDriver(pool) as PostgresDriver<unknown>, close: () => pool.end() };
   }
 

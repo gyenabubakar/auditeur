@@ -230,7 +230,7 @@ export function createInstance<Tx>(
               recordedAt: result.entry.recordedAt,
               seal: result.entry.seal,
             }
-          : decodeEntry(result.entry, store),
+          : decodeEntry(result.entry, store, tx),
       ),
     );
   }

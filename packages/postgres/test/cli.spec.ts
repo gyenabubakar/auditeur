@@ -98,6 +98,27 @@ describe.skipIf(DATABASES.length === 0)('the CLI on Postgres', () => {
       expect(cli.lines).toContain('Sealed 1 entry.');
     });
 
+    it('keeps --watch running through failed passes, and exits 1 when stopped', async () => {
+      const db = await scratch(database, { binding: 'pg', placement: 'schema', migrate: false });
+
+      open.push(db);
+
+      let stop!: () => void;
+      const stopped = new Promise<void>((resolve) => {
+        stop = resolve;
+      });
+      const cli = io(db, stopped);
+      const watching = run(['seal', '--schema', db.schema, '--watch', '--interval', '10'], cli);
+
+      await expect
+        .poll(() => cli.lines.filter((line) => line.includes('sealing failed')).length)
+        .toBeGreaterThan(1);
+      stop();
+
+      expect(await watching).toBe(1);
+      expect(cli.lines[0]).toContain("Auditeur's tables are not ready");
+    });
+
     it('stops --watch at once on a stop signal, whatever the interval', async () => {
       const db = await scratch(database, { binding: 'pg', placement: 'schema' });
 

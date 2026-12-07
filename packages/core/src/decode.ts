@@ -11,6 +11,7 @@ interface DecodeState {
   tenantId: string;
   eventId: string;
   keyStore: KeyStore<unknown>;
+  tx: unknown;
   keys: Map<string, Promise<DataKey | null>>;
 }
 
@@ -21,6 +22,7 @@ interface DecodeState {
 export async function decodeEntry(
   stored: StoredEntry,
   keyStore: KeyStore<unknown>,
+  tx: unknown = null,
 ): Promise<AuditEntry> {
   const body = JSON.parse(new TextDecoder().decode(stored.body)) as Record<string, Json>;
 
@@ -34,6 +36,7 @@ export async function decodeEntry(
     tenantId: stored.tenantId,
     eventId: stored.id,
     keyStore,
+    tx,
     keys: new Map(),
   };
 
@@ -91,7 +94,7 @@ function keyFor(kid: string, state: DecodeState): Promise<DataKey | null> {
   let key = state.keys.get(kid);
 
   if (key === undefined) {
-    key = state.keyStore.getKey(state.tenantId, kid);
+    key = state.keyStore.getKey(state.tenantId, kid, state.tx);
     state.keys.set(kid, key);
   }
 

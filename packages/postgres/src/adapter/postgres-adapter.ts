@@ -79,7 +79,11 @@ export function postgresAdapter<Tx>(
       return driver.transaction((exec) => sealPending(ctx(exec), tenantId, sealOptions.limit));
     },
 
-    pendingTenants: (sealOptions) => pendingTenants(ctx(driver.pool), sealOptions.limit),
+    async pendingTenants(sealOptions) {
+      await ready();
+
+      return pendingTenants(ctx(driver.pool), sealOptions.limit);
+    },
 
     health: () => healthOf(ctx(driver.pool)),
 

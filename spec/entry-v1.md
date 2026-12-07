@@ -114,8 +114,7 @@ The body is a JSON object with exactly these members:
   insert and the sealer assigns the seal, both after the body is hashed. The seal hash covers
   `recordedAt` (section 5).
 - For an internal entry, a reader sets `occurredAt` to `recordedAt`. A stored `occurred_at`
-  column, if there is one, holds `recordedAt` for internal entries, and verification checks it
-  against that.
+  column, if there is one, is null for internal entries.
 - **Every member is always present.** A missing value is written as `null` (or `{}` for
   `metadata`), never left out, so one entry has exactly one encoding. The same holds inside
   the snapshot objects of section 2.
