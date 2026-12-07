@@ -45,13 +45,13 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc && vite build",
+    "build": "vite build",
     "prepack": "pnpm run build",
     "test": "vitest run",
     "test:pg": "AUDITEUR_PG_URLS=pg15=postgres://auditeur:auditeur@localhost:54315/auditeur,pg16=postgres://auditeur:auditeur@localhost:54316/auditeur,pg17=postgres://auditeur:auditeur@localhost:54317/auditeur,pg18=postgres://auditeur:auditeur@localhost:54318/auditeur vitest run",
     "test:watch": "vitest",
-    "bench": "node --experimental-strip-types bench/run.ts",
-    "chaos": "node --experimental-strip-types chaos/run.ts",
+    "bench": "node bench/run.ts",
+    "chaos": "node chaos/run.ts",
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf dist node_modules"
   },

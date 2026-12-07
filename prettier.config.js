@@ -18,6 +18,9 @@ const config = {
     '<THIRD_PARTY_MODULES>',
     '<TYPES><THIRD_PARTY_MODULES>',
     '<TYPES>',
+    // SvelteKit's virtual modules and the app's `#lib/*` subpath imports.
+    '^[$#]',
+    '<TYPES>^[$#]',
     '^~/',
     '<TYPES>^~/',
     '^[.]',

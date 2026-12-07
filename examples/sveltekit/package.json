@@ -1,0 +1,32 @@
+{
+  "name": "@auditeur/example-sveltekit",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate"
+  },
+  "dependencies": {
+    "@auditeur/postgres": "workspace:*",
+    "auditeur": "workspace:*",
+    "drizzle-orm": "1.0.0-rc.6",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-node": "6.0.6",
+    "@sveltejs/kit": "3.5.0",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "drizzle-kit": "1.0.0-rc.6",
+    "svelte": "^5.60.2",
+    "svelte-check": "^4.7.9",
+    "typescript": "^6.0.2",
+    "vite": "^8.0.8"
+  }
+}

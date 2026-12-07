@@ -1,0 +1,1618 @@
+{
+  "type": "base",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "919bb7c1-8fb8-4fc7-a693-52ab5d77d98c",
+  "prevIds": ["00000000-0000-0000-0000-000000000000"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "members"],
+      "writes": [
+        "s|tbl|public.members",
+        "n|tbl|public.members",
+        "e|tbl|public.members",
+        "n|rel|public.members",
+        "n|type|public.members",
+        "n|rel|public.members_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "auditeur_chain_heads"],
+      "writes": [
+        "s|tbl|public.auditeur_chain_heads",
+        "n|tbl|public.auditeur_chain_heads",
+        "e|tbl|public.auditeur_chain_heads",
+        "n|rel|public.auditeur_chain_heads",
+        "n|type|public.auditeur_chain_heads",
+        "n|rel|public.auditeur_chain_heads_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "auditeur_events"],
+      "writes": [
+        "s|tbl|public.auditeur_events",
+        "n|tbl|public.auditeur_events",
+        "e|tbl|public.auditeur_events",
+        "n|rel|public.auditeur_events",
+        "n|type|public.auditeur_events",
+        "n|rel|public.auditeur_events_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "auditeur_idempotency"],
+      "writes": [
+        "s|tbl|public.auditeur_idempotency",
+        "n|tbl|public.auditeur_idempotency",
+        "e|tbl|public.auditeur_idempotency",
+        "n|rel|public.auditeur_idempotency",
+        "n|type|public.auditeur_idempotency",
+        "n|rel|public.auditeur_idempotency_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "auditeur_keys"],
+      "writes": [
+        "s|tbl|public.auditeur_keys",
+        "n|tbl|public.auditeur_keys",
+        "e|tbl|public.auditeur_keys",
+        "n|rel|public.auditeur_keys",
+        "n|type|public.auditeur_keys",
+        "n|rel|public.auditeur_keys_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "auditeur_meta"],
+      "writes": [
+        "s|tbl|public.auditeur_meta",
+        "n|tbl|public.auditeur_meta",
+        "e|tbl|public.auditeur_meta",
+        "n|rel|public.auditeur_meta",
+        "n|type|public.auditeur_meta",
+        "n|rel|public.auditeur_meta_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "auditeur_pending"],
+      "writes": [
+        "s|tbl|public.auditeur_pending",
+        "n|tbl|public.auditeur_pending",
+        "e|tbl|public.auditeur_pending",
+        "n|rel|public.auditeur_pending",
+        "n|type|public.auditeur_pending",
+        "n|rel|public.auditeur_pending_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "auditeur_seals"],
+      "writes": [
+        "s|tbl|public.auditeur_seals",
+        "n|tbl|public.auditeur_seals",
+        "e|tbl|public.auditeur_seals",
+        "n|rel|public.auditeur_seals",
+        "n|type|public.auditeur_seals",
+        "n|rel|public.auditeur_seals_pkey",
+        "n|rel|public.auditeur_seals_event"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "auditeur_subject_refs"],
+      "writes": [
+        "s|tbl|public.auditeur_subject_refs",
+        "n|tbl|public.auditeur_subject_refs",
+        "e|tbl|public.auditeur_subject_refs",
+        "n|rel|public.auditeur_subject_refs",
+        "n|type|public.auditeur_subject_refs",
+        "n|rel|public.auditeur_subject_refs_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "auditeur_subjects"],
+      "writes": [
+        "s|tbl|public.auditeur_subjects",
+        "n|tbl|public.auditeur_subjects",
+        "e|tbl|public.auditeur_subjects",
+        "n|rel|public.auditeur_subjects",
+        "n|type|public.auditeur_subjects",
+        "n|rel|public.auditeur_subjects_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_events", "auditeur_events_id"],
+      "writes": [
+        "s|idx|public.auditeur_events_id",
+        "n|idx|public.auditeur_events_id",
+        "e|idx|public.auditeur_events_id",
+        "n|rel|public.auditeur_events_id"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_events",
+        "n|sch|public",
+        "n|col|public.auditeur_events.tenant_id",
+        "n|col|public.auditeur_events.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_events", "auditeur_events_time"],
+      "writes": [
+        "s|idx|public.auditeur_events_time",
+        "n|idx|public.auditeur_events_time",
+        "e|idx|public.auditeur_events_time",
+        "n|rel|public.auditeur_events_time"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_events",
+        "n|sch|public",
+        "n|col|public.auditeur_events.tenant_id",
+        "n|col|public.auditeur_events.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_events", "auditeur_events_action"],
+      "writes": [
+        "s|idx|public.auditeur_events_action",
+        "n|idx|public.auditeur_events_action",
+        "e|idx|public.auditeur_events_action",
+        "n|rel|public.auditeur_events_action"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_events",
+        "n|sch|public",
+        "n|col|public.auditeur_events.tenant_id",
+        "n|col|public.auditeur_events.action"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_events", "auditeur_events_actor"],
+      "writes": [
+        "s|idx|public.auditeur_events_actor",
+        "n|idx|public.auditeur_events_actor",
+        "e|idx|public.auditeur_events_actor",
+        "n|rel|public.auditeur_events_actor"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_events",
+        "n|sch|public",
+        "n|col|public.auditeur_events.tenant_id",
+        "n|col|public.auditeur_events.actor_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_events", "auditeur_events_affected_user"],
+      "writes": [
+        "s|idx|public.auditeur_events_affected_user",
+        "n|idx|public.auditeur_events_affected_user",
+        "e|idx|public.auditeur_events_affected_user",
+        "n|rel|public.auditeur_events_affected_user"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_events",
+        "n|sch|public",
+        "n|col|public.auditeur_events.tenant_id",
+        "n|col|public.auditeur_events.affected_user_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_events", "auditeur_events_target"],
+      "writes": [
+        "s|idx|public.auditeur_events_target",
+        "n|idx|public.auditeur_events_target",
+        "e|idx|public.auditeur_events_target",
+        "n|rel|public.auditeur_events_target"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_events",
+        "n|sch|public",
+        "n|col|public.auditeur_events.tenant_id",
+        "n|col|public.auditeur_events.target_type",
+        "n|col|public.auditeur_events.target_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_events", "auditeur_events_target_id"],
+      "writes": [
+        "s|idx|public.auditeur_events_target_id",
+        "n|idx|public.auditeur_events_target_id",
+        "e|idx|public.auditeur_events_target_id",
+        "n|rel|public.auditeur_events_target_id"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_events",
+        "n|sch|public",
+        "n|col|public.auditeur_events.tenant_id",
+        "n|col|public.auditeur_events.target_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_events", "auditeur_events_request"],
+      "writes": [
+        "s|idx|public.auditeur_events_request",
+        "n|idx|public.auditeur_events_request",
+        "e|idx|public.auditeur_events_request",
+        "n|rel|public.auditeur_events_request"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_events",
+        "n|sch|public",
+        "n|col|public.auditeur_events.tenant_id",
+        "n|col|public.auditeur_events.request_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_events", "auditeur_events_changed_fields"],
+      "writes": [
+        "s|idx|public.auditeur_events_changed_fields",
+        "n|idx|public.auditeur_events_changed_fields",
+        "e|idx|public.auditeur_events_changed_fields",
+        "n|rel|public.auditeur_events_changed_fields"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_events",
+        "n|sch|public",
+        "n|col|public.auditeur_events.changed_fields"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_keys", "auditeur_keys_one_per_subject"],
+      "writes": [
+        "s|idx|public.auditeur_keys_one_per_subject",
+        "n|idx|public.auditeur_keys_one_per_subject",
+        "e|idx|public.auditeur_keys_one_per_subject",
+        "n|rel|public.auditeur_keys_one_per_subject"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_keys",
+        "n|sch|public",
+        "n|col|public.auditeur_keys.tenant_id",
+        "n|col|public.auditeur_keys.subject_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_keys", "auditeur_keys_one_per_tenant"],
+      "writes": [
+        "s|idx|public.auditeur_keys_one_per_tenant",
+        "n|idx|public.auditeur_keys_one_per_tenant",
+        "e|idx|public.auditeur_keys_one_per_tenant",
+        "n|rel|public.auditeur_keys_one_per_tenant"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_keys",
+        "n|sch|public",
+        "n|col|public.auditeur_keys.tenant_id",
+        "n|col|public.auditeur_keys.scope"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_pending", "auditeur_pending_order"],
+      "writes": [
+        "s|idx|public.auditeur_pending_order",
+        "n|idx|public.auditeur_pending_order",
+        "e|idx|public.auditeur_pending_order",
+        "n|rel|public.auditeur_pending_order"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_pending",
+        "n|sch|public",
+        "n|col|public.auditeur_pending.tenant_id",
+        "n|col|public.auditeur_pending.recorded_at",
+        "n|col|public.auditeur_pending.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_subjects", "auditeur_subjects_email"],
+      "writes": [
+        "s|idx|public.auditeur_subjects_email",
+        "n|idx|public.auditeur_subjects_email",
+        "e|idx|public.auditeur_subjects_email",
+        "n|rel|public.auditeur_subjects_email"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_subjects",
+        "n|sch|public",
+        "n|col|public.auditeur_subjects.tenant_id",
+        "n|col|public.auditeur_subjects.email_hmac"
+      ]
+    }
+  ],
+  "ddl": [
+    {
+      "schema": "public",
+      "name": "members",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "auditeur_chain_heads",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "auditeur_events",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "auditeur_idempotency",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "auditeur_keys",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "auditeur_meta",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "auditeur_pending",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "auditeur_seals",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "auditeur_subject_refs",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "auditeur_subjects",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "table": "members",
+      "name": "id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "members",
+      "name": "name",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "members",
+      "name": "email",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "members",
+      "name": "role",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_chain_heads",
+      "name": "tenant_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_chain_heads",
+      "name": "sequence",
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_chain_heads",
+      "name": "hash",
+      "type": "bytea",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "tenant_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "recorded_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "date_trunc('milliseconds'::text, clock_timestamp())",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "format",
+      "type": "smallint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "body",
+      "type": "bytea",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "body_hash",
+      "type": "bytea",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "action",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "actor_type",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "actor_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "affected_user_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "target_type",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "target_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "outcome",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "changed_fields",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 1,
+      "default": "'{}'",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "request_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "country",
+      "type": "char(2)",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "occurred_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "idempotency_key",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_idempotency",
+      "name": "tenant_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_idempotency",
+      "name": "idempotency_key",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_idempotency",
+      "name": "event_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_idempotency",
+      "name": "recorded_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_keys",
+      "name": "tenant_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_keys",
+      "name": "kid",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_keys",
+      "name": "scope",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_keys",
+      "name": "subject_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_keys",
+      "name": "kek_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_keys",
+      "name": "wrapped",
+      "type": "bytea",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_keys",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "clock_timestamp()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_keys",
+      "name": "destroyed_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_meta",
+      "name": "key",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_meta",
+      "name": "value",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_pending",
+      "name": "tenant_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_pending",
+      "name": "id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_pending",
+      "name": "recorded_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_seals",
+      "name": "tenant_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_seals",
+      "name": "sequence",
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_seals",
+      "name": "event_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_seals",
+      "name": "prev_hash",
+      "type": "bytea",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_seals",
+      "name": "hash",
+      "type": "bytea",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_seals",
+      "name": "sealed_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "date_trunc('milliseconds'::text, clock_timestamp())",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_subject_refs",
+      "name": "tenant_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_subject_refs",
+      "name": "event_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_subject_refs",
+      "name": "subject_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_subject_refs",
+      "name": "role",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_subjects",
+      "name": "tenant_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_subjects",
+      "name": "subject_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_subjects",
+      "name": "email_hmac",
+      "type": "bytea",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "auditeur_events_id",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "auditeur_events_time",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "(coalesce(\"occurred_at\", \"recorded_at\")) desc",
+          "isExpression": true,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "id",
+          "isExpression": false,
+          "asc": false,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "auditeur_events_action",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "action",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": {
+            "name": "text_pattern_ops",
+            "default": false
+          }
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "auditeur_events_actor",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "actor_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "\"actor_id\" is not null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "auditeur_events_affected_user",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "affected_user_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "\"affected_user_id\" is not null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "auditeur_events_target",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "target_type",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "target_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "\"target_type\" is not null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "auditeur_events_target_id",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "target_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "\"target_id\" is not null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "auditeur_events_request",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "request_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "\"request_id\" is not null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "auditeur_events_changed_fields",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "changed_fields",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "gin",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_keys",
+      "name": "auditeur_keys_one_per_subject",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "subject_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": "\"scope\" = 'subject' and \"destroyed_at\" is null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_keys",
+      "name": "auditeur_keys_one_per_tenant",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "scope",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": "\"scope\" in ('secret-hmac', 'index') and \"destroyed_at\" is null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_pending",
+      "name": "auditeur_pending_order",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "recorded_at",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_subjects",
+      "name": "auditeur_subjects_email",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "email_hmac",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_chain_heads",
+      "name": "auditeur_chain_heads_pkey",
+      "columns": ["tenant_id"],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "auditeur_events_pkey",
+      "columns": ["tenant_id", "recorded_at", "id"],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_idempotency",
+      "name": "auditeur_idempotency_pkey",
+      "columns": ["tenant_id", "idempotency_key"],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_keys",
+      "name": "auditeur_keys_pkey",
+      "columns": ["tenant_id", "kid"],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_meta",
+      "name": "auditeur_meta_pkey",
+      "columns": ["key"],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_pending",
+      "name": "auditeur_pending_pkey",
+      "columns": ["tenant_id", "id"],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_seals",
+      "name": "auditeur_seals_pkey",
+      "columns": ["tenant_id", "sequence"],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_subject_refs",
+      "name": "auditeur_subject_refs_pkey",
+      "columns": ["tenant_id", "subject_id", "event_id", "role"],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_subjects",
+      "name": "auditeur_subjects_pkey",
+      "columns": ["tenant_id", "subject_id", "email_hmac"],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "members",
+      "name": "members_pkey",
+      "columns": ["id"],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_seals",
+      "name": "auditeur_seals_event",
+      "nameExplicit": true,
+      "columns": ["tenant_id", "event_id"],
+      "nullsNotDistinct": false,
+      "entityType": "uniques"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_chain_heads",
+      "name": "auditeur_chain_heads_hash",
+      "value": "(\"sequence\" = 0) = (\"hash\" is null)",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_keys",
+      "name": "auditeur_keys_scope",
+      "value": "\"scope\" in ('subject', 'entry', 'secret-hmac', 'index')",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_keys",
+      "name": "auditeur_keys_subject",
+      "value": "(\"scope\" = 'subject') = (\"subject_id\" is not null)",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_keys",
+      "name": "auditeur_keys_destroyed",
+      "value": "(\"wrapped\" is null) = (\"destroyed_at\" is not null)",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_seals",
+      "name": "auditeur_seals_link",
+      "value": "\"sequence\" >= 1 and (\"sequence\" = 1) = (\"prev_hash\" is null)",
+      "entityType": "checks"
+    }
+  ]
+}

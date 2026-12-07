@@ -17,19 +17,19 @@ export interface Database {
 /**
  * The servers to test against, from `AUDITEUR_PG_URLS`: `name=url` pairs, comma-separated.
  * `pnpm test:pg` sets it for the servers of `compose.yaml`. Without it the Postgres tests are
- * skipped, except on CI, where that is an error.
+ * skipped, unless `AUDITEUR_PG_REQUIRED=1`, which the CI jobs for Postgres set.
  */
 export const DATABASES: Database[] = (process.env.AUDITEUR_PG_URLS ?? '')
   .split(',')
   .filter((pair) => pair.trim() !== '')
   .map((pair) => {
-    const [name, url] = pair.split('=', 2) as [string, string];
+    const at = pair.indexOf('=');
 
-    return { name: name.trim(), url: url.trim() };
+    return { name: pair.slice(0, at).trim(), url: pair.slice(at + 1).trim() };
   });
 
-if (DATABASES.length === 0 && process.env.CI !== undefined) {
-  throw new Error('AUDITEUR_PG_URLS is not set: the Postgres tests cannot run on CI');
+if (DATABASES.length === 0 && process.env.AUDITEUR_PG_REQUIRED === '1') {
+  throw new Error('AUDITEUR_PG_REQUIRED is set, but AUDITEUR_PG_URLS names no server');
 }
 
 export type Binding = 'pg' | 'drizzle';

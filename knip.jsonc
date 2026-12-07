@@ -15,6 +15,10 @@
       "entry": ["src/**/*.test-d.ts", "type-tests/*.ts"],
       "project": ["src/**/*.ts", "type-tests/*.ts"],
     },
+    "examples/sveltekit": {
+      // SvelteKit reads src/env.ts itself.
+      "entry": ["src/env.ts"],
+    },
     "packages/postgres": {
       // The build names its entries itself (dist/pg.js is src/pg/index.ts), so list them.
       "entry": [

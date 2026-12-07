@@ -1,0 +1,32 @@
+# @auditeur/postgres
+
+Postgres storage for [auditeur](https://github.com/gyenabubakar/auditeur): the tables, the
+write path inside your transaction, the sealer that builds each tenant's hash chain, the key
+store for encrypted personal data, and the `auditeur` CLI.
+
+In development, not usable yet.
+
+```ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [MemberRoleChanged],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+
+await db.transaction(async (tx) => {
+  await tx.update(members).set({ role: 'admin' }).where(eq(members.id, id));
+  await MemberRoleChanged.log({ tx, target: { id }, changes: { before, after } });
+});
+```
+
+- [Setting up Postgres](../../docs/postgres/setup.md)
+- [The write path](../../docs/postgres/write-path.md)
+- [Running the sealer](../../docs/postgres/sealer.md)
+- [Hardening with roles](../../docs/postgres/roles.md)
+- [Backups and crypto-shredding](../../docs/postgres/backups.md)
+- [Performance](../../docs/postgres/performance.md)
+
+Postgres 15 to 18, through `pg` or Drizzle's own driver (`drizzle-orm/postgres`).
