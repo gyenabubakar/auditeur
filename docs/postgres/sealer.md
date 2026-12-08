@@ -51,8 +51,12 @@ it. A sealer that crashes mid-run leaves nothing half done, and the next run con
 
 ```ts
 const health = await audit.health();
-// { sealing, pending, oldestPendingMs, problems, signed, anchors, warnings }
+// { sealing, pending, oldestPendingMs, problems, signed, anchors, streams, warnings }
 ```
+
+`streams` lists log streams that are behind, paused or failing (see
+[Running the workers](../delivery/workers.md)). `npx auditeur health` shows only the sealer's
+part.
 
 Alert when `oldestPendingMs` passes about 60 000 (one minute): the sealer is not running, or
 cannot keep up.

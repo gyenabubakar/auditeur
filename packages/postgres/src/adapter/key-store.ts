@@ -21,6 +21,7 @@ const KID_PREFIX: Record<KeyScope, string> = {
   subject: 'sk',
   entry: 'ek',
   'secret-hmac': 'hk',
+  config: 'ck',
   index: 'ik',
 };
 

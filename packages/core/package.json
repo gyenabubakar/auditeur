@@ -42,6 +42,10 @@
       "types": "./dist/integrity/anchors/index.d.ts",
       "import": "./dist/anchors.js"
     },
+    "./destinations": {
+      "types": "./dist/delivery/destinations/index.d.ts",
+      "import": "./dist/destinations.js"
+    },
     "./verify": {
       "types": "./dist/verify/index.d.ts",
       "import": "./dist/verify.js"

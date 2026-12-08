@@ -27,6 +27,12 @@ $$;
 -- records and certificates, to verify, but not write them: it never holds the signing key.
 grant select, insert on {{events}}, {{pending}}, {{keys}}, {{subjects}}, {{subject_refs}}, {{idempotency}} to auditeur_writer;
 grant select on {{seals}}, {{heads}}, {{meta}}, {{checkpoints}}, {{receipts}}, {{holds}}, {{purges}}, {{certificates}} to auditeur_writer;
+-- It also manages and delivers log streams, runs alert rules, counts coalesced entries and
+-- fills the outbox.
+grant select, insert, update, delete on {{streams}} to auditeur_writer;
+grant select, insert, update on {{alert_states}} to auditeur_writer;
+grant select, insert, update, delete on {{coalesce}} to auditeur_writer;
+grant select, insert, delete on {{intake}} to auditeur_writer;
 {{inline}}
 -- The sealer: reads the queue and entries, writes seals, moves each tenant's chain head,
 -- signs checkpoints and erasure certificates, and records what each anchor holds.

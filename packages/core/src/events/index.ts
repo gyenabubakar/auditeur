@@ -3,6 +3,8 @@ export type { DescribeInput, EventOptions, UpcastPayload } from './define-event.
 export type {
   ActorInput,
   AffectedUserMode,
+  CoalesceInput,
+  CoalesceOptions,
   ApiKeyRef,
   AuditContext,
   ChangesInput,

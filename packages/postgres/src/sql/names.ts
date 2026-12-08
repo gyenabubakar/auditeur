@@ -20,6 +20,10 @@ export interface Names {
   erasures: string;
   certificates: string;
   purgeSteps: string;
+  streams: string;
+  alertStates: string;
+  coalesce: string;
+  intake: string;
   refuseChange: string;
   refuseDuplicate: string;
   createPartitions: string;
@@ -45,6 +49,10 @@ export const TABLES = {
   holds: 'auditeur_holds',
   purges: 'auditeur_purges',
   purgeSteps: 'auditeur_purge_steps',
+  streams: 'auditeur_streams',
+  alertStates: 'auditeur_alert_states',
+  coalesce: 'auditeur_coalesce',
+  intake: 'auditeur_intake',
   erasures: 'auditeur_erasures',
   certificates: 'auditeur_certificates',
 } as const;
@@ -86,6 +94,10 @@ export function namesFor(schema: string | null = null): Names {
     erasures: qualify(TABLES.erasures),
     certificates: qualify(TABLES.certificates),
     purgeSteps: qualify(TABLES.purgeSteps),
+    streams: qualify(TABLES.streams),
+    alertStates: qualify(TABLES.alertStates),
+    coalesce: qualify(TABLES.coalesce),
+    intake: qualify(TABLES.intake),
     refuseChange: qualify('auditeur_refuse_change'),
     refuseDuplicate: qualify('auditeur_refuse_duplicate'),
     createPartitions: qualify('auditeur_create_partitions'),

@@ -12,6 +12,7 @@ import {
   char,
   check,
   index,
+  integer,
   jsonb,
   pgSchema,
   pgTable,
@@ -185,7 +186,10 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
     },
     (t) => [
       primaryKey({ name: 'auditeur_keys_pkey', columns: [t.tenantId, t.kid] }),
-      check('auditeur_keys_scope', sql`${t.scope} in ('subject', 'entry', 'secret-hmac', 'index')`),
+      check(
+        'auditeur_keys_scope',
+        sql`${t.scope} in ('subject', 'entry', 'secret-hmac', 'index', 'config')`,
+      ),
       check('auditeur_keys_subject', sql`(${t.scope} = 'subject') = (${t.subjectId} is not null)`),
       check(
         'auditeur_keys_destroyed',
@@ -196,7 +200,7 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
         .where(sql`${t.scope} = 'subject' and ${t.destroyedAt} is null`),
       uniqueIndex('auditeur_keys_one_per_tenant')
         .on(t.tenantId, t.scope)
-        .where(sql`${t.scope} in ('secret-hmac', 'index') and ${t.destroyedAt} is null`),
+        .where(sql`${t.scope} in ('secret-hmac', 'index', 'config') and ${t.destroyedAt} is null`),
       index('auditeur_keys_subject')
         .on(t.tenantId, t.subjectId)
         .where(sql`${t.subjectId} is not null`),
@@ -370,6 +374,80 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
     (t) => [primaryKey({ name: 'auditeur_certificates_pkey', columns: [t.tenantId, t.eventId] })],
   );
 
+  const auditeurStreams = table(
+    'auditeur_streams',
+    {
+      tenantId: text('tenant_id').notNull(),
+      streamId: text('stream_id').notNull(),
+      destinationType: text('destination_type').notNull(),
+      config: text('config').notNull(),
+      filter: jsonb('filter'),
+      pii: text('pii').notNull(),
+      cursor: bigint('cursor', { mode: 'number' }).notNull(),
+      status: text('status').notNull(),
+      failures: integer('failures').notNull().default(0),
+      lastError: text('last_error'),
+      lastDeliveredAt: timestamptz('last_delivered_at'),
+      nextAttemptAt: timestamptz('next_attempt_at'),
+      createdAt: timestamptz('created_at').notNull().default(MS_NOW),
+    },
+    (t) => [
+      primaryKey({ name: 'auditeur_streams_pkey', columns: [t.tenantId, t.streamId] }),
+      check('auditeur_streams_pii', sql`${t.pii} in ('mask', 'decrypt')`),
+      check('auditeur_streams_status', sql`${t.status} in ('active', 'paused', 'failing')`),
+      index('auditeur_streams_due')
+        .on(t.nextAttemptAt.asc().nullsFirst())
+        .where(sql`${t.status} <> 'paused'`),
+    ],
+  );
+
+  const auditeurAlertStates = table(
+    'auditeur_alert_states',
+    {
+      tenantId: text('tenant_id').notNull(),
+      ruleId: text('rule_id').notNull(),
+      cursor: bigint('cursor', { mode: 'number' }).notNull(),
+      lastFiredAt: timestamptz('last_fired_at'),
+    },
+    (t) => [primaryKey({ name: 'auditeur_alert_states_pkey', columns: [t.tenantId, t.ruleId] })],
+  );
+
+  const auditeurCoalesce = table(
+    'auditeur_coalesce',
+    {
+      tenantId: text('tenant_id').notNull(),
+      action: text('action').notNull(),
+      keyHash: text('key_hash').notNull(),
+      key: text('key').notNull(),
+      windowStart: timestamptz('window_start').notNull(),
+      windowEnd: timestamptz('window_end').notNull(),
+      count: bigint('count', { mode: 'number' }).notNull(),
+      firstAt: timestamptz('first_at').notNull(),
+      lastAt: timestamptz('last_at').notNull(),
+    },
+    (t) => [
+      primaryKey({
+        name: 'auditeur_coalesce_pkey',
+        columns: [t.tenantId, t.action, t.keyHash, t.windowStart],
+      }),
+      index('auditeur_coalesce_end').on(t.windowEnd),
+    ],
+  );
+
+  const auditeurIntake = table(
+    'auditeur_intake',
+    {
+      tenantId: text('tenant_id').notNull(),
+      id: text('id').notNull(),
+      recordedAt: timestamptz('recorded_at').notNull().default(MS_NOW),
+      entry: jsonb('entry').notNull(),
+    },
+    (t) => [
+      primaryKey({ name: 'auditeur_intake_pkey', columns: [t.tenantId, t.id] }),
+      index('auditeur_intake_order').on(t.recordedAt, t.tenantId, t.id),
+    ],
+  );
+
   return {
     ...(auditeurSchema === undefined ? {} : { auditeurSchema }),
     auditeurEvents,
@@ -388,6 +466,10 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
     auditeurErasures,
     auditeurCertificates,
     auditeurPurgeSteps,
+    auditeurStreams,
+    auditeurAlertStates,
+    auditeurCoalesce,
+    auditeurIntake,
   };
 }
 
@@ -409,3 +491,7 @@ export const auditeurPurges = tables.auditeurPurges;
 export const auditeurErasures = tables.auditeurErasures;
 export const auditeurCertificates = tables.auditeurCertificates;
 export const auditeurPurgeSteps = tables.auditeurPurgeSteps;
+export const auditeurStreams = tables.auditeurStreams;
+export const auditeurAlertStates = tables.auditeurAlertStates;
+export const auditeurCoalesce = tables.auditeurCoalesce;
+export const auditeurIntake = tables.auditeurIntake;

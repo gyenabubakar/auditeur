@@ -33,3 +33,14 @@ services:
     <<: *postgres
     image: postgres:18
     ports: ['54318:5432']
+  # S3 with Object Lock, for the s3 destination and anchor tests. MinIO no longer publishes
+  # images; Chainguard builds this one from MinIO's source.
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    command: ['server', '/data']
+    environment:
+      MINIO_ROOT_USER: auditeur
+      MINIO_ROOT_PASSWORD: auditeur-secret
+    tmpfs:
+      - /data
+    ports: ['9000:9000']

@@ -95,14 +95,14 @@ create table {{keys}} (
   created_at   timestamptz not null default clock_timestamp(),
   destroyed_at timestamptz,
   constraint auditeur_keys_pkey primary key (tenant_id, kid),
-  constraint auditeur_keys_scope check (scope in ('subject', 'entry', 'secret-hmac', 'index')),
+  constraint auditeur_keys_scope check (scope in ('subject', 'entry', 'secret-hmac', 'index', 'config')),
   constraint auditeur_keys_subject check ((scope = 'subject') = (subject_id is not null)),
   constraint auditeur_keys_destroyed check ((wrapped is null) = (destroyed_at is not null))
 );
 --> statement-breakpoint
 create unique index auditeur_keys_one_per_subject on {{keys}} (tenant_id, subject_id) where scope = 'subject' and destroyed_at is null;
 --> statement-breakpoint
-create unique index auditeur_keys_one_per_tenant on {{keys}} (tenant_id, scope) where scope in ('secret-hmac', 'index') and destroyed_at is null;
+create unique index auditeur_keys_one_per_tenant on {{keys}} (tenant_id, scope) where scope in ('secret-hmac', 'index', 'config') and destroyed_at is null;
 --> statement-breakpoint
 create index auditeur_keys_subject on {{keys}} (tenant_id, subject_id) where subject_id is not null;
 --> statement-breakpoint
@@ -219,6 +219,71 @@ create table {{purge_steps}} (
   constraint auditeur_purge_steps_pkey primary key (tenant_id, purge_id, step),
   constraint auditeur_purge_steps_step check (step in ('deleted', 'cleaned'))
 );
+--> statement-breakpoint
+
+-- Each tenant's log streams: where its sealed entries go, and how far each has got. `config`
+-- holds the destination's settings, encrypted with the tenant's `config` key.
+create table {{streams}} (
+  tenant_id         text        not null,
+  stream_id         text        not null,
+  destination_type  text        not null,
+  config            text        not null,
+  filter            jsonb,
+  pii               text        not null,
+  cursor            bigint      not null,
+  status            text        not null,
+  failures          integer     not null default 0,
+  last_error        text,
+  last_delivered_at timestamptz,
+  next_attempt_at   timestamptz,
+  created_at        timestamptz not null default date_trunc('milliseconds', clock_timestamp()),
+  constraint auditeur_streams_pkey primary key (tenant_id, stream_id),
+  constraint auditeur_streams_pii check (pii in ('mask', 'decrypt')),
+  constraint auditeur_streams_status check (status in ('active', 'paused', 'failing'))
+);
+--> statement-breakpoint
+create index auditeur_streams_due on {{streams}} (next_attempt_at nulls first) where status <> 'paused';
+--> statement-breakpoint
+
+-- Where each alert rule has got in each tenant's chain.
+create table {{alert_states}} (
+  tenant_id     text        not null,
+  rule_id       text        not null,
+  cursor        bigint      not null,
+  last_fired_at timestamptz,
+  constraint auditeur_alert_states_pkey primary key (tenant_id, rule_id)
+);
+--> statement-breakpoint
+
+-- Coalescing windows: how many entries of one event and key came in each window. A row lives
+-- until the window ends and its summary entry is written.
+create table {{coalesce}} (
+  tenant_id    text        not null,
+  action       text        not null,
+  key_hash     text        not null,
+  key          text        not null,
+  window_start timestamptz not null,
+  window_end   timestamptz not null,
+  count        bigint      not null,
+  first_at     timestamptz not null,
+  last_at      timestamptz not null,
+  constraint auditeur_coalesce_pkey primary key (tenant_id, action, key_hash, window_start)
+);
+--> statement-breakpoint
+create index auditeur_coalesce_end on {{coalesce}} (window_end);
+--> statement-breakpoint
+
+-- The outbox, with split storage: entries written in the app's transaction, waiting to be
+-- copied to the database where the log lives.
+create table {{intake}} (
+  tenant_id   text        not null,
+  id          text        not null,
+  recorded_at timestamptz not null default date_trunc('milliseconds', clock_timestamp()),
+  entry       jsonb       not null,
+  constraint auditeur_intake_pkey primary key (tenant_id, id)
+);
+--> statement-breakpoint
+create index auditeur_intake_order on {{intake}} (recorded_at, tenant_id, id);
 --> statement-breakpoint
 
 -- What each erasure did, for its certificate. Insert-only.

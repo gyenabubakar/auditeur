@@ -3,8 +3,9 @@ import type { DatabaseAdapter, KeyStore } from 'auditeur';
 import { namesFor } from '~/sql/names.ts';
 import type { PostgresDriver, SqlExecutor } from '~/executor.ts';
 import type { Names } from '~/sql/names.ts';
+import * as delivery from './delivery.ts';
 import { healthOf, schemaProblems } from './health.ts';
-import { insertEntries } from './insert.ts';
+import { insertEntries, insertForwarded } from './insert.ts';
 import * as integrity from './integrity.ts';
 import { sqlKeyStore } from './key-store.ts';
 import * as lifecycle from './lifecycle.ts';
@@ -145,6 +146,39 @@ export function postgresAdapter<Tx>(
       lifecycle.insertCertificate(await checkedPool(), certificate),
     certificate: async (tenantId, eventId) =>
       lifecycle.certificate(await checkedPool(), tenantId, eventId),
+
+    createStream: (request) => delivery.createStream(inTransaction, request),
+    updateStream: (request) => delivery.updateStream(inTransaction, request),
+    deleteStream: (request) => delivery.deleteStream(inTransaction, request),
+    streams: async (tenantId) => delivery.streams(await checkedPool(), tenantId),
+    claimStreams: async (claim) => delivery.claimStreams(await checkedPool(), claim),
+    streamDelivered: async (delivered) => delivery.streamDelivered(await checkedPool(), delivered),
+    streamFailed: (failed) => delivery.streamFailed(inTransaction, failed),
+    streamLag: async (limit) => delivery.streamLag(await checkedPool(), limit),
+    tenants: async (tenantOptions) => delivery.tenants(await checkedPool(), tenantOptions),
+    alertState: async (tenantId, ruleId) =>
+      delivery.alertState(await checkedPool(), tenantId, ruleId),
+    setAlertState: async (state) => delivery.setAlertState(await checkedPool(), state),
+
+    async coalesce(tx, hit) {
+      await ready();
+
+      return delivery.coalesce(tx === null ? ctx(driver.pool) : ctx(driver.inTransaction(tx)), hit);
+    },
+    closedCoalesceWindows: async (windowOptions) =>
+      delivery.closedWindows(await checkedPool(), windowOptions),
+    closeCoalesceWindow: (request) => delivery.closeWindow(inTransaction, request),
+
+    async insertIntake(tx, rows) {
+      await ready();
+
+      if (tx === null) return driver.transaction((exec) => delivery.insertIntake(ctx(exec), rows));
+
+      return delivery.insertIntake(ctx(driver.inTransaction(tx)), rows);
+    },
+    intake: async (intakeOptions) => delivery.intake(await checkedPool(), intakeOptions.limit),
+    deleteIntake: async (keys) => delivery.deleteIntake(await checkedPool(), keys),
+    insertForwarded: (rows) => inTransaction((c) => insertForwarded(c, rows)),
 
     keyStore: (kek) =>
       sqlKeyStore(

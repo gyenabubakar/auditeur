@@ -227,6 +227,72 @@ jobs:
         env:
           CHAOS_URL: postgres://auditeur:auditeur@localhost:5432/auditeur
 
+  # The s3 destination and anchor against MinIO with Object Lock, and the splunk destination
+  # against a real Splunk HTTP Event Collector. Both are test-only containers with throwaway
+  # credentials; Splunk runs only here (about 2 GB, amd64 only).
+  live-services:
+    name: S3 and Splunk
+    needs: gate
+    if: needs.gate.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SPLUNK_TOKEN: 00000000-0000-0000-0000-000000000001
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+
+      - name: Start MinIO and Splunk
+        run: |
+          docker run -d --name minio -p 9000:9000 \
+            -e MINIO_ROOT_USER=auditeur -e MINIO_ROOT_PASSWORD=auditeur-secret \
+            cgr.dev/chainguard/minio:latest server /data
+          docker run -d --name splunk -p 8088:8088 \
+            -e SPLUNK_START_ARGS=--accept-license \
+            -e SPLUNK_GENERAL_TERMS=--accept-sgt-current-at-splunk-com \
+            -e SPLUNK_PASSWORD=auditeur-ci-only \
+            -e SPLUNK_HEC_TOKEN="$SPLUNK_TOKEN" \
+            splunk/splunk:latest
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Wait for MinIO and Splunk
+        run: |
+          for _ in $(seq 1 60); do
+            curl -sf http://localhost:9000/minio/health/live && break
+            sleep 2
+          done
+          for _ in $(seq 1 180); do
+            curl -sfk https://localhost:8088/services/collector/event \
+              -H "Authorization: Splunk $SPLUNK_TOKEN" -d '{"event":"ready"}' && exit 0
+            sleep 2
+          done
+          docker logs splunk | tail -50
+          exit 1
+
+      # Splunk's HTTP Event Collector serves a self-signed certificate.
+      - name: Live service tests
+        run: pnpm --filter auditeur exec vitest run src/delivery/destinations/live.spec.ts
+        env:
+          AUDITEUR_S3_URL: http://localhost:9000
+          AUDITEUR_S3_ACCESS_KEY: auditeur
+          AUDITEUR_S3_SECRET_KEY: auditeur-secret
+          AUDITEUR_SPLUNK_URL: https://localhost:8088
+          AUDITEUR_SPLUNK_TOKEN: ${{ env.SPLUNK_TOKEN }}
+          NODE_TLS_REJECT_UNAUTHORIZED: '0'
+
   example:
     name: SvelteKit example builds
     needs: gate

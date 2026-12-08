@@ -5,13 +5,14 @@ import { defineEvent } from '~/events/index.ts';
 import { memoryKeyStore } from '~/memory/key-store.ts';
 import { sealHash } from '~/seal-hash.ts';
 import type { DatabaseAdapter, KeySet, KeyStore, Tamper } from '~/adapter.ts';
+import { describeDelivery } from './delivery.ts';
 import { describeIntegrity } from './integrity.ts';
 import { describeLifecycle } from './lifecycle.ts';
 import { describeQueries } from './queries.ts';
 import { row } from './rows.ts';
 
 /** The version of the suite. An adapter states which version it passes. */
-export const CONFORMANCE_VERSION = 5;
+export const CONFORMANCE_VERSION = 6;
 
 export interface ConformanceHarness<Tx> {
   adapter: DatabaseAdapter<Tx>;
@@ -515,5 +516,6 @@ export function describeAdapterConformance<Tx>(name: string, factory: HarnessFac
     describeIntegrity(withHarness);
     describeQueries(withHarness, (adapter) => keyStoreOf(adapter) as Promise<KeyStore<unknown>>);
     describeLifecycle(withHarness, (adapter) => keyStoreOf(adapter) as Promise<KeyStore<unknown>>);
+    describeDelivery(withHarness, (adapter) => keyStoreOf(adapter) as Promise<KeyStore<unknown>>);
   });
 }

@@ -4,7 +4,7 @@ import type { AuditEntryView, ChangesView, Description } from '~/query/view.ts';
 import type { AnySchema, SchemaInput, SchemaOutput } from '~/schema.ts';
 import type { Changes, EventSource } from '~/types.ts';
 import { boundInstance } from './registry.ts';
-import type { AffectedUserMode } from './inputs.ts';
+import type { AffectedUserMode, CoalesceOptions } from './inputs.ts';
 import type { PrivacyMarker, SecretMarker } from './markers.ts';
 import type { PrivacyPath } from './paths.ts';
 import type { AuditEvent, EventOptionsRuntime } from './types.ts';
@@ -79,6 +79,13 @@ export interface EventOptions<
    * personal data only; other page views are telemetry, not audit.
    */
   access?: boolean | { windowMinutes: number };
+  /**
+   * For floods, such as failed logins: past the first `after` entries with the same key in a
+   * window (`10m`, `1h`), only a counter goes up, and when the window ends one
+   * `audit_log.coalesced` entry records the exact count. Never sampling: every attempt is
+   * counted. Opt in only where a flood of identical entries says nothing more than its count.
+   */
+  coalesce?: CoalesceOptions;
   /** For events with no surrounding write, such as a failed login: `tx` becomes optional. */
   standalone?: A;
   /**
@@ -267,6 +274,7 @@ function runtimeOptions(
     privacy,
     tier: options.tier,
     access: accessOf(action, options.access),
+    coalesce: coalesceOf(action, options.coalesce),
     standalone: options.standalone ?? false,
     targetIsPerson: options.targetIsPerson ?? false,
   };
@@ -289,6 +297,38 @@ function accessOf(
   }
 
   return { windowMinutes };
+}
+
+const COALESCE_WINDOW = /^([1-9]\d{0,4})(s|m|h)$/;
+const WINDOW_UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000 } as const;
+
+function coalesceOf(
+  action: string,
+  coalesce: CoalesceOptions | undefined,
+): EventOptionsRuntime['coalesce'] {
+  if (coalesce === undefined) return null;
+
+  if (typeof coalesce.key !== 'function') {
+    throw new AuditConfigError(`${action}: coalesce.key must be a function`);
+  }
+
+  if (!Number.isSafeInteger(coalesce.after) || coalesce.after < 1) {
+    throw new AuditConfigError(`${action}: coalesce.after must be a whole number of 1 or more`);
+  }
+
+  const match = COALESCE_WINDOW.exec(String(coalesce.window));
+
+  if (match === null) {
+    throw new AuditConfigError(
+      `${action}: coalesce.window "${String(coalesce.window)}" is not a duration such as 30s, 10m or 1h`,
+    );
+  }
+
+  return {
+    key: coalesce.key,
+    after: coalesce.after,
+    windowMs: Number(match[1]) * WINDOW_UNIT_MS[match[2] as keyof typeof WINDOW_UNIT_MS],
+  };
 }
 
 interface SchemaSlots {

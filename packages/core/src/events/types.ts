@@ -4,7 +4,14 @@ import type { AuditEntryView, ChangesView, Description } from '~/query/view.ts';
 import type { AnySchema } from '~/schema.ts';
 import type { AuditEntry, EventSource } from '~/types.ts';
 import type { UpcastPayload } from './define-event.ts';
-import type { AffectedUserMode, DenyInput, EventDef, LogInput, StageInput } from './inputs.ts';
+import type {
+  AffectedUserMode,
+  CoalesceOptions,
+  DenyInput,
+  EventDef,
+  LogInput,
+  StageInput,
+} from './inputs.ts';
 import type { PrivacyMarker } from './markers.ts';
 
 /** An event's entries as `Event.query()` returns them. */
@@ -40,6 +47,7 @@ export interface EventOptionsRuntime {
   tier: string | undefined;
   /** For an access event: how long one actor's views of one person count as one, in minutes. */
   access: { windowMinutes: number } | null;
+  coalesce: { key: CoalesceOptions['key']; after: number; windowMs: number } | null;
   standalone: boolean;
   targetIsPerson: boolean;
   /** From each older version to the next. */

@@ -30,6 +30,10 @@ export function placeholders(n: Names): Record<string, string> {
     drop_purged: n.dropPurged,
     purge_cleanup: n.purgeCleanup,
     purge_steps: n.purgeSteps,
+    streams: n.streams,
+    alert_states: n.alertStates,
+    coalesce: n.coalesce,
+    intake: n.intake,
     purge_ranges: n.purgeRanges,
   };
 }

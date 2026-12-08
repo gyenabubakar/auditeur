@@ -256,6 +256,50 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
       expect(replay!.metadata).toEqual({ contact: 'ada@example.com' });
     });
 
+    it('writes to the outbox in the app transaction, and forward() copies to the remote log', async () => {
+      const app = await fresh(database);
+      const log = await fresh(database);
+      const appTables = namesFor(app.schema);
+      const audit = auditeur({
+        database: postgresAdapter(app.driver, app.options),
+        events: EVENTS,
+        keys: { kek: KEK },
+        storage: { remote: postgresAdapter(log.driver, log.options) },
+      });
+
+      await audit.context.run(CONTEXT, async () => {
+        await app.transaction((tx) => audit.log(RoleChanged, roleChange(tx, 'kept')));
+        await expect(
+          app.transaction(async (tx) => {
+            await audit.log(RoleChanged, roleChange(tx, 'rolled_back'));
+            throw new Error('roll back');
+          }),
+        ).rejects.toThrow('roll back');
+      });
+
+      const [queued] = (
+        await app.admin.query(
+          `select id, recorded_at from ${appTables.intake} union all select id, recorded_at from ${appTables.events}`,
+        )
+      ).rows;
+
+      // Forwarders running at once: none fails, and each entry is copied once.
+      const runs = await Promise.all([audit.forward(), audit.forward(), audit.forward()]);
+
+      expect(runs.reduce((sum, run) => sum + run.forwarded, 0)).toBe(1);
+      expect(await audit.forward()).toEqual({ forwarded: 0, more: false });
+      expect((await app.admin.query(`select 1 from ${appTables.intake}`)).rowCount).toBe(0);
+
+      const { rows } = await log.admin.query(
+        `select id, recorded_at from ${namesFor(log.schema).events}`,
+      );
+
+      expect(rows).toEqual([queued]);
+
+      await audit.seal();
+      expect(await audit.verify({ tenantId: CONTEXT.tenantId })).toMatchObject({ ok: true });
+    });
+
     it('migrates once, and does nothing the second time', async () => {
       const db = await fresh(database, { migrate: false });
       const driver = pgDriver(db.admin);

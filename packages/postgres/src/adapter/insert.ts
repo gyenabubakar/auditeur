@@ -1,5 +1,5 @@
-import type { InsertResult, NewEntry, StoredEntry } from 'auditeur';
-import { READ, WRITE } from '~/sql/query-files.ts';
+import type { InsertResult, IntakeEntry, NewEntry, StoredEntry } from 'auditeur';
+import { DELIVERY, READ, WRITE } from '~/sql/query-files.ts';
 import { appendSeals, lockHead } from './seal.ts';
 import { toBase64, toStoredEntry } from './sql.ts';
 import type { Ctx } from './sql.ts';
@@ -21,7 +21,7 @@ export async function insertEntries(
 
   const written = await ctx.exec.query(
     // Inline entries are sealed below and never enter the sealer's queue.
-    seal ? WRITE(ctx.n, 'insert', { queue: '' }) : WRITE(ctx.n, 'insert'),
+    seal ? WRITE(ctx.n, 'insert', { queue: '', fresh: '' }) : WRITE(ctx.n, 'insert', { fresh: '' }),
     [JSON.stringify(rows.map(toInput))],
   );
 
@@ -41,6 +41,30 @@ export async function insertEntries(
   return results.map(
     (result, ord) => result ?? { entry: originals.get(claimKey(rows[ord]!))!, inserted: false },
   );
+}
+
+/**
+ * Stores entries copied from an outbox, with the `recorded_at` they got there, into the
+ * sealer's queue. Entries already stored (a copy that was retried) are left out. Returns how
+ * many were new.
+ */
+export async function insertForwarded(ctx: Ctx, items: readonly IntakeEntry[]): Promise<number> {
+  if (items.length === 0) return 0;
+
+  await ctx.exec.query(DELIVERY(ctx.n, 'forward_lock'), [ctx.n.events]);
+
+  const written = await ctx.exec.query(
+    WRITE(ctx.n, 'insert', {
+      fresh: ` and not exists (select 1 from ${ctx.n.events} e where e.tenant_id = x.tenant_id and e.id = x.id)`,
+    }),
+    [
+      JSON.stringify(
+        items.map((item, ord) => ({ ...toInput(item.entry, ord), recorded_at: item.recordedAt })),
+      ),
+    ],
+  );
+
+  return written.length;
 }
 
 function toInput(row: NewEntry, ord: number): Record<string, unknown> {

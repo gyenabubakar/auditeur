@@ -1,6 +1,22 @@
+import { canonicalize } from './canonicalize.ts';
 import { currentStore, newStore, runInContext } from './context.ts';
-import { importKek } from './crypto.ts';
+import { decryptValue, encryptValue, hmacHex, importKek } from './crypto.ts';
 import { decodeEntry } from './decode.ts';
+import {
+  AuditLogCoalesced,
+  checkAlerts,
+  createStream,
+  deleteStream,
+  deliver,
+  DELIVERY_EVENTS,
+  forward,
+  listStreams,
+  pauseStream,
+  replayStream,
+  resumeStream,
+  startLoop,
+  updateStream,
+} from './delivery/index.ts';
 import { AuditAdapterError, AuditConfigError, AuditError, AuditValidationError } from './errors.ts';
 import { bindEvent } from './events/index.ts';
 import {
@@ -43,6 +59,7 @@ import { sha256Hex } from './seal-hash.ts';
 import { ulid } from './ulid.ts';
 import type {
   AdapterCapabilities,
+  CoalesceWindow,
   DatabaseAdapter,
   ErasureCertificate,
   ErasureReceipt,
@@ -51,9 +68,25 @@ import type {
   KeyStore,
   Recorded,
   SealResult,
+  StreamLag,
 } from './adapter.ts';
-import type { JsonObject } from './canonicalize.ts';
+import type { Json, JsonObject } from './canonicalize.ts';
 import type { ContextStore } from './context.ts';
+import type {
+  AlertRule,
+  CreateStreamOptions,
+  DeliverOptions,
+  DeliveryRun,
+  DestinationTypes,
+  ForwardRun,
+  ListStreamsOptions,
+  LoopOptions,
+  ReplayOptions,
+  StreamDeps,
+  StreamRef,
+  StreamView,
+  UpdateStreamOptions,
+} from './delivery/index.ts';
 import type {
   AuditContext,
   AuditEvent,
@@ -151,6 +184,24 @@ export interface AuditeurOptions<Tx> extends Resolvers {
    * token is stored with no privacy marker. Off unless you pass `true`; nothing reads NODE_ENV.
    */
   dev?: boolean;
+  /**
+   * Rules that send matching entries somewhere as they are sealed, run by `deliver()`. In code,
+   * not the database: what is alerted on should go through review.
+   */
+  alerts?: readonly AlertRule[];
+  /**
+   * Destination types of your own, for streams: a stream stores `{ type, config }`, and the
+   * worker builds the destination again with `destinations[type](config)`. The built-in types
+   * (`webhook`, `s3`, `datadog`, `splunk`, `otlp`) need nothing here.
+   */
+  destinations?: DestinationTypes;
+  /**
+   * Split storage, when the log must live in another database than the app's data: `database`
+   * then only holds an outbox, written in the app's transaction, and `forward()` copies it to
+   * `remote`, where entries are sealed, read and verified. Use it only when you must: it adds a
+   * step and a delay.
+   */
+  storage?: { remote: DatabaseAdapter<unknown> };
 }
 
 export type SealingMode = 'deferred' | 'inline';
@@ -202,6 +253,11 @@ export interface Health {
   signed: boolean;
   /** How far each configured anchor is behind. */
   anchors: AnchorHealth[];
+  /**
+   * Streams that are behind, paused or failing, the furthest behind first (at most 100). A
+   * stream that stays behind means the delivery worker is not running often enough.
+   */
+  streams: StreamLag[];
   /** What weakens the proof without being broken, such as having no anchor. */
   warnings: string[];
 }
@@ -288,11 +344,34 @@ export interface Auditeur<Tx> extends AuditWriter<Tx> {
   retentionReport(options?: { tenantId?: string }): Promise<RetentionReport>;
   /** Everything about one person, as JSON, for their access request. */
   exportForSubject(options: SubjectExportOptions): AsyncIterable<string>;
+  /** A tenant's log streams: where its sealed entries are delivered. Each change is logged. */
+  readonly streams: Streams;
+  /**
+   * One delivery run: each due stream sends its next batch, then the alert rules run. For cron
+   * jobs and serverless; `startDelivery()` loops it.
+   */
+  deliver(options?: DeliverOptions): Promise<DeliveryRun>;
+  startDelivery(options?: DeliverOptions & LoopOptions): Sealer;
+  /** With split storage: copies the outbox to the remote store, once. */
+  forward(options?: { limit?: number }): Promise<ForwardRun>;
+  startForwarder(options?: { limit?: number } & LoopOptions): Sealer;
+}
+
+export interface Streams {
+  create(options: CreateStreamOptions): Promise<StreamView>;
+  update(options: UpdateStreamOptions): Promise<StreamView>;
+  pause(options: StreamRef): Promise<StreamView>;
+  resume(options: StreamRef): Promise<StreamView>;
+  /** Sends every matching entry from `fromSequence` on again, such as after an outage. */
+  replay(options: ReplayOptions): Promise<StreamView>;
+  delete(options: StreamRef): Promise<void>;
+  list(options?: ListStreamsOptions): Promise<StreamView[]>;
 }
 
 const DEFAULT_SEAL_LIMIT = 1000;
 const DEFAULT_SEAL_INTERVAL_MS = 1000;
 const READ_LOG_WINDOW_MS = 10 * 60_000;
+const STALE_WINDOW_MS = 10 * 60_000;
 const NO_RETENTION =
   'No retention option, so no entry is ever deleted. Choose how long each tier keeps its entries.';
 
@@ -300,6 +379,12 @@ const NO_RETENTION =
 interface ReadRecord {
   metadata: JsonObject;
   idempotencyKey?: string;
+}
+
+interface CoalesceRequest {
+  tx: unknown;
+  prepared: Prepared;
+  store: KeyStore<unknown>;
 }
 
 interface Staged extends StagedEntry {
@@ -326,7 +411,15 @@ export function createInstance<Tx>(
   // Said once, by the sealer, which every setup runs: not by every short-lived instance.
   let retentionWarned = options.retention !== undefined || replaceable;
 
-  const events = registerEvents([...options.events, ...INTERNAL_EVENTS, ...LIFECYCLE_EVENTS]);
+  const events = registerEvents([
+    ...options.events,
+    ...INTERNAL_EVENTS,
+    ...LIFECYCLE_EVENTS,
+    ...DELIVERY_EVENTS,
+  ]);
+  const alerts = options.alerts ?? [];
+
+  checkAlerts(alerts);
   const byAction = new Map([...events].map((event) => [event.action, event]));
   const capabilities = database.capabilities;
   const sealing = options.sealing ?? 'deferred';
@@ -358,7 +451,11 @@ export function createInstance<Tx>(
     return keyringPromise;
   }
 
-  const db = database as DatabaseAdapter<unknown>;
+  // With split storage, `database` is only the outbox: everything else is the remote store.
+  const remote = options.storage?.remote as DatabaseAdapter<unknown> | undefined;
+  const db = remote ?? (database as DatabaseAdapter<unknown>);
+
+  checkStorage(options, sealing);
 
   function checkEvent(event: EventHandle): void {
     if (!events.has(event)) {
@@ -396,6 +493,8 @@ export function createInstance<Tx>(
 
     const store = await keyStore();
     const built: Built[] = [];
+    // The keys are in the remote store, which knows nothing of the app's transaction.
+    const keyTx = remote === undefined ? tx : null;
 
     for (const [index, item] of prepared.entries()) {
       const causedBy = index === 0 ? null : links.causedBy(built[0]!);
@@ -404,7 +503,7 @@ export function createInstance<Tx>(
         await build({
           prepared: item,
           keyStore: store,
-          tx,
+          tx: keyTx,
           resolvers: options,
           causedBy,
           batchId: links.batchId,
@@ -412,14 +511,25 @@ export function createInstance<Tx>(
       );
     }
 
+    if (prepared.length === 1 && (await heldBack({ tx, prepared: prepared[0]!, store }))) {
+      // Counted, not written: the window's summary entry will hold it.
+      return [{ ...built[0]!.entry, recordedAt: await db.now(), seal: null } as AuditEntry];
+    }
+
     let results: InsertResult[];
 
     try {
-      results = await database.insert(
-        tx as Tx | null,
-        built.map((item) => item.row),
-        { seal: sealing === 'inline' },
-      );
+      results =
+        remote === undefined
+          ? await database.insert(
+              tx as Tx | null,
+              built.map((item) => item.row),
+              { seal: sealing === 'inline' },
+            )
+          : await database.insertIntake!(
+              tx as Tx | null,
+              built.map((item) => item.row),
+            );
     } catch (error) {
       // The adapter's own errors, such as a config error about its tables, pass through.
       if (error instanceof AuditError) throw error;
@@ -438,9 +548,59 @@ export function createInstance<Tx>(
               recordedAt: result.entry.recordedAt,
               seal: result.entry.seal,
             }
-          : decodeEntry(result.entry, store, { tx }),
+          : decodeEntry(result.entry, store, { tx: keyTx }),
       ),
     );
+  }
+
+  /**
+   * For a coalescing event: counts the entry in its key's window, and says whether the window
+   * is past its limit, so the entry is held back. Counted in the write's transaction, except
+   * with split storage, where the counter is in the remote store.
+   */
+  async function heldBack(request: CoalesceRequest): Promise<boolean> {
+    const p = request.prepared;
+    const coalesce = p.event.options.coalesce;
+
+    if (coalesce === null) return false;
+
+    // A value that is not there, such as `e.affectedUser?.id`, counts as null.
+    const keyValues = coalesce
+      .key({
+        actor: p.actor,
+        affectedUser: p.affectedUser,
+        target: p.target,
+        origin: p.origin,
+        requestId: p.requestId,
+        metadata: p.metadata,
+      })
+      .map((value) => (value === undefined ? null : value)) as unknown as Json;
+    const keyJson = canonicalize(keyValues);
+    const keyTx = remote === undefined ? request.tx : null;
+    const keys = await request.store.keysFor(keyTx, p.tenantId, {
+      subjects: [],
+      tenant: ['secret-hmac', 'config'],
+      entry: false,
+    });
+    const keyHash = await hmacHex(keys.tenant.get('secret-hmac')!, keyJson);
+
+    const start = Math.floor(Date.now() / coalesce.windowMs) * coalesce.windowMs;
+    // The key can hold an IP or an id: the window row keeps it encrypted until the summary.
+    const sealedKey = await encryptValue(keys.tenant.get('config')!, keyValues, {
+      tenantId: p.tenantId,
+      eventId: keyHash,
+      path: '/coalesce',
+    });
+    const count = await db.coalesce(keyTx, {
+      tenantId: p.tenantId,
+      action: p.event.action,
+      keyHash,
+      key: JSON.stringify(sealedKey),
+      windowStart: new Date(start).toISOString(),
+      windowEnd: new Date(start + coalesce.windowMs).toISOString(),
+    });
+
+    return count > coalesce.after;
   }
 
   function txOf(tx: unknown, written: readonly EventHandle[]): unknown {
@@ -524,6 +684,56 @@ export function createInstance<Tx>(
     return (entry as Staged).prepared;
   }
 
+  /**
+   * Writes one `audit_log.coalesced` entry per ended window that held entries back, with the
+   * exact count, and removes the window. Run by `deliver()`, in the app: it needs the events'
+   * options and the keys, which a standalone sealer does not have.
+   */
+  async function closeCoalesceWindows(limit: number): Promise<void> {
+    const ended = await db.closedCoalesceWindows({ before: await db.now(), limit });
+
+    for (const window of ended) {
+      const after = byAction.get(window.action)?.options.coalesce?.after ?? 0;
+      const summary = window.count <= after ? null : await coalescedSummary(window, after);
+
+      await db.closeCoalesceWindow({ window, recorded: summary });
+    }
+  }
+
+  async function coalescedSummary(window: CoalesceWindow, after: number): Promise<Recorded> {
+    const keys = await (
+      await keyStore()
+    ).keysFor(null, window.tenantId, {
+      subjects: [],
+      tenant: ['config'],
+      entry: false,
+    });
+    const key = await decryptValue(keys.tenant.get('config')!, JSON.parse(window.key), {
+      tenantId: window.tenantId,
+      eventId: window.keyHash,
+      path: '/coalesce',
+    });
+
+    return recorded(
+      AuditLogCoalesced,
+      {
+        metadata: {
+          action: window.action,
+          count: window.count,
+          written: after,
+          heldBack: window.count - after,
+          firstAt: window.firstAt,
+          lastAt: window.lastAt,
+          windowStart: window.windowStart,
+          windowEnd: window.windowEnd,
+          keyHash: window.keyHash,
+          key,
+        },
+      },
+      window.tenantId,
+    );
+  }
+
   async function seal(runOptions: SealRunOptions = {}): Promise<SealRun> {
     if (!retentionWarned) {
       retentionWarned = true;
@@ -533,7 +743,7 @@ export function createInstance<Tx>(
     const limit = runOptions.limit ?? DEFAULT_SEAL_LIMIT;
     const tenants =
       runOptions.tenantId === undefined
-        ? await database.pendingTenants({ limit })
+        ? await db.pendingTenants({ limit })
         : [runOptions.tenantId];
     const run: SealRun = {
       sealed: 0,
@@ -553,7 +763,7 @@ export function createInstance<Tx>(
       let result: SealResult;
 
       try {
-        result = await database.seal(tenantId, { limit });
+        result = await db.seal(tenantId, { limit });
       } catch (error) {
         failures.push(new AuditAdapterError(`Sealing ${tenantId} failed`, { cause: error }));
         continue;
@@ -571,7 +781,7 @@ export function createInstance<Tx>(
     if (signer !== null) {
       const due =
         runOptions.tenantId === undefined
-          ? await database.checkpointsDue({ ...policy, limit })
+          ? await db.checkpointsDue({ ...policy, limit })
           : [runOptions.tenantId];
 
       for (const tenantId of due) {
@@ -626,14 +836,15 @@ export function createInstance<Tx>(
     seal,
     startSealer: (sealerOptions = {}) => startSealer(seal, sealerOptions),
     async health() {
-      const [adapterHealth, ring, now] = await Promise.all([
-        database.health(),
+      const [adapterHealth, ring, now, streamLag] = await Promise.all([
+        db.health(),
         keyring(),
-        database.now(),
+        db.now(),
+        db.streamLag(100),
       ]);
       const anchorHealth = await Promise.all(
         anchors.map(async (anchor): Promise<AnchorHealth> => {
-          const lag = await database.anchorLag(anchor.name);
+          const lag = await db.anchorLag(anchor.name);
 
           return {
             name: anchor.name,
@@ -660,7 +871,31 @@ export function createInstance<Tx>(
 
       if (options.retention === undefined) warnings.push(NO_RETENTION);
 
-      return { sealing, ...adapterHealth, signed, anchors: anchorHealth, warnings };
+      const failing = streamLag.filter((stream) => stream.status === 'failing').length;
+
+      if (failing > 0) {
+        warnings.push(`${failing} log stream(s) are failing: their destinations refuse entries.`);
+      }
+
+      const stale = await db.closedCoalesceWindows({
+        before: new Date(Date.parse(now) - STALE_WINDOW_MS).toISOString(),
+        limit: 1,
+      });
+
+      if (stale.length > 0) {
+        warnings.push(
+          'A coalescing window ended over 10 minutes ago and has no summary entry yet: run the delivery worker (deliver() or startDelivery()).',
+        );
+      }
+
+      return {
+        sealing,
+        ...adapterHealth,
+        signed,
+        anchors: anchorHealth,
+        streams: streamLag,
+        warnings,
+      };
     },
     async verify(verifyOptions) {
       const ring = await keyring();
@@ -685,6 +920,23 @@ export function createInstance<Tx>(
       erasureCertificate(lifecycleDeps, certificateOptions),
     retentionReport: (reportOptions) => retentionReport(lifecycleDeps, reportOptions),
     exportForSubject: (exportOptions) => exportForSubject(lifecycleDeps, exportOptions),
+    get streams() {
+      return streamsApi;
+    },
+    deliver: (deliverOptions) => deliver(deliveryDeps(), deliverOptions),
+    startDelivery: (loopOptions = {}) =>
+      startLoop(async () => {
+        const run = await deliver(deliveryDeps(), loopOptions);
+
+        return { more: run.more, errors: run.errors };
+      }, loopOptions),
+    forward: (forwardOptions = {}) => forward(forwardDeps(), forwardOptions),
+    startForwarder: (loopOptions = {}) =>
+      startLoop(async () => {
+        const run = await forward(forwardDeps(), loopOptions);
+
+        return { more: run.more, errors: [] };
+      }, loopOptions),
     async *export(exportOptions) {
       const read = await prepareRead(
         readDeps,
@@ -698,7 +950,7 @@ export function createInstance<Tx>(
         yield* exportLines(readDeps, read, {
           ...exportOptions,
           run,
-          exportedAt: await database.now(),
+          exportedAt: await db.now(),
         });
         complete = true;
       } finally {
@@ -745,6 +997,40 @@ export function createInstance<Tx>(
     });
 
     return { entry: item.row, seal: sealing === 'inline' };
+  }
+
+  const streamDeps: StreamDeps = {
+    db,
+    keyStore,
+    defaultTenant: options.tenant?.default,
+    context: () => currentStore()?.context,
+    record: recorded,
+  };
+
+  const streamsApi: Streams = {
+    create: (createOptions) => createStream(streamDeps, createOptions),
+    update: (updateOptions) => updateStream(streamDeps, updateOptions),
+    pause: (ref) => pauseStream(streamDeps, ref),
+    resume: (ref) => resumeStream(streamDeps, ref),
+    replay: (replayOptions) => replayStream(streamDeps, replayOptions),
+    delete: (ref) => deleteStream(streamDeps, ref),
+    list: (listOptions) => listStreams(streamDeps, listOptions),
+  };
+
+  function deliveryDeps() {
+    return {
+      db,
+      keyStore,
+      read: readDeps,
+      alerts,
+      destinations: options.destinations ?? {},
+      record: recorded,
+      closeCoalesceWindows: () => closeCoalesceWindows(DEFAULT_SEAL_LIMIT),
+    };
+  }
+
+  function forwardDeps() {
+    return { intake: database as DatabaseAdapter<unknown>, remote: db };
   }
 
   const lifecycleDeps: LifecycleDeps = {
@@ -833,9 +1119,28 @@ function checkKeys<Tx>(options: AuditeurOptions<Tx>): void {
   if ('kek' in keys) {
     if (typeof keys.kek !== 'string') throw new AuditConfigError('keys.kek must be a string');
 
-    if (options.database.keyStore === undefined) {
+    if (keyHome(options).keyStore === undefined) {
       throw new AuditConfigError('This database adapter has no key store: pass keys as a KeyStore');
     }
+  }
+}
+
+/** The database whose key store `keys: { kek }` uses: the remote store, with split storage. */
+function keyHome<Tx>(options: AuditeurOptions<Tx>): DatabaseAdapter<unknown> {
+  return (options.storage?.remote ?? options.database) as DatabaseAdapter<unknown>;
+}
+
+function checkStorage<Tx>(options: AuditeurOptions<Tx>, sealing: SealingMode): void {
+  if (options.storage === undefined) return;
+
+  if (options.database.insertIntake === undefined) {
+    throw new AuditConfigError('storage.remote needs a database adapter with an outbox');
+  }
+
+  if (sealing === 'inline') {
+    throw new AuditConfigError(
+      'storage.remote cannot seal inline: entries are sealed in the remote store, after forward()',
+    );
   }
 }
 
@@ -947,5 +1252,5 @@ async function keyStoreOf<Tx>(options: AuditeurOptions<Tx>): Promise<KeyStore<un
 
   if (!('kek' in keys)) return keys as KeyStore<unknown>;
 
-  return options.database.keyStore!(await importKek(keys.kek, keys.kekId)) as KeyStore<unknown>;
+  return keyHome(options).keyStore!(await importKek(keys.kek, keys.kekId));
 }

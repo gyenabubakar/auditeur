@@ -1,5 +1,5 @@
 import { AuditAdapterError } from '~/errors.ts';
-import type { DirectoryEntry, StoredEntry, SubjectRef } from '~/adapter.ts';
+import type { DirectoryEntry, IntakeEntry, StoredEntry, SubjectRef } from '~/adapter.ts';
 
 /** A transaction of the memory adapter. Get one from `adapter.transaction()`. */
 export class MemoryTx {
@@ -10,6 +10,8 @@ export class MemoryTx {
   readonly directories = new Map<string, readonly DirectoryEntry[]>();
   /** The subjects each new entry mentions, by `tenant \0 id`. */
   readonly refs = new Map<string, readonly SubjectRef[]>();
+  /** Entries written to the outbox, kept when it commits. */
+  readonly intake: IntakeEntry[] = [];
   /** Tenants whose chain head this transaction holds, as an inline writer does in Postgres. */
   readonly heldTenants = new Set<string>();
   /** Releases the held chain heads. Run when the transaction ends, either way. */

@@ -31,6 +31,10 @@ const DRIZZLE_TABLE: Record<TableKey, keyof ReturnType<typeof auditeurTables>> =
   erasures: 'auditeurErasures',
   certificates: 'auditeurCertificates',
   purgeSteps: 'auditeurPurgeSteps',
+  streams: 'auditeurStreams',
+  alertStates: 'auditeurAlertStates',
+  coalesce: 'auditeurCoalesce',
+  intake: 'auditeurIntake',
 };
 
 describe('the schema', () => {

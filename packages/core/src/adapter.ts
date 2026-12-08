@@ -234,8 +234,11 @@ export interface DataKey {
   key: CryptoKey;
 }
 
-/** Keys a tenant has one of: `secret-hmac` fingerprints secrets, `index` hashes emails. */
-export type TenantKeyScope = 'secret-hmac' | 'index';
+/**
+ * Keys a tenant has one of: `secret-hmac` fingerprints secrets, `index` hashes emails,
+ * `config` encrypts its streams' destination settings.
+ */
+export type TenantKeyScope = 'secret-hmac' | 'index' | 'config';
 
 /** The keys one entry needs. */
 export interface KeyRequest {
@@ -424,6 +427,153 @@ export interface UncertifiedErasure {
   sequence: number;
 }
 
+export type StreamStatus = 'active' | 'paused' | 'failing';
+
+/** A tenant's log stream: where its sealed entries are delivered, and how far it has got. */
+export interface Stream {
+  tenantId: string;
+  streamId: string;
+  destinationType: string;
+  /** The destination's options, encrypted with the tenant's `config` key, as JSON text. */
+  config: string;
+  /** Which entries it receives. `null`: every entry. Emails are already subject ids. */
+  filter: ResolvedFilter | null;
+  pii: 'mask' | 'decrypt';
+  /** The last sequence delivered (or skipped as not matching). 0 before the first. */
+  cursor: number;
+  status: StreamStatus;
+  /** Failed sends in a row. */
+  failures: number;
+  lastError: string | null;
+  lastDeliveredAt: string | null;
+  /** When the worker may try again after a failure. `null`: now. */
+  nextAttemptAt: string | null;
+  createdAt: string;
+}
+
+export type NewStream = Pick<
+  Stream,
+  'tenantId' | 'streamId' | 'destinationType' | 'config' | 'filter' | 'pii' | 'cursor'
+>;
+
+export interface CreateStreamRequest extends Recorded {
+  stream: NewStream;
+}
+
+/** What a stream change sets. Left out: unchanged. */
+export interface StreamChange {
+  status?: StreamStatus;
+  config?: string;
+  destinationType?: string;
+  filter?: ResolvedFilter | null;
+  pii?: 'mask' | 'decrypt';
+  /** For a replay: deliver again everything after this sequence. */
+  cursor?: number;
+}
+
+export interface UpdateStreamRequest extends Recorded {
+  tenantId: string;
+  streamId: string;
+  change: StreamChange;
+}
+
+export interface DeleteStreamRequest extends Recorded {
+  tenantId: string;
+  streamId: string;
+}
+
+export interface StreamDelivered {
+  tenantId: string;
+  streamId: string;
+  /** The cursor the batch was read from: the move only happens if it is still there. */
+  from: number;
+  to: number;
+  /** `true` when entries were sent; `false` when the cursor only skips entries that did not match. */
+  sent: boolean;
+}
+
+export interface StreamFailed {
+  tenantId: string;
+  streamId: string;
+  /** The cursor the failed batch was read from: a stream changed since is left alone. */
+  from: number;
+  error: string;
+  nextAttemptAt: string;
+  /** Set when this failure makes the stream `failing`: its entry is written with the change. */
+  recorded: Recorded | null;
+}
+
+/** A stream that is behind, paused or failing. */
+export interface StreamLag {
+  tenantId: string;
+  streamId: string;
+  status: StreamStatus;
+  failures: number;
+  lastError: string | null;
+  lastDeliveredAt: string | null;
+  /** Sealed entries after its cursor: not sent, or not yet checked against its filter. */
+  behind: number;
+}
+
+export interface ClaimStreamsQuery {
+  now: string;
+  /** Claimed streams are not handed out again before this time, unless delivered or failed. */
+  until: string;
+  limit: number;
+}
+
+export interface TenantsQuery {
+  after: string | null;
+  limit: number;
+}
+
+export interface ClosedWindowsQuery {
+  before: string;
+  limit: number;
+}
+
+/** Where an alert rule has got in a tenant's chain, and when it last sent. */
+export interface AlertState {
+  tenantId: string;
+  ruleId: string;
+  cursor: number;
+  lastFiredAt: string | null;
+}
+
+export interface CoalesceHit {
+  tenantId: string;
+  action: string;
+  /** HMAC of the key, under the tenant's `secret-hmac` key, as hex. */
+  keyHash: string;
+  /**
+   * The key values for the summary entry, encrypted with the tenant's `config` key, as JSON
+   * text. Kept only until the window closes.
+   */
+  key: string;
+  windowStart: string;
+  windowEnd: string;
+}
+
+/** A closed coalescing window: the summary entry is still to be written. */
+export interface CoalesceWindow extends CoalesceHit {
+  count: number;
+  firstAt: string;
+  lastAt: string;
+}
+
+export interface CloseCoalesceRequest {
+  window: CoalesceWindow;
+  /** The summary entry, written with the delete. `null` when no entry was held back. */
+  recorded: Recorded | null;
+}
+
+/** An entry in the outbox, waiting to be copied to the remote store. */
+export interface IntakeEntry {
+  entry: NewEntry;
+  /** By the intake database's clock; kept when the entry is copied. */
+  recordedAt: string;
+}
+
 export interface TierCount {
   /** `null`: entries with no tier. */
   tier: string | null;
@@ -515,6 +665,47 @@ export interface DatabaseAdapter<Tx = unknown> {
   /** Stores a certificate. A second one for the same entry is ignored. */
   insertCertificate(certificate: ErasureCertificate): Promise<void>;
   certificate(tenantId: string, eventId: string): Promise<ErasureCertificate | null>;
+  createStream(request: CreateStreamRequest): Promise<Stream>;
+  /** `null` when there is no such stream. */
+  updateStream(request: UpdateStreamRequest): Promise<Stream | null>;
+  deleteStream(request: DeleteStreamRequest): Promise<boolean>;
+  streams(tenantId: string): Promise<Stream[]>;
+  /**
+   * Claims streams of every tenant that are not paused, may be tried now and have sealed
+   * entries after their cursor, the longest waiting first: sets their `nextAttemptAt` to
+   * `until`, so another worker skips them. Two workers never claim one stream at once.
+   */
+  claimStreams(query: ClaimStreamsQuery): Promise<Stream[]>;
+  /** Moves the cursor, if it is still at `from`. `false` when the stream changed meanwhile. */
+  streamDelivered(delivered: StreamDelivered): Promise<boolean>;
+  streamFailed(failed: StreamFailed): Promise<void>;
+  /** Streams of every tenant that are behind or not active, the furthest behind first. */
+  streamLag(limit: number): Promise<StreamLag[]>;
+  /** Tenants with sealed entries, in id order, after `after`. */
+  tenants(query: TenantsQuery): Promise<string[]>;
+  alertState(tenantId: string, ruleId: string): Promise<AlertState | null>;
+  setAlertState(state: AlertState): Promise<void>;
+  /**
+   * Counts one more entry in a coalescing window, in the write's transaction. Returns the count
+   * after it: above the event's `after`, the entry is not written.
+   */
+  coalesce(tx: Tx | null, hit: CoalesceHit): Promise<number>;
+  /** Windows that ended before `before`, oldest first. */
+  closedCoalesceWindows(query: ClosedWindowsQuery): Promise<CoalesceWindow[]>;
+  /** Deletes the window and writes its summary entry, if any, in one transaction. */
+  closeCoalesceWindow(request: CloseCoalesceRequest): Promise<void>;
+  /**
+   * The outbox, when the log lives in another database: entries are written here, in the
+   * app's transaction, and copied to the remote store by `forward()`.
+   */
+  insertIntake?(tx: Tx | null, rows: NewEntry[]): Promise<InsertResult[]>;
+  intake?(options: { limit: number }): Promise<IntakeEntry[]>;
+  deleteIntake?(keys: readonly { tenantId: string; id: string }[]): Promise<void>;
+  /**
+   * Stores entries copied from an outbox, keeping their `recordedAt`. An entry already stored
+   * (a copy that was retried) is skipped. Returns how many were new.
+   */
+  insertForwarded(rows: readonly IntakeEntry[]): Promise<number>;
   /** A key store kept in the same database, used when the app passes `keys: { kek }`. */
   keyStore?(kek: KeyEncryptionKey): KeyStore<Tx>;
 }

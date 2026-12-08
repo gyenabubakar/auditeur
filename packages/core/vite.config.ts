@@ -24,6 +24,7 @@ export default defineConfig({
         testing: resolve(import.meta.dirname, 'src/testing/index.ts'),
         'adapter-tests': resolve(import.meta.dirname, 'src/adapter-tests/index.ts'),
         anchors: resolve(import.meta.dirname, 'src/integrity/anchors/index.ts'),
+        destinations: resolve(import.meta.dirname, 'src/delivery/destinations/index.ts'),
         verify: resolve(import.meta.dirname, 'src/verify/index.ts'),
         cli: resolve(import.meta.dirname, 'src/cli/main.ts'),
         'cli-api': resolve(import.meta.dirname, 'src/cli/index.ts'),

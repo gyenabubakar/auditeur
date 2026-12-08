@@ -125,6 +125,44 @@
       ["step", "text", true],
       ["done_at", "timestamp with time zone", true]
     ],
+    "auditeur_streams": [
+      ["tenant_id", "text", true],
+      ["stream_id", "text", true],
+      ["destination_type", "text", true],
+      ["config", "text", true],
+      ["filter", "jsonb", false],
+      ["pii", "text", true],
+      ["cursor", "bigint", true],
+      ["status", "text", true],
+      ["failures", "integer", true],
+      ["last_error", "text", false],
+      ["last_delivered_at", "timestamp with time zone", false],
+      ["next_attempt_at", "timestamp with time zone", false],
+      ["created_at", "timestamp with time zone", true]
+    ],
+    "auditeur_alert_states": [
+      ["tenant_id", "text", true],
+      ["rule_id", "text", true],
+      ["cursor", "bigint", true],
+      ["last_fired_at", "timestamp with time zone", false]
+    ],
+    "auditeur_coalesce": [
+      ["tenant_id", "text", true],
+      ["action", "text", true],
+      ["key_hash", "text", true],
+      ["key", "text", true],
+      ["window_start", "timestamp with time zone", true],
+      ["window_end", "timestamp with time zone", true],
+      ["count", "bigint", true],
+      ["first_at", "timestamp with time zone", true],
+      ["last_at", "timestamp with time zone", true]
+    ],
+    "auditeur_intake": [
+      ["tenant_id", "text", true],
+      ["id", "text", true],
+      ["recorded_at", "timestamp with time zone", true],
+      ["entry", "jsonb", true]
+    ],
     "auditeur_certificates": [
       ["tenant_id", "text", true],
       ["event_id", "text", true],

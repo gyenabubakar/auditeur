@@ -6,15 +6,18 @@
 -- idempotency key never raises: its claim does nothing, and its entry is left out.
 -- Rows another transaction may insert too (claims, directory rows) go in a fixed order, so
 -- two transactions cannot deadlock on them.
--- $1: the rows, as a JSON list.
+-- $1: the rows, as a JSON list. A row copied from an outbox brings its `recorded_at`; the
+-- others get the database clock. {{fresh}}, for copies only, leaves out ids already stored.
 with input as (
-  select x.*, date_trunc('milliseconds', clock_timestamp()) as ts
+  select x.*, coalesce(x.recorded_at, date_trunc('milliseconds', clock_timestamp())) as ts
   from json_to_recordset($1::json) as x(
     ord int, tenant_id text, id text, format smallint, body text, body_hash text,
     action text, actor_type text, actor_id text, affected_user_id text, target_type text,
     target_id text, outcome text, changed_fields text[], request_id text, country text,
-    occurred_at timestamptz, idempotency_key text, tier text, subjects json, directory json
+    occurred_at timestamptz, idempotency_key text, tier text, subjects json, directory json,
+    recorded_at timestamptz
   )
+  where true{{fresh}}
 ),
 claimed as (
   insert into {{idempotency}} (tenant_id, idempotency_key, event_id, recorded_at)

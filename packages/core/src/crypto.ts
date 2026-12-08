@@ -131,6 +131,11 @@ export async function decryptValue(
 }
 
 /** First 8 hex characters of HMAC-SHA-256 over the value's canonical JSON. */
+/** HMAC-SHA-256 of text, as lowercase hex. */
+export async function hmacHex(key: DataKey, text: string): Promise<string> {
+  return toHex(new Uint8Array(await crypto.subtle.sign('HMAC', key.key, utf8(text))));
+}
+
 export async function fingerprint(key: DataKey, value: Json): Promise<string> {
   const mac = await crypto.subtle.sign('HMAC', key.key, utf8(canonicalize(value)));
 

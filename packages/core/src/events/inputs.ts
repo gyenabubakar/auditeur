@@ -46,6 +46,25 @@ export type ActorInput =
   | { type: 'impersonation'; operator: UserRef; subject: UserRef }
   | { type: 'anonymous' };
 
+/** What a coalescing key is made from: the entry as it was given, before anything is resolved. */
+export interface CoalesceInput {
+  actor: ActorInput;
+  affectedUser: UserRef | null;
+  target: TargetRef | null;
+  origin: OriginInput | null;
+  requestId: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface CoalesceOptions {
+  /** The values that make two entries "the same", such as `(e) => [e.origin?.ip]`. JSON only. */
+  key: (entry: CoalesceInput) => readonly unknown[];
+  /** How many entries per key and window are written in full. */
+  after: number;
+  /** `30s`, `10m`, `1h`. Windows are fixed slots of this length. */
+  window: string;
+}
+
 export interface OriginInput {
   ip?: string | null;
   userAgent?: string | null;

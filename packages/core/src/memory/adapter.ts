@@ -6,9 +6,11 @@ import type {
   Checkpoint,
   DatabaseAdapter,
   InsertResult,
+  IntakeEntry,
   KeyEncryptionKey,
   KeyStore,
   NewEntry,
+  Recorded,
   ScanOptions,
   SealOptions,
   SealResult,
@@ -16,6 +18,7 @@ import type {
   SubjectRef,
   Tamper,
 } from '~/adapter.ts';
+import { memoryDelivery } from './delivery.ts';
 import { memoryKeyStore } from './key-store.ts';
 import { memoryLifecycle } from './lifecycle.ts';
 import { page } from './query.ts';
@@ -78,6 +81,8 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
   const directory = new Set<string>();
   const refs = new Map<string, readonly SubjectRef[]>();
   const keyStores = new Map<string, MemoryKeyStore>();
+  /** Committed outbox entries, oldest first. */
+  const outbox: IntakeEntry[] = [];
   // Each tenant's chain head lock: the end of the queue of those holding or waiting for it,
   // and the transactions in that queue.
   const headLocks = new Map<string, { tail: Promise<void>; txs: Set<MemoryTx> }>();
@@ -112,6 +117,8 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
     if (tx.state !== 'open') throw new AuditAdapterError(`The transaction is already ${tx.state}`);
 
     if (state === 'committed') {
+      outbox.push(...tx.intake);
+
       for (const row of tx.rows) {
         committed.set(entryKey(row.tenantId, row.id), row);
 
@@ -318,17 +325,89 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
     directory,
     byIdempotencyKey,
     keyStores: () => [...keyStores.values()],
-    record: async (recorded) => {
-      const [result] = await adapter.transaction((tx) =>
-        adapter.insert(tx, [recorded.entry], { seal: recorded.seal }),
-      );
-
-      return result!.entry;
-    },
+    record: (recorded) => lifecycleRecord(recorded),
   });
+
+  const delivery = memoryDelivery({
+    clock,
+    tenants: () => [...heads.keys()],
+    headOf: (tenantId) => heads.get(tenantId)?.sequence ?? 0,
+    record: lifecycleRecord,
+  });
+
+  async function lifecycleRecord(recorded: Recorded): Promise<StoredEntry> {
+    const [result] = await adapter.transaction((tx) =>
+      adapter.insert(tx, [recorded.entry], { seal: recorded.seal }),
+    );
+
+    return result!.entry;
+  }
+
+  /** Stores a copy from an outbox as it was, `recordedAt` included. A copy already here is skipped. */
+  function forwarded(item: IntakeEntry): boolean {
+    const { entry } = item;
+    const id = entryKey(entry.tenantId, entry.id);
+
+    if (committed.has(id)) return false;
+
+    const claim =
+      entry.index.idempotencyKey === null
+        ? null
+        : entryKey(entry.tenantId, entry.index.idempotencyKey);
+
+    // A repeated idempotency key: the first entry with it is already stored.
+    if (claim !== null && byIdempotencyKey.has(claim)) return false;
+
+    const row = stored(entry, new Date(item.recordedAt));
+
+    committed.set(id, row);
+    pending.add(id);
+    refs.set(id, entry.subjects);
+
+    for (const listed of entry.directory) {
+      directory.add(`${entry.tenantId}\u0000${listed.emailHmac}\u0000${listed.subjectId}`);
+    }
+
+    if (claim !== null) byIdempotencyKey.set(claim, row);
+
+    return true;
+  }
 
   const adapter: MemoryAdapter = {
     capabilities: { transactions: 'interactive', sealing: 'both', maxBatch: null },
+    ...delivery,
+
+    async insertIntake(tx, rows) {
+      if (!(tx instanceof MemoryTx)) {
+        return adapter.transaction((fresh) => adapter.insertIntake!(fresh, rows));
+      }
+
+      const at = msIso(clock());
+
+      return rows.map((row) => {
+        tx.intake.push({ entry: structuredClone(row), recordedAt: at });
+
+        return { entry: stored(row, new Date(at)), inserted: true };
+      });
+    },
+
+    async intake(query) {
+      return outbox.slice(0, query.limit).map((item) => structuredClone(item));
+    },
+
+    async deleteIntake(keys) {
+      const gone = new Set(keys.map((k) => entryKey(k.tenantId, k.id)));
+
+      for (let index = outbox.length - 1; index >= 0; index--) {
+        const { entry } = outbox[index]!;
+
+        if (gone.has(entryKey(entry.tenantId, entry.id))) outbox.splice(index, 1);
+      }
+    },
+
+    async insertForwarded(rows) {
+      return rows.filter(forwarded).length;
+    },
     placeHold: lifecycle.placeHold,
     releaseHold: lifecycle.releaseHold,
     holds: lifecycle.holds,
