@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "typecheck": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "sealer": "node --env-file=.env node_modules/auditeur/dist/cli.js seal --watch"
   },
   "dependencies": {
     "@auditeur/postgres": "workspace:*",

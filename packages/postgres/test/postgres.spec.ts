@@ -1,10 +1,18 @@
-import { AuditConfigError, auditeur, generateKek, importKek, sealHash } from 'auditeur';
+import {
+  AuditConfigError,
+  auditeur,
+  generateKek,
+  generateSigningKey,
+  importKek,
+  sealHash,
+  verifyChain,
+} from 'auditeur';
 import { afterEach, describe, expect, it } from 'vitest';
 import { postgresAdapter } from '~/adapter/postgres-adapter.ts';
 import { migrate } from '~/migrate.ts';
 import { pgDriver } from '~/pg/pg-adapter.ts';
-import { namesFor } from '~/sql/names.ts';
-import { rolesSql } from '~/sql/schema.ts';
+import { namesFor, TABLES } from '~/sql/names.ts';
+import { rolesSql, SCHEMA_VERSION } from '~/sql/schema.ts';
 import { DATABASES, scratch } from './support/databases.ts';
 import { CONTEXT, EVENTS, ExportDenied, roleChange, RoleChanged } from './support/events.ts';
 import type { Database, Scratch, ScratchOptions } from './support/databases.ts';
@@ -141,7 +149,8 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
 
       await blocker.query(`begin; lock table ${n.seals} in exclusive mode`);
 
-      const run = adapter.seal(CONTEXT.tenantId, { limit: 100 });
+      // The failure is expected before anything awaits it, so catch it from the start.
+      const run = expect(adapter.seal(CONTEXT.tenantId, { limit: 100 })).rejects.toThrow();
       let pid: number | undefined;
 
       while (pid === undefined) {
@@ -153,7 +162,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
       }
 
       await db.admin.query('select pg_terminate_backend($1)', [pid]);
-      await expect(run).rejects.toThrow();
+      await run;
       await blocker.query('rollback');
       blocker.release();
 
@@ -210,10 +219,12 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
       await db.admin.query(`alter table ${n.events} add column note text not null default ''`);
       await audit.context.run(CONTEXT, () => audit.deny(ExportDenied, { reason: 'no' }));
 
-      await db.admin.query(`update ${n.meta} set value = '2' where key = 'schema_version'`);
+      await db.admin.query(
+        `update ${n.meta} set value = '${SCHEMA_VERSION + 1}' where key = 'schema_version'`,
+      );
 
       expect((await adapter.health()).problems).toEqual([
-        'The tables are at schema version 2, newer than this package knows (1): upgrade @auditeur/postgres',
+        `The tables are at schema version ${SCHEMA_VERSION + 1}, newer than this package knows (${SCHEMA_VERSION}): upgrade @auditeur/postgres`,
       ]);
     });
 
@@ -223,7 +234,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
       const problems = (await adapter.health()).problems;
 
       expect(problems).toContain("auditeur_events is missing: apply Auditeur's migrations");
-      expect(problems).toHaveLength(9);
+      expect(problems).toHaveLength(Object.keys(TABLES).length);
       await expect(adapter.pendingTenants({ limit: 10 })).rejects.toThrow(AuditConfigError);
     });
 
@@ -249,8 +260,11 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
       const db = await fresh(database, { migrate: false });
       const driver = pgDriver(db.admin);
 
-      expect(await migrate(driver, { schema: db.schema })).toEqual({ from: 0, to: 1 });
-      expect(await migrate(driver, { schema: db.schema })).toEqual({ from: 1, to: 1 });
+      expect(await migrate(driver, { schema: db.schema })).toEqual({ from: 0, to: SCHEMA_VERSION });
+      expect(await migrate(driver, { schema: db.schema })).toEqual({
+        from: SCHEMA_VERSION,
+        to: SCHEMA_VERSION,
+      });
 
       const [started] = (
         await db.admin.query(
@@ -268,7 +282,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
 
         expect(await migrate(db.driver, { schema: db.schema, partition })).toEqual({
           from: 0,
-          to: 1,
+          to: SCHEMA_VERSION,
         });
         expect((await postgresAdapter(db.driver, db.options).health()).problems).toEqual([]);
       },
@@ -315,6 +329,28 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
       await expect(db.admin.query(`truncate ${rows[0].partition}`)).rejects.toThrow(/insert-only/);
     });
 
+    it('refuses a second row for one entry when partitioned, and verify() catches one added anyway', async () => {
+      const db = await fresh(database, { partition: 'monthly' });
+      const n = namesFor(db.schema);
+      const adapter = postgresAdapter(db.driver, db.options);
+
+      await writeRoleChanges(db, 1);
+      await adapter.seal(CONTEXT.tenantId, { limit: 10 });
+
+      const copy = `insert into ${n.events} (tenant_id, recorded_at, id, format, body, body_hash,
+          action, actor_type, outcome, changed_fields)
+        select tenant_id, recorded_at + interval '1 day', id, format, 'x', body_hash,
+          action, actor_type, outcome, changed_fields
+        from ${n.events}`;
+
+      await expect(db.admin.query(copy)).rejects.toThrow(/already exists/);
+      await db.admin.query(`set session_replication_role = replica; ${copy}`);
+
+      const report = await verifyChain(adapter, { tenantId: CONTEXT.tenantId });
+
+      expect(report.problems.map((problem) => problem.kind)).toContain('duplicate_entry');
+    });
+
     it('works with the least-rights roles: the writer cannot change entries, the sealer can seal', async () => {
       const db = await fresh(database);
       const n = namesFor(db.schema);
@@ -348,6 +384,34 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
         ),
       ).rejects.toThrow(/permission denied/);
       expect(await expectValidChain(asSealer, CONTEXT.tenantId)).toBe(3);
+
+      // The sealer signs checkpoints; the writer can read and verify them, but not forge one.
+      const signing = { current: { keyId: 'sig_1', privateKey: await generateSigningKey() } };
+      const sealerAudit = auditeur({
+        database: postgresAdapter(asSealer.driver, db.options),
+        events: [],
+        keys: { kek: KEK },
+        signing,
+        checkpoints: { every: 1 },
+      });
+
+      expect((await sealerAudit.seal()).checkpoints).toBe(1);
+
+      const writerAudit = auditeur({
+        database: postgresAdapter(asWriter.driver, db.options),
+        events: [],
+        keys: { kek: KEK },
+        signing: { publicKeys: { sig_1: (await sealerAudit.publicKeys()).keys[0]!.x } },
+      });
+
+      expect(await writerAudit.verify({ tenantId: CONTEXT.tenantId })).toMatchObject({
+        ok: true,
+        checked: 3,
+        checkpoints: 1,
+      });
+      await expect(writer.driver.pool.query(`delete from ${n.checkpoints}`, [])).rejects.toThrow(
+        /permission denied/,
+      );
     });
   });
 });

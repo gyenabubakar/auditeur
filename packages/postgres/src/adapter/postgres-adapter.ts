@@ -5,6 +5,7 @@ import type { PostgresDriver, SqlExecutor } from '~/executor.ts';
 import type { Names } from '~/sql/names.ts';
 import { healthOf, schemaProblems } from './health.ts';
 import { insertEntries } from './insert.ts';
+import * as integrity from './integrity.ts';
 import { sqlKeyStore } from './key-store.ts';
 import { getById, pendingTenants, scan } from './read.ts';
 import { sealPending } from './seal.ts';
@@ -55,6 +56,13 @@ export function postgresAdapter<Tx>(
     return checked;
   }
 
+  /** The pool, once the tables are checked, so a missing table gives a clear error. */
+  async function checkedPool(): Promise<Ctx> {
+    await ready();
+
+    return ctx(driver.pool);
+  }
+
   return {
     names: n,
     capabilities: { transactions: 'interactive', sealing: 'both', maxBatch: null },
@@ -86,6 +94,24 @@ export function postgresAdapter<Tx>(
     },
 
     health: () => healthOf(ctx(driver.pool)),
+
+    now: () => integrity.now(ctx(driver.pool)),
+    chain: async (tenantId, chainOptions) =>
+      integrity.chain(await checkedPool(), tenantId, chainOptions),
+    head: async (tenantId) => integrity.head(await checkedPool(), tenantId),
+    unsealed: async (tenantId, unsealedOptions) =>
+      integrity.unsealed(await checkedPool(), tenantId, unsealedOptions.limit),
+    insertCheckpoint: async (checkpoint) =>
+      integrity.insertCheckpoint(await checkedPool(), checkpoint),
+    checkpoints: async (tenantId, range) =>
+      integrity.checkpoints(await checkedPool(), tenantId, range),
+    latestCheckpoint: async (tenantId) => integrity.latestCheckpoint(await checkedPool(), tenantId),
+    checkpointsDue: async (due) => integrity.checkpointsDue(await checkedPool(), due),
+    insertAnchorReceipt: async (receipt) =>
+      integrity.insertAnchorReceipt(await checkedPool(), receipt),
+    unanchored: async (anchor, listOptions) =>
+      integrity.unanchored(await checkedPool(), anchor, listOptions.limit),
+    anchorLag: async (anchor) => integrity.anchorLag(await checkedPool(), anchor),
 
     keyStore: (kek) =>
       sqlKeyStore(

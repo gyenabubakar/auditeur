@@ -14,9 +14,10 @@ ways it can go wrong.
 - Core uses Web-standard APIs only (Web Crypto, `TextEncoder` and so on), plus
   `AsyncLocalStorage` from `node:async_hooks`, which every supported runtime provides
   (Cloudflare Workers with the `nodejs_compat` flag).
-- Core has no runtime dependencies. Its one dependency, `@standard-schema/spec`, holds only
+- Core's library code has no runtime dependencies. `@standard-schema/spec` holds only
   TypeScript types (its JavaScript is empty); it is a dependency because core's published types
-  refer to it.
+  refer to it. `commander` parses the `auditeur` command line, and only the command line loads
+  it: importing core never does.
 
 ## Consequences
 
@@ -25,3 +26,7 @@ ways it can go wrong.
   CI on the change that adds it.
 - Core's TypeScript setup has no Node types, and lint refuses `node:` imports other than
   `node:async_hooks`.
+- Two parts of core are Node-only on purpose: the `auditeur` command line, and `fileAnchor`,
+  which writes to a local file. They load `node:` modules with dynamic `import()` at the point
+  of use, so importing core elsewhere never touches them. Each import carries a lint exception
+  that says why, and `src/_types/` declares only the Node APIs they use.

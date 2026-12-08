@@ -2,8 +2,8 @@ import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { run } from './commands.ts';
-import type { Io } from './commands.ts';
+import type { Io } from '~/cli/commands.ts';
+import { run } from './support/cli.ts';
 
 interface TestIo extends Io {
   stdout(): string;
@@ -24,6 +24,7 @@ function io(env: Record<string, string> = {}): TestIo {
     stdout: () => out,
     stderr: () => err,
     connect: () => Promise.reject(new Error('no database in this test')),
+    readFile: (path) => readFile(path, 'utf8'),
     env,
     stopSignal: () => new Promise(() => undefined),
   };
@@ -38,7 +39,11 @@ describe('auditeur generate', () => {
     const out = await folder();
 
     expect(await run(['generate', '--out', out, '--roles', '--schema', 'audit'], io())).toBe(0);
-    expect((await readdir(out)).sort()).toEqual(['auditeur-0001-init.sql', 'auditeur-roles.sql']);
+    expect((await readdir(out)).sort()).toEqual([
+      'auditeur-0001-init.sql',
+      'auditeur-0002-checkpoints.sql',
+      'auditeur-roles.sql',
+    ]);
 
     const sql = await readFile(join(out, 'auditeur-0001-init.sql'), 'utf8');
 
@@ -59,22 +64,34 @@ describe('auditeur generate', () => {
     expect(cli.stdout()).toContain('drizzle-kit generate --custom --name=auditeur-triggers');
   });
 
-  it('writes one named file when --out ends in .sql', async () => {
+  it('writes every migration, in order, into one file when --out ends in .sql', async () => {
     const out = join(await folder(), 'migrations', 'audit.sql');
 
     await run(['generate', '--out', out, '--partition', 'monthly'], io());
 
-    expect(await readFile(out, 'utf8')).toContain('partition by range (recorded_at)');
+    const sql = await readFile(out, 'utf8');
+
+    expect(sql).toContain('partition by range (recorded_at)');
+    expect(sql.indexOf('create table auditeur_events')).toBeLessThan(
+      sql.indexOf('create table auditeur_checkpoints'),
+    );
+    await expect(run(['generate', '--out', out, '--roles'], io())).rejects.toThrow(/pass a folder/);
   });
 
-  it('writes nothing for an upgrade from the latest version', async () => {
+  it('writes only the newer migrations for an upgrade, and nothing from the latest', async () => {
     const out = await folder();
     const cli = io();
 
     await run(['generate', '--from', '1', '--out', out], cli);
 
-    expect(await readdir(out)).toEqual([]);
-    expect(cli.stdout()).toBe('Nothing to write: schema version 1 is the latest.\n');
+    expect(await readdir(out)).toEqual(['auditeur-0002-checkpoints.sql']);
+
+    const latest = await folder();
+
+    await run(['generate', '--from', '2', '--out', latest], cli);
+
+    expect(await readdir(latest)).toEqual([]);
+    expect(cli.stdout()).toContain('Nothing to write: schema version 2 is the latest.\n');
   });
 
   it.each([

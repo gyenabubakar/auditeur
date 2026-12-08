@@ -26,13 +26,13 @@ export default defineConfig({
         pg: src('pg/index.ts'),
         drizzle: src('drizzle/index.ts'),
         'drizzle-schema': src('drizzle/schema.ts'),
-        cli: src('cli/main.ts'),
+        cli: src('cli/index.ts'),
       },
       formats: ['es'],
       fileName: (_format, name) => `${name}.js`,
     },
     rolldownOptions: {
-      external: [/^node:/, 'auditeur', 'commander', 'pg', /^drizzle-orm/],
+      external: [/^node:/, /^auditeur(\/|$)/, 'pg', /^drizzle-orm/],
     },
   },
 });

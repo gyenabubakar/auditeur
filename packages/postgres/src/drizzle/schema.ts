@@ -231,6 +231,39 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
     (t) => [primaryKey({ name: 'auditeur_meta_pkey', columns: [t.key] })],
   );
 
+  const auditeurCheckpoints = table(
+    'auditeur_checkpoints',
+    {
+      tenantId: text('tenant_id').notNull(),
+      sequence: bigint('sequence', { mode: 'number' }).notNull(),
+      headHash: bytea('head_hash').notNull(),
+      createdAt: timestamptz('created_at').notNull(),
+      keyId: text('key_id').notNull(),
+      signature: bytea('signature').notNull(),
+    },
+    (t) => [
+      primaryKey({ name: 'auditeur_checkpoints_pkey', columns: [t.tenantId, t.sequence] }),
+      index('auditeur_checkpoints_created').on(t.createdAt, t.tenantId, t.sequence),
+    ],
+  );
+
+  const auditeurAnchorReceipts = table(
+    'auditeur_anchor_receipts',
+    {
+      anchor: text('anchor').notNull(),
+      tenantId: text('tenant_id').notNull(),
+      sequence: bigint('sequence', { mode: 'number' }).notNull(),
+      receipt: text('receipt'),
+      publishedAt: timestamptz('published_at').notNull().default(MS_NOW),
+    },
+    (t) => [
+      primaryKey({
+        name: 'auditeur_anchor_receipts_pkey',
+        columns: [t.anchor, t.tenantId, t.sequence],
+      }),
+    ],
+  );
+
   return {
     ...(auditeurSchema === undefined ? {} : { auditeurSchema }),
     auditeurEvents,
@@ -242,6 +275,8 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
     auditeurSubjectRefs,
     auditeurIdempotency,
     auditeurMeta,
+    auditeurCheckpoints,
+    auditeurAnchorReceipts,
   };
 }
 
@@ -256,3 +291,5 @@ export const auditeurSubjects = tables.auditeurSubjects;
 export const auditeurSubjectRefs = tables.auditeurSubjectRefs;
 export const auditeurIdempotency = tables.auditeurIdempotency;
 export const auditeurMeta = tables.auditeurMeta;
+export const auditeurCheckpoints = tables.auditeurCheckpoints;
+export const auditeurAnchorReceipts = tables.auditeurAnchorReceipts;

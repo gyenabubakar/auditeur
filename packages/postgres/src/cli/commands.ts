@@ -1,7 +1,15 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { AuditConfigError } from 'auditeur';
-import { Command, CommanderError, InvalidArgumentError, Option } from 'commander';
+import {
+  AuditConfigError,
+  checkpointTenant,
+  DEFAULT_CHECKPOINTS,
+  importSigningKey,
+  importVerifyingKey,
+  verifyChain,
+} from 'auditeur';
+import type { Jwks, Signer, VerifyingKey } from 'auditeur';
+import type { CommandOptions, DatabaseCli } from 'auditeur/cli';
 import { postgresAdapter } from '~/adapter/postgres-adapter.ts';
 import { migrate } from '~/migrate.ts';
 import { namesFor } from '~/sql/names.ts';
@@ -10,11 +18,12 @@ import type { PostgresAdapter } from '~/adapter/postgres-adapter.ts';
 import { connect } from './connect.ts';
 import type { Connection } from './connect.ts';
 
-/** Where the CLI writes, and how it connects. Tests replace them all. */
+/** Where the commands write, and how they connect. Tests replace them all. */
 export interface Io {
   out(text: string): void;
   err(text: string): void;
   connect(url: string): Promise<Connection>;
+  readFile(path: string): Promise<string>;
   env: Record<string, string | undefined>;
   /** Resolves when the user asks `seal --watch` to stop. Only `seal --watch` listens. */
   stopSignal(): Promise<void>;
@@ -35,6 +44,14 @@ interface GenerateOptions {
   out: string;
 }
 
+interface VerifyCommandOptions extends DatabaseOptions {
+  tenant: string;
+  from?: number;
+  to?: number;
+  keys?: string;
+  json?: boolean;
+}
+
 interface MigrateOptions extends DatabaseOptions {
   partition?: 'monthly';
 }
@@ -44,121 +61,41 @@ interface SealOptions extends DatabaseOptions {
   interval: number;
   limit: number;
   tenant?: string;
+  keyId?: string;
+  checkpointEvery?: number;
 }
+
+const ROLES_FILE = 'auditeur-roles.sql';
 
 interface OutFile {
   name: string;
   sql: string;
 }
 
-/** Runs the CLI on `argv` (the arguments after `auditeur`). Returns the process exit code. */
-export async function run(argv: string[], io: Io): Promise<number> {
-  const exit: Exit = { code: 0 };
-
-  try {
-    await program(io, exit).parseAsync(argv, { from: 'user' });
-  } catch (error) {
-    // Commander has already written its message (or the help) to `io`.
-    if (error instanceof CommanderError) return error.exitCode;
-
-    throw error;
-  }
-
-  return exit.code;
+/**
+ * The database commands of the `auditeur` CLI. The `auditeur` package defines the commands and
+ * parses their options, then runs these with them. Each returns the exit code.
+ */
+export function databaseCommands(io: Io = processIo()): DatabaseCli {
+  return {
+    generate: (options) => generate(options as unknown as GenerateOptions, io),
+    migrate: (options) =>
+      withConnection(options, io, (db) => migrateCommand(options as MigrateOptions, db, io)),
+    seal: (options) =>
+      withConnection(options, io, (db) => seal(options as unknown as SealOptions, db, io)),
+    health: (options) => withConnection(options, io, (db) => health(options, db, io)),
+    verify: (options) =>
+      withConnection(options, io, (db) =>
+        verify(options as unknown as VerifyCommandOptions, db, io),
+      ),
+  };
 }
 
-/** The exit code a command sets, when it is not 0. */
-interface Exit {
-  code: number;
-}
-
-function program(io: Io, exit: Exit): Command {
-  const cli = new Command('auditeur')
-    .description("Auditeur's Postgres tables, sealer and health checks.")
-    .exitOverride()
-    .configureOutput({ writeOut: io.out, writeErr: io.err })
-    .showHelpAfterError('(run auditeur --help for usage)');
-
-  cli
-    .command('generate')
-    .description("Write Auditeur's SQL migrations to files, for your migrator")
-    .addOption(schemaOption())
-    .addOption(
-      new Option(
-        '--orm <orm>',
-        'only what the ORM cannot make: triggers and the schema version',
-      ).choices(['drizzle']),
-    )
-    .option('--roles', 'also write least-rights roles (auditeur_writer, auditeur_sealer)')
-    .option('--inline', "with --roles: let the app's role seal inline")
-    .addOption(partitionOption())
-    .option('--from <version>', 'only the migrations after this schema version', wholeNumber)
-    .option('--out <path>', 'a folder, or a .sql file when one file is written', '.')
-    .action((options: GenerateOptions) => generate(options, io));
-
-  databaseCommand(cli, 'migrate', "Apply Auditeur's migrations to the database")
-    .addOption(partitionOption())
-    .action((options: MigrateOptions) =>
-      withConnection(options, io, (db) => migrateCommand(options, db, io)),
-    );
-
-  databaseCommand(cli, 'seal', "Seal unsealed entries into each tenant's hash chain")
-    .option('--watch', 'keep sealing until stopped')
-    .option('--interval <ms>', 'with --watch: the wait when nothing is left', wholeNumber, 1000)
-    .option('--limit <n>', 'the most entries per tenant per run', wholeNumber, 1000)
-    .option('--tenant <id>', 'seal this tenant only')
-    .action(async (options: SealOptions) => {
-      exit.code = await withConnection(options, io, (db) => seal(options, db, io));
-    });
-
-  databaseCommand(
-    cli,
-    'health',
-    'Report the unsealed backlog and any problem with the tables',
-  ).action(async (options: DatabaseOptions) => {
-    exit.code = await withConnection(options, io, (db) => health(options, db, io));
-  });
-
-  return cli;
-}
-
-function databaseCommand(cli: Command, name: string, description: string): Command {
-  return cli
-    .command(name)
-    .description(description)
-    .option('--url <url>', 'database URL (default: DATABASE_URL)')
-    .addOption(schemaOption());
-}
-
-function schemaOption(): Option {
-  return new Option(
-    '--schema <name>',
-    'the Postgres schema of the tables (default: the search_path)',
-  );
-}
-
-function partitionOption(): Option {
-  return new Option(
-    '--partition <interval>',
-    'partition auditeur_events by month (plain SQL only)',
-  ).choices(['monthly']);
-}
-
-function wholeNumber(value: string): number {
-  const number = Number(value);
-
-  if (!Number.isSafeInteger(number) || number < 1) {
-    throw new InvalidArgumentError('Not a whole number of 1 or more.');
-  }
-
-  return number;
-}
-
-async function withConnection<T>(
-  options: DatabaseOptions,
+async function withConnection(
+  options: CommandOptions & DatabaseOptions,
   io: Io,
-  fn: (db: Connection) => Promise<T>,
-): Promise<T> {
+  fn: (db: Connection) => Promise<number>,
+): Promise<number> {
   const url = options.url ?? io.env.DATABASE_URL;
 
   if (url === undefined || url === '') {
@@ -178,7 +115,7 @@ function adapterOptions(options: DatabaseOptions): { schema?: string } {
   return options.schema === undefined ? {} : { schema: options.schema };
 }
 
-async function generate(options: GenerateOptions, io: Io): Promise<void> {
+async function generate(options: GenerateOptions, io: Io): Promise<number> {
   const drizzle = options.orm === 'drizzle';
   const partition = options.partition ?? null;
 
@@ -207,7 +144,7 @@ async function generate(options: GenerateOptions, io: Io): Promise<void> {
 
   if (options.roles === true) {
     files.push({
-      name: 'auditeur-roles.sql',
+      name: ROLES_FILE,
       sql: rolesSql(names, { inline: options.inline === true }),
     });
   }
@@ -215,7 +152,7 @@ async function generate(options: GenerateOptions, io: Io): Promise<void> {
   if (files.length === 0) {
     io.out(`Nothing to write: schema version ${from} is the latest.\n`);
 
-    return;
+    return 0;
   }
 
   for (const path of await writeFiles(files, options.out)) io.out(`Wrote ${path}\n`);
@@ -231,18 +168,22 @@ Next, with drizzle-kit:
   4. npx drizzle-kit migrate
 `);
   }
+
+  return 0;
 }
 
+/**
+ * Writes each file into the `out` folder. An `out` ending in `.sql` gets every migration in
+ * one file, in order: one custom migration for a migrator. The roles always need a folder.
+ */
 async function writeFiles(files: OutFile[], out: string): Promise<string[]> {
   if (out.endsWith('.sql')) {
-    if (files.length > 1) {
-      throw new AuditConfigError(
-        `--out ${out} is one file, but ${files.length} files are to be written: pass a folder`,
-      );
+    if (files.some((file) => file.name === ROLES_FILE)) {
+      throw new AuditConfigError(`--out ${out} is one file: pass a folder to write the roles too`);
     }
 
     await mkdir(dirname(out), { recursive: true });
-    await writeFile(out, files[0]!.sql);
+    await writeFile(out, files.map((file) => file.sql.trim()).join('\n--> statement-breakpoint\n'));
 
     return [out];
   }
@@ -260,7 +201,7 @@ async function writeFiles(files: OutFile[], out: string): Promise<string[]> {
   );
 }
 
-async function migrateCommand(options: MigrateOptions, db: Connection, io: Io): Promise<void> {
+async function migrateCommand(options: MigrateOptions, db: Connection, io: Io): Promise<number> {
   const result = await migrate(db.driver, {
     ...adapterOptions(options),
     partition: options.partition ?? null,
@@ -271,21 +212,39 @@ async function migrateCommand(options: MigrateOptions, db: Connection, io: Io): 
       ? `Already at schema version ${result.to}.\n`
       : `Migrated from schema version ${result.from} to ${result.to}.\n`,
   );
+
+  return 0;
 }
 
 interface SealPass {
   sealed: number;
+  signed: number;
   failed: number;
   more: boolean;
 }
 
+/** What every seal pass needs. */
+interface Sealing {
+  adapter: PostgresAdapter<unknown>;
+  options: SealOptions;
+  io: Io;
+  /** From AUDITEUR_SIGNING_KEY: without it, no checkpoint is signed. */
+  signer: Signer | null;
+}
+
 /** Seals every pending tenant once. A tenant that fails is reported, and the rest go on. */
-async function sealPass(adapter: PostgresAdapter<unknown>, options: SealOptions, io: Io) {
+async function sealPass(s: Sealing): Promise<SealPass> {
+  const { adapter, options, io } = s;
   const tenants =
     options.tenant === undefined
       ? await adapter.pendingTenants({ limit: options.limit })
       : [options.tenant];
-  const pass: SealPass = { sealed: 0, failed: 0, more: tenants.length === options.limit };
+  const pass: SealPass = {
+    sealed: 0,
+    signed: 0,
+    failed: 0,
+    more: tenants.length === options.limit,
+  };
 
   for (const tenantId of tenants) {
     try {
@@ -299,26 +258,66 @@ async function sealPass(adapter: PostgresAdapter<unknown>, options: SealOptions,
     }
   }
 
+  if (s.signer !== null) await signPass(s, s.signer, pass);
+
   return pass;
 }
 
-/** A pass that cannot stop the watcher: a lost connection is reported, and the next pass retries. */
-async function watchedPass(
-  adapter: PostgresAdapter<unknown>,
-  options: SealOptions,
-  io: Io,
-): Promise<SealPass> {
-  try {
-    return await sealPass(adapter, options, io);
-  } catch (error) {
-    io.err(`auditeur: sealing failed: ${(error as Error).message}\n`);
+/** Signs a checkpoint for each tenant that is due one. */
+async function signPass(s: Sealing, signer: Signer, pass: SealPass): Promise<void> {
+  const due =
+    s.options.tenant === undefined
+      ? await s.adapter.checkpointsDue({ ...signer.policy, limit: s.options.limit })
+      : [s.options.tenant];
 
-    return { sealed: 0, failed: 1, more: false };
+  for (const tenantId of due) {
+    try {
+      if ((await checkpointTenant(s.adapter, tenantId, signer)) !== null) pass.signed += 1;
+    } catch (error) {
+      pass.failed += 1;
+      s.io.err(`auditeur: signing ${tenantId} failed: ${(error as Error).message}\n`);
+    }
   }
+}
+
+/** A pass that cannot stop the watcher: a lost connection is reported, and the next pass retries. */
+async function watchedPass(s: Sealing): Promise<SealPass> {
+  try {
+    return await sealPass(s);
+  } catch (error) {
+    s.io.err(`auditeur: sealing failed: ${(error as Error).message}\n`);
+
+    return { sealed: 0, signed: 0, failed: 1, more: false };
+  }
+}
+
+/** The signing key from the environment: a secret, so never a command-line option. */
+async function signerOf(options: SealOptions, io: Io): Promise<Signer | null> {
+  const privateKey = io.env.AUDITEUR_SIGNING_KEY;
+
+  if (privateKey === undefined || privateKey === '') return null;
+
+  const keyId = options.keyId ?? io.env.AUDITEUR_SIGNING_KEY_ID;
+
+  if (keyId === undefined || keyId === '') {
+    throw new AuditConfigError(
+      'AUDITEUR_SIGNING_KEY is set: pass --key-id, or set AUDITEUR_SIGNING_KEY_ID',
+    );
+  }
+
+  return {
+    key: await importSigningKey(keyId, privateKey),
+    policy: {
+      ...DEFAULT_CHECKPOINTS,
+      ...(options.checkpointEvery === undefined ? {} : { every: options.checkpointEvery }),
+    },
+  };
 }
 
 async function seal(options: SealOptions, db: Connection, io: Io): Promise<number> {
   const adapter = postgresAdapter(db.driver, adapterOptions(options));
+  const sealing: Sealing = { adapter, options, io, signer: await signerOf(options, io) };
+
   const watch = options.watch === true;
   const stopped = watch ? io.stopSignal() : new Promise<void>(() => undefined);
   let stop = false;
@@ -329,14 +328,16 @@ async function seal(options: SealOptions, db: Connection, io: Io): Promise<numbe
   });
 
   do {
-    const pass = watch
-      ? await watchedPass(adapter, options, io)
-      : await sealPass(adapter, options, io);
+    const pass = watch ? await watchedPass(sealing) : await sealPass(sealing);
 
     failed += pass.failed;
 
     if (pass.sealed > 0 || !watch) {
       io.out(`Sealed ${pass.sealed} ${pass.sealed === 1 ? 'entry' : 'entries'}.\n`);
+    }
+
+    if (pass.signed > 0) {
+      io.out(`Signed ${pass.signed} ${pass.signed === 1 ? 'checkpoint' : 'checkpoints'}.\n`);
     }
 
     if (watch && !pass.more && !stop) {
@@ -370,12 +371,48 @@ async function health(options: DatabaseOptions, db: Connection, io: Io): Promise
   return report.problems.length === 0 ? 0 : 1;
 }
 
+async function verify(options: VerifyCommandOptions, db: Connection, io: Io): Promise<number> {
+  const keys = new Map<string, VerifyingKey>();
+
+  if (options.keys !== undefined) {
+    const jwks = JSON.parse(await io.readFile(options.keys)) as Jwks;
+
+    for (const jwk of jwks.keys ?? []) keys.set(jwk.kid, await importVerifyingKey(jwk.kid, jwk));
+  }
+
+  const report = await verifyChain(
+    postgresAdapter(db.driver, adapterOptions(options)),
+    {
+      tenantId: options.tenant,
+      ...(options.from === undefined ? {} : { from: options.from }),
+      ...(options.to === undefined ? {} : { to: options.to }),
+    },
+    { keys, anchors: [], policy: DEFAULT_CHECKPOINTS },
+  );
+
+  if (options.json === true) {
+    io.out(`${JSON.stringify(report, null, 2)}\n`);
+  } else {
+    io.out(
+      `Checked ${report.checked} seals and ${report.checkpoints} checkpoints of ${report.tenantId}, sequences ${report.from} to ${report.to}.\n`,
+    );
+
+    for (const problem of report.problems) io.out(`Problem: ${JSON.stringify(problem)}\n`);
+    for (const note of report.notes) io.out(`Note: ${note}\n`);
+
+    io.out(report.ok ? 'Chain: ok\n' : 'Chain: NOT ok\n');
+  }
+
+  return report.ok ? 0 : 1;
+}
+
 /** The real process: stdout, stderr, the environment, and Ctrl+C or SIGTERM to stop. */
 export function processIo(): Io {
   return {
     out: (text) => process.stdout.write(text),
     err: (text) => process.stderr.write(text),
     connect,
+    readFile: (path) => readFile(path, 'utf8'),
     env: process.env,
     stopSignal: () =>
       new Promise((resolve) => {

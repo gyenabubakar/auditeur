@@ -103,6 +103,103 @@ export interface AdapterHealth {
   problems: string[];
 }
 
+/** One seal of a tenant's chain, with the entry it seals: `null` if the entry is gone. */
+export interface ChainLink {
+  sequence: number;
+  eventId: string;
+  prevHash: string | null;
+  hash: string;
+  sealedAt: string;
+  entry: StoredEntry | null;
+}
+
+export interface ChainOptions {
+  /** The first sequence to return. */
+  fromSequence: number;
+  limit: number;
+}
+
+/** The newest seal of a tenant's chain. */
+export interface ChainHead {
+  sequence: number;
+  hash: string;
+}
+
+/**
+ * A signed statement that a tenant's chain had `headHash` at `sequence` (spec section 9).
+ * It covers every entry up to `sequence` through the hash chain.
+ */
+export interface Checkpoint {
+  tenantId: string;
+  sequence: number;
+  /** The seal hash at `sequence`, as lowercase hex. */
+  headHash: string;
+  /** By the database clock, RFC 3339 UTC with milliseconds. */
+  createdAt: string;
+  keyId: string;
+  /** Ed25519 over the canonical payload, as base64url. */
+  signature: string;
+}
+
+export interface CheckpointRange {
+  fromSequence: number;
+  /** The last sequence to include, or `null` for no limit. */
+  toSequence: number | null;
+  limit: number;
+}
+
+export interface CheckpointsDueOptions {
+  every: number;
+  maxAgeMs: number;
+  limit: number;
+}
+
+/** That an anchor holds a copy of a checkpoint. */
+export interface AnchorReceipt {
+  anchor: string;
+  tenantId: string;
+  sequence: number;
+  /** What the anchor returned to identify its copy, such as an object version. */
+  receipt: string | null;
+}
+
+export interface AnchorLag {
+  /** Checkpoints the anchor has no copy of yet. */
+  behind: number;
+  /** When the oldest of them was made. */
+  oldestCreatedAt: string | null;
+}
+
+export interface TamperedBody {
+  body: Uint8Array<ArrayBuffer>;
+  bodyHash: string;
+}
+
+export interface TamperedColumn {
+  name: keyof IndexColumns;
+  value: unknown;
+}
+
+/**
+ * What someone with write access to the tables could do behind the adapter's back. Only the
+ * conformance suite uses it, to check that `verify()` catches each change.
+ */
+export interface Tamper {
+  /** Replaces the stored body and the body hash stored with it. */
+  setBody(tenantId: string, id: string, body: TamperedBody): Promise<void>;
+  setColumn(tenantId: string, id: string, column: TamperedColumn): Promise<void>;
+  deleteEntry(tenantId: string, id: string): Promise<void>;
+  deleteSeal(tenantId: string, sequence: number): Promise<void>;
+  setSeal(
+    tenantId: string,
+    sequence: number,
+    seal: { prevHash: string | null; hash: string },
+  ): Promise<void>;
+  setHead(tenantId: string, head: ChainHead): Promise<void>;
+  deleteCheckpoint(tenantId: string, sequence: number): Promise<void>;
+  setCheckpoint(checkpoint: Checkpoint): Promise<void>;
+}
+
 export interface DataKey {
   kid: string;
   key: CryptoKey;
@@ -165,6 +262,29 @@ export interface DatabaseAdapter<Tx = unknown> {
   /** Tenants with unsealed entries, the longest waiting first. */
   pendingTenants(options: SealOptions): Promise<string[]>;
   health(): Promise<AdapterHealth>;
+  /** The database clock, RFC 3339 UTC with milliseconds. */
+  now(): Promise<string>;
+  /** Seals in sequence order from `fromSequence`, each with its entry. */
+  chain(tenantId: string, options: ChainOptions): Promise<ChainLink[]>;
+  /** The tenant's newest seal, or `null` before the first one. */
+  head(tenantId: string): Promise<ChainHead | null>;
+  /** The tenant's unsealed entries, oldest first. */
+  unsealed(tenantId: string, options: { limit: number }): Promise<StoredEntry[]>;
+  /** Stores a checkpoint. A second one for the same tenant and sequence is ignored. */
+  insertCheckpoint(checkpoint: Checkpoint): Promise<void>;
+  /** Checkpoints in sequence order. */
+  checkpoints(tenantId: string, range: CheckpointRange): Promise<Checkpoint[]>;
+  latestCheckpoint(tenantId: string): Promise<Checkpoint | null>;
+  /**
+   * Tenants due a checkpoint: their newest seal is past their newest checkpoint by `every`
+   * seals, or the first seal past it is `maxAgeMs` old. The longest waiting first.
+   */
+  checkpointsDue(options: CheckpointsDueOptions): Promise<string[]>;
+  /** Records an anchor's copy of a checkpoint. A second receipt for the same copy is ignored. */
+  insertAnchorReceipt(receipt: AnchorReceipt): Promise<void>;
+  /** Checkpoints `anchor` has no receipt for, oldest first. */
+  unanchored(anchor: string, options: { limit: number }): Promise<Checkpoint[]>;
+  anchorLag(anchor: string): Promise<AnchorLag>;
   /** A key store kept in the same database, used when the app passes `keys: { kek }`. */
   keyStore?(kek: KeyEncryptionKey): KeyStore<Tx>;
 }

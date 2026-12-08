@@ -13,7 +13,10 @@ export interface Names {
   subjectRefs: string;
   idempotency: string;
   meta: string;
+  checkpoints: string;
+  receipts: string;
   refuseChange: string;
+  refuseDuplicate: string;
   createPartitions: string;
 }
 
@@ -27,6 +30,8 @@ export const TABLES = {
   subjectRefs: 'auditeur_subject_refs',
   idempotency: 'auditeur_idempotency',
   meta: 'auditeur_meta',
+  checkpoints: 'auditeur_checkpoints',
+  receipts: 'auditeur_anchor_receipts',
 } as const;
 
 export type TableKey = keyof typeof TABLES;
@@ -59,7 +64,10 @@ export function namesFor(schema: string | null = null): Names {
     subjectRefs: qualify(TABLES.subjectRefs),
     idempotency: qualify(TABLES.idempotency),
     meta: qualify(TABLES.meta),
+    checkpoints: qualify(TABLES.checkpoints),
+    receipts: qualify(TABLES.receipts),
     refuseChange: qualify('auditeur_refuse_change'),
+    refuseDuplicate: qualify('auditeur_refuse_duplicate'),
     createPartitions: qualify('auditeur_create_partitions'),
   };
 }

@@ -888,9 +888,16 @@ describe('sealing and health', () => {
     await writeRoleChanges(t, ['tenant_a', 'tenant_b', 'tenant_a']);
 
     expect(await t.audit.health()).toMatchObject({ sealing: 'deferred', pending: 3, problems: [] });
-    expect(await t.audit.seal()).toEqual({ sealed: 3, tenants: 2, more: false });
+    expect(await t.audit.seal()).toMatchObject({ sealed: 3, tenants: 2, more: false });
     expect(await t.audit.health()).toMatchObject({ pending: 0, oldestPendingMs: null });
-    expect(await t.audit.seal()).toEqual({ sealed: 0, tenants: 0, more: false });
+    expect(await t.audit.seal()).toEqual({
+      sealed: 0,
+      tenants: 0,
+      more: false,
+      checkpoints: 0,
+      anchored: 0,
+      anchorErrors: [],
+    });
   });
 
   it('seals one tenant at a time when asked, and says when its limit left entries behind', async () => {
@@ -898,7 +905,7 @@ describe('sealing and health', () => {
 
     await writeRoleChanges(t, ['tenant_a', 'tenant_a', 'tenant_b']);
 
-    expect(await t.audit.seal({ tenantId: 'tenant_a', limit: 1 })).toEqual({
+    expect(await t.audit.seal({ tenantId: 'tenant_a', limit: 1 })).toMatchObject({
       sealed: 1,
       tenants: 1,
       more: true,

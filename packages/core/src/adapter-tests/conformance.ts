@@ -1,21 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { createInstance } from '~/auditeur.ts';
-import { canonicalize } from '~/canonicalize.ts';
 import { generateKek, importKek } from '~/crypto.ts';
-import { utf8 } from '~/encoding.ts';
 import { defineEvent } from '~/events/index.ts';
 import { memoryKeyStore } from '~/memory/key-store.ts';
-import { sealHash, sha256Hex } from '~/seal-hash.ts';
-import { ulid } from '~/ulid.ts';
-import type { DatabaseAdapter, IndexColumns, KeySet, KeyStore, NewEntry } from '~/adapter.ts';
+import { sealHash } from '~/seal-hash.ts';
+import type { DatabaseAdapter, KeySet, KeyStore, Tamper } from '~/adapter.ts';
+import { describeIntegrity } from './integrity.ts';
+import { row } from './rows.ts';
 
 /** The version of the suite. An adapter states which version it passes. */
-export const CONFORMANCE_VERSION = 2;
+export const CONFORMANCE_VERSION = 3;
 
 export interface ConformanceHarness<Tx> {
   adapter: DatabaseAdapter<Tx>;
   /** Runs `fn` in one of the adapter's transactions: commit on resolve, roll back on throw. */
   transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
+  /** Changes stored data behind the adapter's back, for the tamper tests. */
+  tamper: Tamper;
   /** Called after each test. */
   close?(): Promise<void>;
 }
@@ -23,46 +24,6 @@ export interface ConformanceHarness<Tx> {
 export type HarnessFactory<Tx> = () => ConformanceHarness<Tx> | Promise<ConformanceHarness<Tx>>;
 
 const Probe = defineEvent('conformance.probe_denied', { standalone: true });
-
-interface RowOptions {
-  tenantId?: string;
-  id?: string;
-  idempotencyKey?: string | null;
-  bodyText?: string;
-}
-
-async function row(options: RowOptions = {}): Promise<NewEntry> {
-  const tenantId = options.tenantId ?? 'tenant_conformance';
-  const id = options.id ?? ulid();
-  const bodyText =
-    options.bodyText ??
-    canonicalize({ format: 1, id, tenantId, action: 'conformance.row_written' });
-  const index: IndexColumns = {
-    action: 'conformance.row_written',
-    actorType: 'system',
-    actorId: null,
-    affectedUserId: null,
-    targetType: null,
-    targetId: null,
-    outcome: 'allowed',
-    changedFields: [],
-    requestId: null,
-    country: null,
-    occurredAt: null,
-    idempotencyKey: options.idempotencyKey ?? null,
-  };
-
-  return {
-    tenantId,
-    id,
-    format: 1,
-    body: utf8(bodyText),
-    bodyHash: await sha256Hex(bodyText),
-    index,
-    subjects: [],
-    directory: [],
-  };
-}
 
 async function keyStoreOf<Tx>(adapter: DatabaseAdapter<Tx>): Promise<KeyStore<Tx>> {
   const kek = await importKek(generateKek());
@@ -548,5 +509,7 @@ export function describeAdapterConformance<Tx>(name: string, factory: HarnessFac
         expect(stored).toHaveLength(1);
         expect(stored[0]!.index.outcome).toBe('denied');
       }));
+
+    describeIntegrity(withHarness);
   });
 }

@@ -3,6 +3,15 @@ import { importKek } from './crypto.ts';
 import { decodeEntry } from './decode.ts';
 import { AuditAdapterError, AuditConfigError, AuditError, AuditValidationError } from './errors.ts';
 import { bindEvent } from './events/index.ts';
+import {
+  checkpointTenant,
+  checkSigningOptions,
+  DEFAULT_CHECKPOINTS,
+  exportBundle,
+  keyringOf,
+  publishToAnchors,
+  verifyChain,
+} from './integrity/index.ts';
 import { build, prepare } from './pipeline/index.ts';
 import { ulid } from './ulid.ts';
 import type {
@@ -24,6 +33,16 @@ import type {
   StagedEntry,
   StageInput,
 } from './events/index.ts';
+import type {
+  Anchor,
+  CheckpointPolicy,
+  ExportBundleOptions,
+  Jwks,
+  Keyring,
+  SigningOptions,
+  VerifyOptions,
+  VerifyReport,
+} from './integrity/index.ts';
 import type { Built, Prepared, PrepareRequest, Resolvers } from './pipeline/index.ts';
 import type { AuditEntry } from './types.ts';
 
@@ -47,6 +66,18 @@ export interface AuditeurOptions<Tx> extends Resolvers {
    * No unsealed window, but writes for one tenant run one at a time (ADR 009).
    */
   sealing?: SealingMode;
+  /**
+   * Signs checkpoints of each tenant's chain, so a rewritten chain needs the private key, not
+   * just database access. Without it, the log is unsigned and `health()` says so.
+   */
+  signing?: SigningOptions;
+  /** When the sealer signs a checkpoint. Defaults to every 1000 entries or 5 minutes. */
+  checkpoints?: Partial<CheckpointPolicy>;
+  /**
+   * Places outside the database that keep a copy of every checkpoint, so even whoever holds
+   * the database and the signing key cannot rewrite what was already sent out.
+   */
+  anchors?: readonly Anchor[];
 }
 
 export type SealingMode = 'deferred' | 'inline';
@@ -64,6 +95,12 @@ export interface SealRun {
   tenants: number;
   /** `true` when entries may be left that this run's limits did not reach. */
   more: boolean;
+  /** Checkpoints signed in this run: only an instance with `signing.current` signs. */
+  checkpoints: number;
+  /** Checkpoint copies sent to anchors in this run. */
+  anchored: number;
+  /** Anchors that failed. They never fail the run: the copies are retried on the next one. */
+  anchorErrors: Error[];
 }
 
 export interface SealerOptions extends Omit<SealRunOptions, 'tenantId'> {
@@ -86,6 +123,20 @@ export interface Health {
   oldestPendingMs: number | null;
   /** What is wrong with the database tables. Empty when they are fine. */
   problems: string[];
+  /** `false` when this instance knows no signing key: checkpoints cannot be made or checked. */
+  signed: boolean;
+  /** How far each configured anchor is behind. */
+  anchors: AnchorHealth[];
+  /** What weakens the proof without being broken, such as having no anchor. */
+  warnings: string[];
+}
+
+export interface AnchorHealth {
+  name: string;
+  /** Checkpoints not copied to this anchor yet. */
+  behind: number;
+  /** How long the oldest of them has waited. */
+  oldestMs: number | null;
 }
 
 export interface TenantOptions {
@@ -129,6 +180,12 @@ export interface Auditeur<Tx> extends AuditWriter<Tx> {
   /** Seals in a loop, for long-running servers. */
   startSealer(options?: SealerOptions): Sealer;
   health(): Promise<Health>;
+  /** Checks one tenant's chain, checkpoints and, with `anchors: true`, the anchors' copies. */
+  verify(options: VerifyOptions): Promise<VerifyReport>;
+  /** A range of the chain as NDJSON lines anyone can check with `verifyBundle()`. */
+  exportBundle(options: ExportBundleOptions): AsyncIterable<string>;
+  /** Every public signing key, as a JWKS document the app may publish. */
+  publicKeys(): Promise<Jwks>;
 }
 
 const DEFAULT_SEAL_LIMIT = 1000;
@@ -158,14 +215,32 @@ export function createInstance<Tx>(
   const sealing = options.sealing ?? 'deferred';
   let keyStorePromise: Promise<KeyStore<unknown>> | undefined;
 
+  let keyringPromise: Promise<Keyring> | undefined;
+  const anchors = options.anchors ?? [];
+  const policy: CheckpointPolicy = { ...DEFAULT_CHECKPOINTS, ...options.checkpoints };
+
   checkKeys(options);
   checkSealing(sealing, capabilities);
+  checkSigningOptions(options.signing);
+  checkIntegrityOptions(policy, anchors);
 
   function keyStore(): Promise<KeyStore<unknown>> {
     keyStorePromise ??= keyStoreOf(options);
 
     return keyStorePromise;
   }
+
+  function keyring(): Promise<Keyring> {
+    keyringPromise ??= keyringOf(options.signing);
+    // A bad key fails every call the same way; nothing is cached on failure.
+    keyringPromise.catch(() => {
+      keyringPromise = undefined;
+    });
+
+    return keyringPromise;
+  }
+
+  const db = database as DatabaseAdapter<unknown>;
 
   function checkEvent(event: EventHandle): void {
     if (!events.has(event)) {
@@ -322,7 +397,15 @@ export function createInstance<Tx>(
       runOptions.tenantId === undefined
         ? await database.pendingTenants({ limit })
         : [runOptions.tenantId];
-    const run: SealRun = { sealed: 0, tenants: 0, more: tenants.length === limit };
+    const run: SealRun = {
+      sealed: 0,
+      tenants: 0,
+      more: tenants.length === limit,
+      checkpoints: 0,
+      anchored: 0,
+      anchorErrors: [],
+    };
+
     const failures: unknown[] = [];
 
     // One tenant that cannot be sealed must not hold up the others: it is the longest
@@ -342,6 +425,34 @@ export function createInstance<Tx>(
       if (result.sealed > 0) run.tenants += 1;
 
       if (result.sealed === limit) run.more = true;
+    }
+
+    const { signer } = await keyring();
+
+    if (signer !== null) {
+      const due =
+        runOptions.tenantId === undefined
+          ? await database.checkpointsDue({ ...policy, limit })
+          : [runOptions.tenantId];
+
+      for (const tenantId of due) {
+        try {
+          if ((await checkpointTenant(db, tenantId, { key: signer, policy })) !== null) {
+            run.checkpoints += 1;
+          }
+        } catch (error) {
+          failures.push(
+            new AuditAdapterError(`Signing a checkpoint for ${tenantId} failed`, { cause: error }),
+          );
+        }
+      }
+    }
+
+    if (anchors.length > 0) {
+      const anchored = await publishToAnchors(db, anchors, limit);
+
+      run.anchored = anchored.published;
+      run.anchorErrors = anchored.errors;
     }
 
     if (failures.length > 0) {
@@ -366,7 +477,50 @@ export function createInstance<Tx>(
     seal,
     startSealer: (sealerOptions = {}) => startSealer(seal, sealerOptions),
     async health() {
-      return { sealing, ...(await database.health()) };
+      const [adapterHealth, ring, now] = await Promise.all([
+        database.health(),
+        keyring(),
+        database.now(),
+      ]);
+      const anchorHealth = await Promise.all(
+        anchors.map(async (anchor): Promise<AnchorHealth> => {
+          const lag = await database.anchorLag(anchor.name);
+
+          return {
+            name: anchor.name,
+            behind: lag.behind,
+            oldestMs:
+              lag.oldestCreatedAt === null
+                ? null
+                : Date.parse(now) - Date.parse(lag.oldestCreatedAt),
+          };
+        }),
+      );
+      const signed = ring.verifiers.size > 0;
+      const warnings: string[] = [];
+
+      if (!signed) {
+        warnings.push(
+          'The log is unsigned: anyone who can write to the database can rewrite a chain without being caught. Set signing.',
+        );
+      } else if (anchors.length === 0) {
+        warnings.push(
+          'No anchor is configured: whoever holds both the database and the signing key can rewrite history. Add an anchor.',
+        );
+      }
+
+      return { sealing, ...adapterHealth, signed, anchors: anchorHealth, warnings };
+    },
+    async verify(verifyOptions) {
+      const ring = await keyring();
+
+      return verifyChain(db, verifyOptions, { keys: ring.verifiers, anchors, policy });
+    },
+    async *exportBundle(bundleOptions) {
+      yield* exportBundle(db, (await keyring()).verifiers, bundleOptions);
+    },
+    async publicKeys() {
+      return (await keyring()).jwks;
     },
   };
 
@@ -414,6 +568,34 @@ function checkSealing(sealing: SealingMode, capabilities: AdapterCapabilities): 
   }
 }
 
+function checkIntegrityOptions(policy: CheckpointPolicy, anchors: readonly Anchor[]): void {
+  if (!Number.isSafeInteger(policy.every) || policy.every < 1) {
+    throw new AuditConfigError('checkpoints.every must be a whole number of 1 or more');
+  }
+
+  if (!Number.isFinite(policy.maxAgeMs) || policy.maxAgeMs < 0) {
+    throw new AuditConfigError('checkpoints.maxAgeMs must be 0 or more');
+  }
+
+  const names = new Set<string>();
+
+  for (const anchor of anchors) {
+    if (
+      typeof anchor?.name !== 'string' ||
+      anchor.name === '' ||
+      typeof anchor.publish !== 'function'
+    ) {
+      throw new AuditConfigError('Each anchor must have a name and a publish() function');
+    }
+
+    if (names.has(anchor.name)) {
+      throw new AuditConfigError(`Two anchors are named ${anchor.name}: give one a name option`);
+    }
+
+    names.add(anchor.name);
+  }
+}
+
 function startSealer(
   seal: (options: SealRunOptions) => Promise<SealRun>,
   options: SealerOptions,
@@ -439,6 +621,8 @@ function startSealer(
 
     try {
       const run = await seal(options.limit === undefined ? {} : { limit: options.limit });
+
+      for (const error of run.anchorErrors) onError(error);
 
       if (run.more) delay = 0;
     } catch (error) {

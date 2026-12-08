@@ -275,7 +275,66 @@ A reader is correct when the body is canonical, its hash matches, every `$enc` v
 (with the additional data of section 4.1) to the value at the same place in `decoded`, and every
 fingerprint recomputes.
 
-## 9. Differences from auditlog.dev
+[`vectors/checkpoint-v1.json`](./vectors/checkpoint-v1.json) holds one signed checkpoint
+(section 9) with its key, the exact payload text and the signature. Ed25519 is deterministic,
+so a signer is correct when it reproduces the signature byte for byte.
+
+## 9. Checkpoints
+
+A checkpoint states that a tenant's chain had `headHash` at `sequence`. Through the hash chain
+it covers every entry from sequence 1 to `sequence`.
+
+```
+payload   = UTF-8( JCS({
+  "kind": "auditeur.checkpoint",
+  "v": 1,
+  "tenantId": …,
+  "sequence": …,
+  "headHash": …,
+  "createdAt": …,
+  "keyId": …
+}) )
+signature = Ed25519(privateKey, payload)
+```
+
+- `headHash` is the seal hash at `sequence` (section 5), in lowercase hex. `createdAt` is the
+  database clock when the checkpoint was made, written as in section 3.3.
+- `kind` and `v` keep a checkpoint signature from being reused for anything else signed with
+  the same key.
+- `signature` is the 64-byte Ed25519 signature in base64url without padding.
+- `keyId` names the key, so keys can rotate: old checkpoints keep verifying with their old
+  public key. Public keys are published as a JWKS of OKP / Ed25519 keys (RFC 8037), with the
+  key id as `kid`.
+- A checkpoint is made when the head has moved past the last one, and either a set number of
+  entries were added or the oldest of them has waited a set time (defaults: 1000 entries, 5
+  minutes). Checkpoints are kept forever, like seals.
+- An **anchor** keeps a copy of every checkpoint outside the database. Copies are sent oldest
+  first, so an anchor's copies are a prefix of the database's checkpoints. A checkpoint is
+  verified by its signature, by matching the chain at its sequence, and by matching each
+  anchor's copy.
+
+## 10. Bundles
+
+A bundle is a range of one tenant's chain, as NDJSON (one JSON value per line), that anyone can
+check without database access. Lines come in this order:
+
+1. A header: `{ "type": "auditeur.bundle", "v": 1, "tenantId", "from", "to", "createdAt" }`.
+2. `{ "type": "key", "jwk" }` for each key that signed a checkpoint in the bundle.
+3. `{ "type": "checkpoint", …the fields of section 9 }` for each checkpoint from `from` to
+   `to`.
+4. `{ "type": "link", "sequence", "eventId", "prevHash", "hash", "sealedAt", "entry" }` for each
+   sequence from `from` to `to`. `entry` is `{ "recordedAt", "bodyHash", "body" }`, with the
+   stored body bytes in base64url, or `null` when the entry is gone.
+
+`to` is extended to the next checkpoint, so the last link is signed. Bodies stay encrypted.
+
+A verifier recomputes every body hash and seal hash, checks every `prevHash` against the link
+before it (the first link's `prevHash` cannot be checked, and is covered by the hash it feeds
+into), checks each checkpoint's signature and that it matches the link at its sequence, and
+reports the range as proven only when a checkpoint signs the link at `to`. The verifier should
+use public keys it trusts, such as the publisher's JWKS, not the keys inside the bundle.
+
+## 11. Differences from auditlog.dev
 
 The entry is based on the event model at [auditlog.dev](https://auditlog.dev). Every field it
 defines is here. These are the places where this format differs, and why:

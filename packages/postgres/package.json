@@ -20,9 +20,6 @@
   "sideEffects": false,
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "bin": {
-    "auditeur": "dist/cli.js"
-  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -39,6 +36,10 @@
     "./drizzle/schema": {
       "types": "./dist/drizzle/schema.d.ts",
       "import": "./dist/drizzle-schema.js"
+    },
+    "./cli": {
+      "types": "./dist/cli/index.d.ts",
+      "import": "./dist/cli.js"
     }
   },
   "files": [
@@ -67,9 +68,6 @@
     "pg": {
       "optional": true
     }
-  },
-  "dependencies": {
-    "commander": "^15.1.0"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1",

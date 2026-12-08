@@ -8,13 +8,14 @@ import type { Actions, RequestEvent } from './$types';
 const ROLES: Role[] = ['viewer', 'editor', 'admin'];
 
 export async function load() {
-  const [members, entries, health] = await Promise.all([
+  const [members, entries, health, verified] = await Promise.all([
     listMembers(),
     recentEntries(TENANT),
     audit.health(),
+    audit.verify({ tenantId: TENANT }),
   ]);
 
-  return { members, entries, health };
+  return { members, entries, health, verified };
 }
 
 export const actions = {

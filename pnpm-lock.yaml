@@ -96,6 +96,9 @@ importers:
       '@standard-schema/spec':
         specifier: ^1.1.0
         version: 1.1.0
+      commander:
+        specifier: ^15.1.0
+        version: 15.1.0
     devDependencies:
       '@cloudflare/vitest-plugin':
         specifier: ~1.10.3
@@ -129,10 +132,6 @@ importers:
         version: 4.6.7
 
   packages/postgres:
-    dependencies:
-      commander:
-        specifier: ^15.1.0
-        version: 15.1.0
     devDependencies:
       '@types/pg':
         specifier: ^8.23.1

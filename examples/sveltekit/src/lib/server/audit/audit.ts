@@ -1,12 +1,25 @@
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur } from 'auditeur';
 import { db } from '#lib/server/db/db.ts';
-import { AUDITEUR_KEK } from '$app/env/private';
+import {
+  AUDITEUR_KEK,
+  AUDITEUR_SIGNING_KEY_ID,
+  AUDITEUR_SIGNING_PUBLIC_KEY,
+} from '$app/env/private';
 import { EVENTS } from './events.ts';
 
 const database = drizzleAdapter(db);
 
-export const audit = auditeur({ database, events: EVENTS, keys: { kek: AUDITEUR_KEK } });
+/**
+ * The web app writes and verifies, but never seals or signs: the sealer is a process of its
+ * own (the `sealer` service in compose.yaml), the only one with the private signing key.
+ */
+export const audit = auditeur({
+  database,
+  events: EVENTS,
+  keys: { kek: AUDITEUR_KEK },
+  signing: { publicKeys: { [AUDITEUR_SIGNING_KEY_ID]: AUDITEUR_SIGNING_PUBLIC_KEY } },
+});
 
 // Types `tx` in `Event.log()` as this app's Drizzle transaction.
 declare module 'auditeur' {

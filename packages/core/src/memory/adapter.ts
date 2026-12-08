@@ -1,6 +1,9 @@
 import { AuditAdapterError } from '~/errors.ts';
 import { sealHash } from '~/seal-hash.ts';
 import type {
+  ChainHead,
+  ChainLink,
+  Checkpoint,
   DatabaseAdapter,
   InsertResult,
   KeyEncryptionKey,
@@ -10,6 +13,7 @@ import type {
   SealOptions,
   SealResult,
   StoredEntry,
+  Tamper,
 } from '~/adapter.ts';
 import { memoryKeyStore } from './key-store.ts';
 import { MemoryTx, refuseDeadlock, waitFor } from './tx.ts';
@@ -30,6 +34,11 @@ export interface MemoryAdapter extends DatabaseAdapter<MemoryTx> {
   keyStore(kek: KeyEncryptionKey): KeyStore<MemoryTx>;
   /** Every committed entry, in every tenant, oldest first. For tests. */
   entries(): StoredEntry[];
+  /**
+   * Changes stored data behind the adapter's back, as someone with database access could.
+   * For tests that check `verify()` catches it.
+   */
+  readonly tamper: Tamper;
 }
 
 interface Reservation {
@@ -37,9 +46,12 @@ interface Reservation {
   entry: StoredEntry;
 }
 
-interface ChainHead {
-  sequence: number;
-  hash: string;
+type Link = Omit<ChainLink, 'entry'>;
+
+/** A tenant due a checkpoint, and since when its first unsigned seal has waited. */
+interface DueTenant {
+  tenantId: string;
+  since: string;
 }
 
 /**
@@ -52,6 +64,12 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
   const byIdempotencyKey = new Map<string, StoredEntry>();
   const reservations = new Map<string, Reservation>();
   const heads = new Map<string, ChainHead>();
+  /** Each tenant's seals, by sequence. */
+  const chains = new Map<string, Map<number, Link>>();
+  /** Committed entries waiting for the sealer. */
+  const pending = new Set<string>();
+  const checkpoints = new Map<string, Map<number, Checkpoint>>();
+  const receipts = new Set<string>();
   // Each tenant's chain head lock: the end of the queue of those holding or waiting for it,
   // and the transactions in that queue.
   const headLocks = new Map<string, { tail: Promise<void>; txs: Set<MemoryTx> }>();
@@ -89,6 +107,8 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
       for (const row of tx.rows) {
         committed.set(entryKey(row.tenantId, row.id), row);
 
+        if (row.seal === null) pending.add(entryKey(row.tenantId, row.id));
+
         if (row.index.idempotencyKey !== null) {
           byIdempotencyKey.set(entryKey(row.tenantId, row.index.idempotencyKey), row);
         }
@@ -121,6 +141,10 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
         tx.onRollback.push(() => {
           if (before === undefined) heads.delete(tenantId);
           else heads.set(tenantId, before);
+
+          for (const sequence of chainOf(tenantId).keys()) {
+            if (sequence > (before?.sequence ?? 0)) chainOf(tenantId).delete(sequence);
+          }
         });
       }
 
@@ -188,15 +212,68 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
   }
 
   function pendingOf(tenantId: string): StoredEntry[] {
-    return [...committed.values()]
-      .filter((entry) => entry.tenantId === tenantId && entry.seal === null)
+    return [...pending]
+      .map((key) => committed.get(key)!)
+      .filter((entry) => entry.tenantId === tenantId)
       .sort(byPosition);
   }
 
-  async function sealTenant(tenantId: string, pending: StoredEntry[]): Promise<SealResult> {
+  function chainOf(tenantId: string): Map<number, Link> {
+    let chain = chains.get(tenantId);
+
+    if (chain === undefined) {
+      chain = new Map();
+      chains.set(tenantId, chain);
+    }
+
+    return chain;
+  }
+
+  function checkpointsOf(tenantId: string): Map<number, Checkpoint> {
+    let list = checkpoints.get(tenantId);
+
+    if (list === undefined) {
+      list = new Map();
+      checkpoints.set(tenantId, list);
+    }
+
+    return list;
+  }
+
+  function sortedCheckpoints(tenantId: string): Checkpoint[] {
+    return [...checkpointsOf(tenantId).values()].sort((a, b) => a.sequence - b.sequence);
+  }
+
+  function receiptKey(anchor: string, tenantId: string, sequence: number): string {
+    return `${anchor}\u0000${tenantId}\u0000${sequence}`;
+  }
+
+  function unanchoredOf(anchor: string): Checkpoint[] {
+    return [...checkpoints.values()]
+      .flatMap((list) => [...list.values()])
+      .filter(
+        (checkpoint) => !receipts.has(receiptKey(anchor, checkpoint.tenantId, checkpoint.sequence)),
+      )
+      .sort(
+        (a, b) =>
+          a.createdAt.localeCompare(b.createdAt) ||
+          a.tenantId.localeCompare(b.tenantId) ||
+          a.sequence - b.sequence,
+      );
+  }
+
+  function entryOf(tenantId: string, id: string): StoredEntry {
+    const entry = committed.get(entryKey(tenantId, id));
+
+    if (entry === undefined) throw new AuditAdapterError(`No entry ${id} in ${tenantId}`);
+
+    return entry;
+  }
+
+  async function sealTenant(tenantId: string, entries: StoredEntry[]): Promise<SealResult> {
     let head = heads.get(tenantId) ?? null;
 
-    for (const entry of pending) {
+    for (const entry of entries) {
       const sequence = (head?.sequence ?? 0) + 1;
       const prevHash = head?.hash ?? null;
       const hash = await sealHash({
@@ -209,11 +286,13 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
       });
 
       entry.seal = { sequence, prevHash, hash, sealedAt: msIso(clock()) };
+      chainOf(tenantId).set(sequence, { eventId: entry.id, ...entry.seal });
+      pending.delete(entryKey(tenantId, entry.id));
       head = { sequence, hash };
       heads.set(tenantId, head);
     }
 
-    return { sealed: pending.length, lastSequence: head?.sequence ?? null };
+    return { sealed: entries.length, lastSequence: head?.sequence ?? null };
   }
 
   const adapter: MemoryAdapter = {
@@ -314,19 +393,155 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
     async pendingTenants(sealOptions) {
       const oldest = new Map<string, StoredEntry>();
 
-      for (const entry of [...committed.values()].sort(byPosition)) {
-        if (entry.seal === null && !oldest.has(entry.tenantId)) oldest.set(entry.tenantId, entry);
+      for (const entry of [...pending].map((key) => committed.get(key)!).sort(byPosition)) {
+        if (!oldest.has(entry.tenantId)) oldest.set(entry.tenantId, entry);
       }
 
       return [...oldest.keys()].slice(0, sealOptions.limit);
     },
 
+    async now() {
+      return msIso(clock());
+    },
+
+    async chain(tenantId, chainOptions) {
+      return [...chainOf(tenantId).values()]
+        .filter((link) => link.sequence >= chainOptions.fromSequence)
+        .sort((a, b) => a.sequence - b.sequence)
+        .slice(0, chainOptions.limit)
+        .map((link) => {
+          const entry = committed.get(entryKey(tenantId, link.eventId));
+
+          return { ...link, entry: entry === undefined ? null : copy(entry) };
+        });
+    },
+
+    async head(tenantId) {
+      const head = heads.get(tenantId);
+
+      return head === undefined ? null : { ...head };
+    },
+
+    async unsealed(tenantId, unsealedOptions) {
+      return pendingOf(tenantId).slice(0, unsealedOptions.limit).map(copy);
+    },
+
+    async insertCheckpoint(checkpoint) {
+      const list = checkpointsOf(checkpoint.tenantId);
+
+      if (!list.has(checkpoint.sequence)) list.set(checkpoint.sequence, { ...checkpoint });
+    },
+
+    async checkpoints(tenantId, range) {
+      return sortedCheckpoints(tenantId)
+        .filter(
+          (checkpoint) =>
+            checkpoint.sequence >= range.fromSequence &&
+            (range.toSequence === null || checkpoint.sequence <= range.toSequence),
+        )
+        .slice(0, range.limit)
+        .map((checkpoint) => ({ ...checkpoint }));
+    },
+
+    async latestCheckpoint(tenantId) {
+      const latest = sortedCheckpoints(tenantId).at(-1);
+
+      return latest === undefined ? null : { ...latest };
+    },
+
+    async checkpointsDue(due) {
+      const now = clock().getTime();
+      const waiting: DueTenant[] = [];
+
+      for (const [tenantId, head] of heads) {
+        const covered = sortedCheckpoints(tenantId).at(-1)?.sequence ?? 0;
+        const first = chainOf(tenantId).get(covered + 1);
+
+        if (head.sequence <= covered || first === undefined) continue;
+
+        if (
+          head.sequence - covered >= due.every ||
+          now - Date.parse(first.sealedAt) >= due.maxAgeMs
+        ) {
+          waiting.push({ tenantId, since: first.sealedAt });
+        }
+      }
+
+      return waiting
+        .sort((a, b) => a.since.localeCompare(b.since) || a.tenantId.localeCompare(b.tenantId))
+        .slice(0, due.limit)
+        .map((tenant) => tenant.tenantId);
+    },
+
+    async insertAnchorReceipt(receipt) {
+      receipts.add(receiptKey(receipt.anchor, receipt.tenantId, receipt.sequence));
+    },
+
+    async unanchored(anchor, listOptions) {
+      return unanchoredOf(anchor)
+        .slice(0, listOptions.limit)
+        .map((checkpoint) => ({ ...checkpoint }));
+    },
+
+    async anchorLag(anchor) {
+      const behind = unanchoredOf(anchor);
+
+      return { behind: behind.length, oldestCreatedAt: behind[0]?.createdAt ?? null };
+    },
+
+    tamper: {
+      async setBody(tenantId, id, tampered) {
+        const entry = entryOf(tenantId, id);
+
+        entry.body = tampered.body.slice();
+        entry.bodyHash = tampered.bodyHash;
+      },
+      async setColumn(tenantId, id, column) {
+        (entryOf(tenantId, id).index as unknown as Record<string, unknown>)[column.name] =
+          column.value;
+      },
+      async deleteEntry(tenantId, id) {
+        committed.delete(entryKey(tenantId, id));
+        pending.delete(entryKey(tenantId, id));
+      },
+      async deleteSeal(tenantId, sequence) {
+        const link = chainOf(tenantId).get(sequence);
+
+        chainOf(tenantId).delete(sequence);
+
+        const entry =
+          link === undefined ? undefined : committed.get(entryKey(tenantId, link.eventId));
+
+        if (entry !== undefined) entry.seal = null;
+      },
+      async setSeal(tenantId, sequence, seal) {
+        const link = chainOf(tenantId).get(sequence);
+
+        if (link === undefined) throw new AuditAdapterError(`No seal ${sequence} in ${tenantId}`);
+
+        Object.assign(link, seal);
+
+        const entry = committed.get(entryKey(tenantId, link.eventId));
+
+        if (entry?.seal != null) Object.assign(entry.seal, seal);
+      },
+      async setHead(tenantId, head) {
+        heads.set(tenantId, { ...head });
+      },
+      async deleteCheckpoint(tenantId, sequence) {
+        checkpointsOf(tenantId).delete(sequence);
+      },
+      async setCheckpoint(checkpoint) {
+        checkpointsOf(checkpoint.tenantId).set(checkpoint.sequence, { ...checkpoint });
+      },
+    },
+
     async health() {
-      const pending = [...committed.values()].filter((entry) => entry.seal === null);
-      const oldest = pending.sort(byPosition)[0];
+      const waiting = [...pending].map((key) => committed.get(key)!);
+      const oldest = waiting.sort(byPosition)[0];
 
       return {
-        pending: pending.length,
+        pending: waiting.length,
         oldestPendingMs:
           oldest === undefined ? null : clock().getTime() - Date.parse(oldest.recordedAt),
         problems: [],

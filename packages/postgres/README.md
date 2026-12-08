@@ -2,7 +2,8 @@
 
 Postgres storage for [auditeur](https://github.com/gyenabubakar/auditeur): the tables, the
 write path inside your transaction, the sealer that builds each tenant's hash chain, the key
-store for encrypted personal data, and the `auditeur` CLI.
+store for encrypted personal data, and the database commands of the `auditeur` CLI (which
+the `auditeur` package runs).
 
 In development, not usable yet.
 

@@ -14,12 +14,15 @@ begin
 end;
 $$;
 
--- The app: writes entries and keys, and reads them back.
+-- The app: writes entries and keys, and reads them back. It can read checkpoints, to verify,
+-- but not write them: it never holds the signing key.
 grant select, insert on {{events}}, {{pending}}, {{keys}}, {{subjects}}, {{subject_refs}}, {{idempotency}} to auditeur_writer;
-grant select on {{seals}}, {{meta}} to auditeur_writer;
+grant select on {{seals}}, {{heads}}, {{meta}}, {{checkpoints}}, {{receipts}} to auditeur_writer;
 {{inline}}
--- The sealer: reads the queue and entries, writes seals and moves each tenant's chain head.
+-- The sealer: reads the queue and entries, writes seals, moves each tenant's chain head,
+-- signs checkpoints and records what each anchor holds.
 grant select on {{events}}, {{seals}}, {{meta}} to auditeur_sealer;
 grant select, delete on {{pending}} to auditeur_sealer;
 grant insert on {{seals}} to auditeur_sealer;
 grant select, insert, update on {{heads}} to auditeur_sealer;
+grant select, insert on {{checkpoints}}, {{receipts}} to auditeur_sealer;

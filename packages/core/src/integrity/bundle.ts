@@ -1,0 +1,139 @@
+import { toBase64Url } from '~/encoding.ts';
+import { AuditError } from '~/errors.ts';
+import type { ChainLink, Checkpoint, DatabaseAdapter } from '~/adapter.ts';
+import { allCheckpoints } from './verify.ts';
+import type { PublicJwk, VerifyingKey } from './signing.ts';
+
+const BUNDLE_VERSION = 1;
+
+export interface ExportBundleOptions {
+  tenantId: string;
+  /** The first sequence. Defaults to 1. */
+  from?: number;
+  /** The last sequence. Defaults to the newest seal; extended to the next checkpoint. */
+  to?: number;
+  /** Export the smallest range that proves this one entry, instead of `from`/`to`. */
+  eventId?: string;
+}
+
+/** The lines of a bundle (spec section 10), in the order they are written. */
+export type BundleLine =
+  | {
+      type: 'auditeur.bundle';
+      v: 1;
+      tenantId: string;
+      from: number;
+      to: number;
+      createdAt: string;
+    }
+  | { type: 'key'; jwk: PublicJwk }
+  | ({ type: 'checkpoint' } & Checkpoint)
+  | {
+      type: 'link';
+      sequence: number;
+      eventId: string;
+      prevHash: string | null;
+      hash: string;
+      sealedAt: string;
+      /** `null` when the entry is gone from the database. */
+      entry: { recordedAt: string; bodyHash: string; body: string } | null;
+    };
+
+const PAGE = 1000;
+
+/**
+ * A tenant's entries, seals, the checkpoints that cover them and the keys that signed those,
+ * as NDJSON lines. Bodies stay encrypted. Anyone can check it with `verifyBundle()`.
+ */
+export async function* exportBundle(
+  db: DatabaseAdapter<unknown>,
+  keys: ReadonlyMap<string, VerifyingKey>,
+  options: ExportBundleOptions,
+): AsyncGenerator<string> {
+  const { tenantId } = options;
+  const [from, wanted] = await rangeOf(db, options);
+  const [cover] = await db.checkpoints(tenantId, {
+    fromSequence: wanted,
+    toSequence: null,
+    limit: 1,
+  });
+  const to = cover?.sequence ?? wanted;
+  const checkpoints = await allCheckpoints(db, tenantId, { fromSequence: from, toSequence: to });
+
+  yield line({
+    type: 'auditeur.bundle',
+    v: BUNDLE_VERSION,
+    tenantId,
+    from,
+    to,
+    createdAt: await db.now(),
+  });
+
+  for (const keyId of new Set(checkpoints.map((checkpoint) => checkpoint.keyId))) {
+    const key = keys.get(keyId);
+
+    if (key !== undefined) yield line({ type: 'key', jwk: key.publicJwk });
+  }
+
+  for (const checkpoint of checkpoints) yield line({ type: 'checkpoint', ...checkpoint });
+
+  let next = from;
+
+  while (next <= to) {
+    const page = await db.chain(tenantId, { fromSequence: next, limit: PAGE });
+
+    for (const link of page) {
+      if (link.sequence > to) return;
+
+      yield line(linkLine(link));
+    }
+
+    if (page.length < PAGE) return;
+
+    next = page.at(-1)!.sequence + 1;
+  }
+}
+
+async function rangeOf(
+  db: DatabaseAdapter<unknown>,
+  options: ExportBundleOptions,
+): Promise<[number, number]> {
+  if (options.eventId !== undefined) {
+    const entry = await db.getById(options.tenantId, options.eventId);
+
+    if (entry?.seal == null) {
+      throw new AuditError(
+        `Entry ${options.eventId} is not sealed yet, or not in ${options.tenantId}`,
+      );
+    }
+
+    return [entry.seal.sequence, entry.seal.sequence];
+  }
+
+  const head = await db.head(options.tenantId);
+
+  return [options.from ?? 1, Math.min(options.to ?? head?.sequence ?? 0, head?.sequence ?? 0)];
+}
+
+function linkLine(link: ChainLink): BundleLine {
+  return {
+    type: 'link',
+    sequence: link.sequence,
+    eventId: link.eventId,
+    prevHash: link.prevHash,
+    hash: link.hash,
+    sealedAt: link.sealedAt,
+    entry:
+      link.entry === null
+        ? null
+        : {
+            recordedAt: link.entry.recordedAt,
+            bodyHash: link.entry.bodyHash,
+            body: toBase64Url(link.entry.body),
+          },
+  };
+}
+
+function line(value: BundleLine): string {
+  return `${JSON.stringify(value)}\n`;
+}

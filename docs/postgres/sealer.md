@@ -21,7 +21,7 @@ await sealer.stop();
 export async function GET() {
   const run = await audit.seal({ limit: 1000 });
 
-  return Response.json(run); // { sealed, tenants, more }
+  return Response.json(run); // { sealed, tenants, more, checkpoints, anchored, anchorErrors }
 }
 ```
 
@@ -33,7 +33,14 @@ export async function GET() {
 npx auditeur seal --watch --url "$DATABASE_URL"
 ```
 
-The CLI needs no keys: sealing hashes the stored bytes and never decrypts.
+The CLI needs no KEK: sealing hashes the stored bytes and never decrypts. With
+`AUDITEUR_SIGNING_KEY` and `--key-id` (or `AUDITEUR_SIGNING_KEY_ID`) set, it also signs
+checkpoints ([Signing](../integrity/signing.md)). To send checkpoints to anchors, run the sealer
+from your own script with `startSealer()` and the `anchors` option.
+
+The sealer is the only process that needs the private signing key. Run it apart from the web
+app, so a break-in on the app cannot sign anything. On Cloudflare Workers, that is a Worker of
+its own with a Cron Trigger that calls `audit.seal()`.
 
 Running several sealers is safe. Each tenant is sealed by one sealer at a time; the others skip
 it. A sealer that crashes mid-run leaves nothing half done, and the next run continues.
@@ -42,7 +49,7 @@ it. A sealer that crashes mid-run leaves nothing half done, and the next run con
 
 ```ts
 const health = await audit.health();
-// { sealing, pending, oldestPendingMs, problems }
+// { sealing, pending, oldestPendingMs, problems, signed, anchors, warnings }
 ```
 
 Alert when `oldestPendingMs` passes about 60 000 (one minute): the sealer is not running, or
@@ -58,6 +65,9 @@ Each write seals its own entries before its transaction commits. There is no uns
 and nothing to run. The cost: writes for one tenant run one at a time, because each holds the
 tenant's chain head until it commits. Use it for small apps that cannot run anything outside
 requests. With the least-rights roles, inline sealing needs `auditeur generate --roles --inline`.
+
+Inline sealing does not sign. Checkpoints still come from a sealer process that holds the
+signing key: it finds the tenants whose chain moved past their last checkpoint and signs them.
 
 ## What `sequence` proves
 

@@ -35,7 +35,9 @@ describe.skipIf(DATABASES.length === 0)('the Drizzle tables', () => {
         await db.admin.query(statement);
       }
 
-      await db.admin.query(MIGRATIONS[0]!.extras(namesFor(db.schema), {}));
+      for (const migration of MIGRATIONS) {
+        await db.admin.query(migration.extras(namesFor(db.schema), {}));
+      }
 
       const adapter = postgresAdapter(db.driver, {});
 

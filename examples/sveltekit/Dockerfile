@@ -9,7 +9,8 @@ COPY . .
 RUN pnpm install --frozen-lockfile \
   && pnpm --filter auditeur --filter @auditeur/postgres run build \
   # SvelteKit checks the app's env vars while it builds; the real values come at run time.
-  && DATABASE_URL=postgres://build AUDITEUR_KEK=build pnpm --filter @auditeur/example-sveltekit run build
+  && DATABASE_URL=postgres://build AUDITEUR_KEK=build AUDITEUR_SIGNING_KEY_ID=build \
+     AUDITEUR_SIGNING_PUBLIC_KEY=build pnpm --filter @auditeur/example-sveltekit run build
 
 WORKDIR /repo/examples/sveltekit
 ENV NODE_ENV=production PORT=3000

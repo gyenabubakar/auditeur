@@ -46,6 +46,13 @@
       · Problems: {data.health.problems.join('; ')}
     {/if}
   </p>
+  <p>
+    Chain: {data.verified.ok ? 'verified' : 'NOT verified'}, {data.verified.checked} entries and
+    {data.verified.checkpoints} signed checkpoints
+    {#each data.verified.problems as problem (JSON.stringify(problem))}
+      · {problem.kind}
+    {/each}
+  </p>
 
   <table>
     <thead>

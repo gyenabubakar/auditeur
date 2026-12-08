@@ -1,5 +1,7 @@
 import extras0001 from './files/0001-extras.sql?raw';
 import tables0001 from './files/0001-tables.sql?raw';
+import extras0002 from './files/0002-extras.sql?raw';
+import tables0002 from './files/0002-tables.sql?raw';
 import partitions from './files/partitions.sql?raw';
 import rolesInline from './files/roles-inline.sql?raw';
 import roles from './files/roles.sql?raw';
@@ -7,7 +9,7 @@ import { placeholders, render } from './render.ts';
 import type { Names, TableKey } from './names.ts';
 
 /** The schema version this package writes and expects. Bumped by every migration. */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export interface Column {
   name: string;
@@ -84,10 +86,25 @@ export const COLUMNS: Record<TableKey, Column[]> = {
     col('recorded_at', 'timestamp with time zone'),
   ],
   meta: [col('key', 'text'), col('value', 'text')],
+  checkpoints: [
+    col('tenant_id', 'text'),
+    col('sequence', 'bigint'),
+    col('head_hash', 'bytea'),
+    col('created_at', 'timestamp with time zone'),
+    col('key_id', 'text'),
+    col('signature', 'bytea'),
+  ],
+  receipts: [
+    col('anchor', 'text'),
+    col('tenant_id', 'text'),
+    col('sequence', 'bigint'),
+    col('receipt', 'text', false),
+    col('published_at', 'timestamp with time zone'),
+  ],
 };
 
 /** Tables made insert-only by triggers. */
-export const INSERT_ONLY: readonly TableKey[] = ['events', 'seals'];
+export const INSERT_ONLY: readonly TableKey[] = ['events', 'seals', 'checkpoints', 'receipts'];
 
 export interface SchemaOptions {
   /** Range-partition `auditeur_events` by month of `recorded_at`. Plain SQL setups only. */
@@ -128,6 +145,12 @@ export const MIGRATIONS: readonly Migration[] = [
         ...placeholders(names),
         partitions: options.partition === 'monthly' ? render(partitions, placeholders(names)) : '',
       }),
+  },
+  {
+    version: 2,
+    name: 'checkpoints',
+    tables: (names) => render(tables0002, placeholders(names)),
+    extras: (names) => render(extras0002, placeholders(names)),
   },
 ];
 

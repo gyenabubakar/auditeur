@@ -1,0 +1,244 @@
+import { Command, CommanderError, InvalidArgumentError, Option } from 'commander';
+import { AuditConfigError } from '~/errors.ts';
+import { generateSigningKey, importSigningKey } from '~/integrity/signing.ts';
+import { verifyBundle } from '~/integrity/verify-bundle.ts';
+import type { Jwks } from '~/integrity/signing.ts';
+
+/** Parsed options, as commander gives them to a command. */
+export type CommandOptions = Record<string, unknown>;
+
+/**
+ * The database commands, from `@auditeur/postgres/cli`. Each takes its parsed options and
+ * returns the exit code.
+ */
+export interface DatabaseCli {
+  generate(options: CommandOptions): Promise<number>;
+  migrate(options: CommandOptions): Promise<number>;
+  seal(options: CommandOptions): Promise<number>;
+  health(options: CommandOptions): Promise<number>;
+  verify(options: CommandOptions): Promise<number>;
+}
+
+/** Where the CLI reads and writes. Tests replace it. */
+export interface CliIo {
+  out(text: string): void;
+  err(text: string): void;
+  readFile(path: string): Promise<string>;
+  readStream(path: string): AsyncIterable<string>;
+  /** `@auditeur/postgres`'s commands, or `null` when it is not installed. */
+  database(): Promise<DatabaseCli | null>;
+  /** Today, for the default key id. */
+  now(): Date;
+}
+
+/** The exit code a command sets, when it is not 0. */
+interface Exit {
+  code: number;
+}
+
+/** Runs the CLI on `argv` (the arguments after `auditeur`). Returns the exit code. */
+export async function runCli(argv: string[], io: CliIo): Promise<number> {
+  const exit: Exit = { code: 0 };
+
+  try {
+    await program(io, exit).parseAsync(argv, { from: 'user' });
+  } catch (error) {
+    // Commander has already written its message, or the help.
+    if (error instanceof CommanderError) return error.exitCode;
+
+    throw error;
+  }
+
+  return exit.code;
+}
+
+function program(io: CliIo, exit: Exit): Command {
+  const cli = new Command('auditeur')
+    .description("Auditeur's command line: keys, verification, and the Postgres tables.")
+    .exitOverride()
+    .configureOutput({ writeOut: io.out, writeErr: io.err })
+    .showHelpAfterError('(run auditeur --help for usage)');
+
+  cli
+    .command('keys')
+    .description('Signing keys for checkpoints')
+    .command('generate')
+    .description('Make a signing key pair: the private key for the sealer, the public one for all')
+    .option('--id <keyId>', 'the key id (default: sig_<year>_<month>)')
+    .action(async (options: KeysGenerateOptions) => keysGenerate(options, io));
+
+  databaseCommand(cli, {
+    name: 'generate',
+    description: "Write Auditeur's SQL migrations to files, for your migrator",
+    connects: false,
+  })
+    .addOption(
+      new Option(
+        '--orm <orm>',
+        'only what the ORM cannot make: triggers and the schema version',
+      ).choices(['drizzle']),
+    )
+    .option('--roles', 'also write least-rights roles (auditeur_writer, auditeur_sealer)')
+    .option('--inline', "with --roles: let the app's role seal inline")
+    .addOption(partitionOption())
+    .option('--from <version>', 'only the migrations after this schema version', wholeNumber)
+    .option('--out <path>', 'a folder, or a .sql file for every migration in one', '.')
+    .action(runOn(io, exit, 'generate'));
+
+  databaseCommand(cli, {
+    name: 'migrate',
+    description: "Apply Auditeur's migrations to the database",
+  })
+    .addOption(partitionOption())
+    .action(runOn(io, exit, 'migrate'));
+
+  databaseCommand(cli, {
+    name: 'seal',
+    description: "Seal unsealed entries into each tenant's hash chain, and sign checkpoints",
+  })
+    .option('--watch', 'keep sealing until stopped')
+    .option('--interval <ms>', 'with --watch: the wait when nothing is left', wholeNumber, 1000)
+    .option('--limit <n>', 'the most entries per tenant per run', wholeNumber, 1000)
+    .option('--tenant <id>', 'seal this tenant only')
+    .option(
+      '--key-id <id>',
+      'the id of the key in AUDITEUR_SIGNING_KEY (default: AUDITEUR_SIGNING_KEY_ID); with it, checkpoints are signed',
+    )
+    .option(
+      '--checkpoint-every <n>',
+      'sign once this many entries are unsigned (default 1000, or after 5 minutes)',
+      wholeNumber,
+    )
+    .action(runOn(io, exit, 'seal'));
+
+  databaseCommand(cli, {
+    name: 'health',
+    description: 'Report the unsealed backlog and any problem with the tables',
+  }).action(runOn(io, exit, 'health'));
+
+  databaseCommand(cli, {
+    name: 'verify',
+    description: "Check a tenant's chain in the database, or a bundle offline with --bundle",
+  })
+    .option('--tenant <id>', 'the tenant to check in the database')
+    .option('--from <sequence>', 'the first sequence to check', wholeNumber)
+    .option('--to <sequence>', 'the last sequence to check', wholeNumber)
+    .option('--bundle <file>', 'check this bundle from exportBundle(), with no database')
+    .option('--keys <file>', 'a JWKS file of the public keys you trust (from publicKeys())')
+    .option('--json', 'print the whole report as JSON')
+    .action(async (options: CommandOptions) => {
+      if (options.bundle !== undefined) {
+        exit.code = await verifyBundleCommand(options, io);
+      } else if (options.tenant === undefined) {
+        throw new AuditConfigError('Pass --tenant to check the database, or --bundle for a bundle');
+      } else {
+        await runOn(io, exit, 'verify')(options);
+      }
+    });
+
+  return cli;
+}
+
+/** Runs one of `@auditeur/postgres`'s commands, or says it is missing. */
+function runOn(io: CliIo, exit: Exit, name: keyof DatabaseCli) {
+  return async (options: CommandOptions): Promise<void> => {
+    const database = await io.database();
+
+    if (database === null) {
+      io.err(`auditeur: "${name}" needs @auditeur/postgres. Install it, or run auditeur --help.\n`);
+      exit.code = 1;
+
+      return;
+    }
+
+    exit.code = await database[name](options);
+  };
+}
+
+interface CommandSpec {
+  name: string;
+  description: string;
+  /** `false` for commands that write files and never connect. */
+  connects?: boolean;
+}
+
+function databaseCommand(cli: Command, spec: CommandSpec): Command {
+  const command = cli.command(spec.name).description(spec.description);
+
+  if (spec.connects !== false) {
+    command.option('--url <url>', 'database URL (default: DATABASE_URL)');
+  }
+
+  return command.addOption(
+    new Option('--schema <name>', 'the Postgres schema of the tables (default: the search_path)'),
+  );
+}
+
+function partitionOption(): Option {
+  return new Option(
+    '--partition <interval>',
+    'partition auditeur_events by month (plain SQL only)',
+  ).choices(['monthly']);
+}
+
+function wholeNumber(value: string): number {
+  const number = Number(value);
+
+  if (!Number.isSafeInteger(number) || number < 1) {
+    throw new InvalidArgumentError('Not a whole number of 1 or more.');
+  }
+
+  return number;
+}
+
+interface KeysGenerateOptions {
+  id?: string;
+}
+
+async function keysGenerate(options: KeysGenerateOptions, io: CliIo): Promise<void> {
+  const today = io.now();
+  const keyId =
+    options.id ??
+    `sig_${today.getUTCFullYear()}_${String(today.getUTCMonth() + 1).padStart(2, '0')}`;
+  const privateKey = await generateSigningKey();
+  const { publicJwk } = await importSigningKey(keyId, privateKey);
+
+  io.out(`Key id: ${keyId}
+
+Private key (put it in a secret manager; only the sealer needs it):
+${privateKey}
+
+Public key, as JWK (keep it forever in signing.publicKeys, and publish it):
+${JSON.stringify(publicJwk)}
+
+In your config:
+  signing: {
+    current: { keyId: '${keyId}', privateKey: process.env.AUDITEUR_SIGNING_KEY },
+    publicKeys: { /* earlier keys */ },
+  }
+`);
+}
+
+async function verifyBundleCommand(options: CommandOptions, io: CliIo): Promise<number> {
+  const keys = options.keys as string | undefined;
+  const publicKeys = keys === undefined ? undefined : (JSON.parse(await io.readFile(keys)) as Jwks);
+  const report = await verifyBundle(
+    io.readStream(options.bundle as string),
+    publicKeys === undefined ? {} : { publicKeys },
+  );
+
+  if (options.json === true) {
+    io.out(`${JSON.stringify(report, null, 2)}\n`);
+  } else {
+    io.out(
+      `Checked ${report.checked} entries and ${report.checkpoints} checkpoints of ${report.tenantId ?? '?'}, sequences ${report.from ?? '?'} to ${report.to ?? '?'}.\n`,
+    );
+
+    for (const problem of report.problems) io.out(`Problem: ${JSON.stringify(problem)}\n`);
+    for (const note of report.notes) io.out(`Note: ${note}\n`);
+
+    io.out(report.ok ? 'Bundle: ok\n' : 'Bundle: NOT ok\n');
+  }
+
+  return report.ok ? 0 : 1;
+}

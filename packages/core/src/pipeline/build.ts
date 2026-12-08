@@ -99,7 +99,7 @@ export async function build(request: BuildRequest): Promise<Built> {
       format: FORMAT_VERSION,
       body: utf8(text),
       bodyHash: await sha256Hex(text),
-      index: indexOf(body, actor, actorSubjectId(actor)),
+      index: indexColumnsOf(body),
       subjects: dedupe(subjects),
       directory,
     },
@@ -221,11 +221,17 @@ function dedupe(refs: SubjectRef[]): SubjectRef[] {
   });
 }
 
-/** The search columns, copied from the body. Ids only: nothing here is encrypted. */
-function indexOf(body: Record<string, Json>, actor: Actor, owner: string | null): IndexColumns {
+/**
+ * The search columns, copied from the stored body. Ids only: nothing here is encrypted, so
+ * `verify()` can recompute them from the body and catch a column edited on its own.
+ */
+export function indexColumnsOf(body: Record<string, Json>): IndexColumns {
+  const actor = body.actor as unknown as Actor;
+  const owner = actorSubjectId(actor);
   const target = body.target as TargetSnapshot | null;
   const affectedUser = body.affectedUser as UserSnapshot | null;
   const origin = body.origin as Origin | null;
+
   const changes = body.changes as Changes | null;
 
   return {

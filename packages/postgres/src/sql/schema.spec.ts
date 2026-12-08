@@ -24,6 +24,8 @@ const DRIZZLE_TABLE: Record<TableKey, keyof ReturnType<typeof auditeurTables>> =
   subjectRefs: 'auditeurSubjectRefs',
   idempotency: 'auditeurIdempotency',
   meta: 'auditeurMeta',
+  checkpoints: 'auditeurCheckpoints',
+  receipts: 'auditeurAnchorReceipts',
 };
 
 describe('the schema', () => {
@@ -36,8 +38,10 @@ describe('the schema', () => {
 
   it('names every table and role with the auditeur_ prefix', () => {
     const sql = [
-      MIGRATIONS[0]!.tables(namesFor(), { partition: 'monthly' }),
-      MIGRATIONS[0]!.extras(namesFor(), { partition: 'monthly' }),
+      ...MIGRATIONS.flatMap((migration) => [
+        migration.tables(namesFor(), { partition: 'monthly' }),
+        migration.extras(namesFor(), { partition: 'monthly' }),
+      ]),
       rolesSql(namesFor(), { inline: true }),
     ].join('\n');
     const created = [
@@ -49,7 +53,7 @@ describe('the schema', () => {
   });
 
   it('qualifies every name with the Postgres schema, when given', () => {
-    const sql = MIGRATIONS[0]!.tables(namesFor('audit'), {});
+    const sql = MIGRATIONS.map((migration) => migration.tables(namesFor('audit'), {})).join('\n');
 
     expect(sql.match(/create table (\S+)/g)).toEqual(
       Object.values(TABLES).map((table) => `create table audit.${table}`),

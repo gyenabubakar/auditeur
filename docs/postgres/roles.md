@@ -10,12 +10,13 @@ npx auditeur generate --roles --out migrations
 
 `auditeur-roles.sql` creates two roles, with no login, and grants:
 
-| Role                        | Can                                                                                              |
-| --------------------------- | ------------------------------------------------------------------------------------------------ |
-| `auditeur_writer` (the app) | insert and read entries, keys, subject rows and the sealer's queue                               |
-| `auditeur_sealer`           | read entries and the queue, insert seals, remove sealed entries from the queue, move chain heads |
+| Role                        | Can                                                                                                                                      |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `auditeur_writer` (the app) | insert and read entries, keys, subject rows and the sealer's queue; read seals, heads, checkpoints and anchor receipts, to verify        |
+| `auditeur_sealer`           | read entries and the queue, insert seals, remove sealed entries from the queue, move chain heads, insert checkpoints and anchor receipts |
 
-Neither can update, delete or truncate entries or seals. Grant them to your login roles:
+Neither can update, delete or truncate entries, seals, checkpoints or receipts. The app can read
+checkpoints but not write one: only the sealer signs. Grant the roles to your login roles:
 
 ```sql
 grant auditeur_writer to app_user;

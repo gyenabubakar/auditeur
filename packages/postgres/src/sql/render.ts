@@ -16,7 +16,10 @@ export function placeholders(n: Names): Record<string, string> {
     subject_refs: n.subjectRefs,
     idempotency: n.idempotency,
     meta: n.meta,
+    checkpoints: n.checkpoints,
+    receipts: n.receipts,
     refuse_change: n.refuseChange,
+    refuse_duplicate: n.refuseDuplicate,
     create_partitions: n.createPartitions,
   };
 }

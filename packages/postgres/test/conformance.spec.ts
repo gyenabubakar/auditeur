@@ -3,6 +3,7 @@ import { describe } from 'vitest';
 import { postgresAdapter } from '~/adapter/postgres-adapter.ts';
 import type { SchemaOptions } from '~/sql/schema.ts';
 import { DATABASES, scratch } from './support/databases.ts';
+import { pgTamper } from './support/tamper.ts';
 import type { Binding, Placement } from './support/databases.ts';
 
 interface Variant {
@@ -38,6 +39,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres conformance', () => {
         return {
           adapter,
           transaction: (fn) => db.transaction(fn),
+          tamper: pgTamper(db.admin, adapter.names),
           close: () => db.close(),
         };
       });

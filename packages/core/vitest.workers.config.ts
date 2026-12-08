@@ -11,6 +11,7 @@ export default defineConfig({
       miniflare: {
         compatibilityDate: '2026-12-01',
         compatibilityFlags: ['nodejs_compat'],
+        r2Buckets: ['ANCHORS'],
       },
     }),
   ],

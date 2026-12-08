@@ -33,6 +33,21 @@ begin
 end;
 $$;
 --> statement-breakpoint
+-- A partitioned table cannot have a unique index without the partition key, so one entry id
+-- per tenant is kept by this trigger instead.
+create function {{refuse_duplicate}}() returns trigger language plpgsql as $$
+begin
+  if exists (select 1 from {{events}} where tenant_id = new.tenant_id and id = new.id) then
+    raise exception 'auditeur: entry % already exists in %', new.id, new.tenant_id;
+  end if;
+
+  return new;
+end;
+$$;
+--> statement-breakpoint
+create trigger auditeur_unique_id before insert on {{events}}
+  for each row execute function {{refuse_duplicate}}();
+--> statement-breakpoint
 create table {{events}}_default partition of {{events}} default;
 --> statement-breakpoint
 create trigger auditeur_no_truncate before truncate on {{events}}_default

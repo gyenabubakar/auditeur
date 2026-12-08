@@ -23,12 +23,16 @@ export default defineConfig({
         memory: resolve(import.meta.dirname, 'src/memory/index.ts'),
         testing: resolve(import.meta.dirname, 'src/testing/index.ts'),
         'adapter-tests': resolve(import.meta.dirname, 'src/adapter-tests/index.ts'),
+        anchors: resolve(import.meta.dirname, 'src/integrity/anchors/index.ts'),
+        verify: resolve(import.meta.dirname, 'src/verify/index.ts'),
+        cli: resolve(import.meta.dirname, 'src/cli/main.ts'),
+        'cli-api': resolve(import.meta.dirname, 'src/cli/index.ts'),
       },
       formats: ['es'],
       fileName: (_format, name) => `${name}.js`,
     },
     rolldownOptions: {
-      external: [/^node:/, 'vitest', '@standard-schema/spec'],
+      external: [/^node:/, 'vitest', '@standard-schema/spec', 'commander'],
     },
   },
 });

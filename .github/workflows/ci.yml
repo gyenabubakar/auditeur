@@ -257,3 +257,5 @@ jobs:
           # SvelteKit checks the env vars while it builds; nothing connects.
           DATABASE_URL: postgres://build
           AUDITEUR_KEK: build
+          AUDITEUR_SIGNING_KEY_ID: build
+          AUDITEUR_SIGNING_PUBLIC_KEY: build

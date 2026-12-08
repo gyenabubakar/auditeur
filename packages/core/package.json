@@ -37,7 +37,22 @@
     "./adapter-tests": {
       "types": "./dist/adapter-tests/index.d.ts",
       "import": "./dist/adapter-tests.js"
+    },
+    "./anchors": {
+      "types": "./dist/integrity/anchors/index.d.ts",
+      "import": "./dist/anchors.js"
+    },
+    "./verify": {
+      "types": "./dist/verify/index.d.ts",
+      "import": "./dist/verify.js"
+    },
+    "./cli": {
+      "types": "./dist/cli/index.d.ts",
+      "import": "./dist/cli-api.js"
     }
+  },
+  "bin": {
+    "auditeur": "dist/cli.js"
   },
   "files": [
     "dist"
@@ -54,7 +69,8 @@
     "clean": "rm -rf dist node_modules"
   },
   "dependencies": {
-    "@standard-schema/spec": "^1.1.0"
+    "@standard-schema/spec": "^1.1.0",
+    "commander": "^15.1.0"
   },
   "peerDependencies": {
     "vitest": ">=3.0.0"

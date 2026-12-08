@@ -31,3 +31,13 @@ Run it yourself:
 ```bash
 pnpm db:up && pnpm build && node packages/postgres/bench/run.ts
 ```
+
+## Verifying
+
+`verify()` on one tenant with 1 000 000 entries and a signed checkpoint every 1 000, on the same
+Mac and Postgres 18: **29.6 s**, about 34 000 entries per second. It reads the chain in pages of
+1 000, the next page while it checks the current one, and holds only one page in memory.
+
+```bash
+pnpm db:up && pnpm build && BENCH_ENTRIES=1000000 node packages/postgres/bench/verify.ts
+```

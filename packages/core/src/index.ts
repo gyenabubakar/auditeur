@@ -1,5 +1,6 @@
 export { auditeur } from './auditeur.ts';
 export type {
+  AnchorHealth,
   AuditWriter,
   Auditeur,
   AuditeurOptions,
@@ -55,9 +56,44 @@ export {
   AuditValidationError,
 } from './errors.ts';
 export type { ResolvedTarget, ResolvedUser, Resolvers } from './pipeline/index.ts';
+export {
+  checkpointTenant,
+  DEFAULT_CHECKPOINTS,
+  generateSigningKey,
+  importSigningKey,
+  importVerifyingKey,
+  verifyBundle,
+  verifyChain,
+} from './integrity/index.ts';
+export type {
+  Anchor,
+  BundleLine,
+  BundleReport,
+  CheckpointPolicy,
+  ExportBundleOptions,
+  Jwks,
+  PublicJwk,
+  Signer,
+  SigningKey,
+  SigningOptions,
+  VerifyBundleOptions,
+  VerifyContext,
+  VerifyingKey,
+  VerifyOptions,
+  VerifyProblem,
+  VerifyReport,
+} from './integrity/index.ts';
 export type {
   AdapterCapabilities,
   AdapterHealth,
+  AnchorLag,
+  AnchorReceipt,
+  ChainHead,
+  ChainLink,
+  ChainOptions,
+  Checkpoint,
+  CheckpointRange,
+  CheckpointsDueOptions,
   DataKey,
   DatabaseAdapter,
   DirectoryEntry,
@@ -75,6 +111,9 @@ export type {
   StoredEntry,
   SubjectRef,
   SubjectRole,
+  Tamper,
+  TamperedBody,
+  TamperedColumn,
   TenantKeyScope,
 } from './adapter.ts';
 export type {
