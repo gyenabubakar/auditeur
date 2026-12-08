@@ -24,6 +24,9 @@ export type {
   AuditEvent,
   ChangesInput,
   EventOptionsRuntime,
+  DescribeInput,
+  TypedView,
+  UpcastPayload,
   RegisteredTx,
   TxField,
   DenyInput,
@@ -52,9 +55,42 @@ export {
   AuditAdapterError,
   AuditConfigError,
   AuditError,
+  AuditPermissionError,
   AuditTenantError,
   AuditValidationError,
 } from './errors.ts';
+export {
+  d,
+  filter,
+  FilterBuilder,
+  formatFilter,
+  isRedacted,
+  normalizeFilter,
+  parseFilter,
+  toText,
+} from './query/index.ts';
+export type {
+  ActorView,
+  AuditEntryView,
+  Authorize,
+  AuthorizeRequest,
+  Description,
+  DescriptionPart,
+  ExportOptions,
+  FilterAst,
+  FilterInput,
+  Hidden,
+  OriginView,
+  QueryOptions,
+  QueryPage,
+  ReadOperation,
+  ReadPermission,
+  TargetView,
+  TimeRange,
+  UserView,
+} from './query/index.ts';
+export type { ChangesView } from './query/view.ts';
+export type { DecodePermission, Redacted } from './decode.ts';
 export type { ResolvedTarget, ResolvedUser, Resolvers } from './pipeline/index.ts';
 export {
   checkpointTenant,
@@ -105,6 +141,9 @@ export type {
   KeySet,
   KeyStore,
   NewEntry,
+  AdapterQuery,
+  QueryCursor,
+  ResolvedFilter,
   ScanOptions,
   SealOptions,
   SealResult,

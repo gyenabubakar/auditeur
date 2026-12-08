@@ -1,3 +1,4 @@
+import type { FilterAst } from './query/filter.ts';
 import type { ActorType, Outcome, Seal } from './types.ts';
 
 export interface AdapterCapabilities {
@@ -148,6 +149,30 @@ export interface CheckpointRange {
   limit: number;
 }
 
+/**
+ * A filter ready for the database: emails are already turned into subject ids. An empty list
+ * matches nothing (an email nobody has); a missing key matches everything.
+ */
+export type ResolvedFilter = FilterAst;
+
+/** Where a page of query results starts. */
+export type QueryCursor =
+  /** After this entry, in `newest` order: by when it happened, then by id, both descending. */
+  | { time: string; id: string }
+  /** After this sequence, in `sequence` order. */
+  | { sequence: number };
+
+export interface AdapterQuery {
+  filter: ResolvedFilter;
+  /**
+   * `newest`: by when it happened (`occurredAt`, else `recordedAt`), newest first, then id.
+   * `sequence`: sealed entries only, in chain order.
+   */
+  order: 'newest' | 'sequence';
+  limit: number;
+  after: QueryCursor | null;
+}
+
 export interface CheckpointsDueOptions {
   every: number;
   maxAgeMs: number;
@@ -254,6 +279,10 @@ export interface DatabaseAdapter<Tx = unknown> {
   insert(tx: Tx | null, rows: NewEntry[], options?: InsertOptions): Promise<InsertResult[]>;
   getById(tenantId: string, id: string): Promise<StoredEntry | null>;
   scan(tenantId: string, options: ScanOptions): Promise<StoredEntry[]>;
+  /** One page of the tenant's entries that match the filter. */
+  query(tenantId: string, query: AdapterQuery): Promise<StoredEntry[]>;
+  /** The subjects whose email has one of these HMACs (see `emailIndex()`). */
+  subjectsByEmail(tenantId: string, emailHmacs: readonly string[]): Promise<string[]>;
   /**
    * Assigns sequences and seal hashes to the tenant's unsealed entries, oldest first. Returns
    * `sealed: 0` at once if another sealer is working on the tenant.

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "The columns of schema version 1: [name, type, not null]. Never edit: a later version may only add.",
+  "about": "The columns of schema version 1: [name, type, not null]. Never edit once released: a later version may only add.",
   "tables": {
     "auditeur_events": [
       ["tenant_id", "text", true],
@@ -70,6 +70,21 @@
     "auditeur_meta": [
       ["key", "text", true],
       ["value", "text", true]
+    ],
+    "auditeur_checkpoints": [
+      ["tenant_id", "text", true],
+      ["sequence", "bigint", true],
+      ["head_hash", "bytea", true],
+      ["created_at", "timestamp with time zone", true],
+      ["key_id", "text", true],
+      ["signature", "bytea", true]
+    ],
+    "auditeur_anchor_receipts": [
+      ["anchor", "text", true],
+      ["tenant_id", "text", true],
+      ["sequence", "bigint", true],
+      ["receipt", "text", false],
+      ["published_at", "timestamp with time zone", true]
     ]
   }
 }

@@ -5,11 +5,30 @@ CREATE TABLE "members" (
 	"role" text NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "auditeur_anchor_receipts" (
+	"anchor" text,
+	"tenant_id" text,
+	"sequence" bigint,
+	"receipt" text,
+	"published_at" timestamp with time zone DEFAULT date_trunc('milliseconds'::text, clock_timestamp()) NOT NULL,
+	CONSTRAINT "auditeur_anchor_receipts_pkey" PRIMARY KEY("anchor","tenant_id","sequence")
+);
+--> statement-breakpoint
 CREATE TABLE "auditeur_chain_heads" (
 	"tenant_id" text PRIMARY KEY,
 	"sequence" bigint NOT NULL,
 	"hash" bytea,
 	CONSTRAINT "auditeur_chain_heads_hash" CHECK (("sequence" = 0) = ("hash" is null))
+);
+--> statement-breakpoint
+CREATE TABLE "auditeur_checkpoints" (
+	"tenant_id" text,
+	"sequence" bigint,
+	"head_hash" bytea NOT NULL,
+	"created_at" timestamp with time zone NOT NULL,
+	"key_id" text NOT NULL,
+	"signature" bytea NOT NULL,
+	CONSTRAINT "auditeur_checkpoints_pkey" PRIMARY KEY("tenant_id","sequence")
 );
 --> statement-breakpoint
 CREATE TABLE "auditeur_events" (
@@ -96,13 +115,14 @@ CREATE TABLE "auditeur_subjects" (
 	CONSTRAINT "auditeur_subjects_pkey" PRIMARY KEY("tenant_id","subject_id","email_hmac")
 );
 --> statement-breakpoint
+CREATE INDEX "auditeur_checkpoints_created" ON "auditeur_checkpoints" ("created_at","tenant_id","sequence");--> statement-breakpoint
 CREATE UNIQUE INDEX "auditeur_events_id" ON "auditeur_events" ("tenant_id","id");--> statement-breakpoint
 CREATE INDEX "auditeur_events_time" ON "auditeur_events" ("tenant_id",(coalesce("occurred_at", "recorded_at")) desc,"id" DESC NULLS LAST);--> statement-breakpoint
-CREATE INDEX "auditeur_events_action" ON "auditeur_events" ("tenant_id","action" text_pattern_ops);--> statement-breakpoint
-CREATE INDEX "auditeur_events_actor" ON "auditeur_events" ("tenant_id","actor_id") WHERE "actor_id" is not null;--> statement-breakpoint
-CREATE INDEX "auditeur_events_affected_user" ON "auditeur_events" ("tenant_id","affected_user_id") WHERE "affected_user_id" is not null;--> statement-breakpoint
+CREATE INDEX "auditeur_events_action" ON "auditeur_events" ("tenant_id","action" text_pattern_ops,(coalesce("occurred_at", "recorded_at")) desc,"id" DESC NULLS LAST);--> statement-breakpoint
+CREATE INDEX "auditeur_events_actor" ON "auditeur_events" ("tenant_id","actor_id",(coalesce("occurred_at", "recorded_at")) desc,"id" DESC NULLS LAST) WHERE "actor_id" is not null;--> statement-breakpoint
+CREATE INDEX "auditeur_events_affected_user" ON "auditeur_events" ("tenant_id","affected_user_id",(coalesce("occurred_at", "recorded_at")) desc,"id" DESC NULLS LAST) WHERE "affected_user_id" is not null;--> statement-breakpoint
 CREATE INDEX "auditeur_events_target" ON "auditeur_events" ("tenant_id","target_type","target_id") WHERE "target_type" is not null;--> statement-breakpoint
-CREATE INDEX "auditeur_events_target_id" ON "auditeur_events" ("tenant_id","target_id") WHERE "target_id" is not null;--> statement-breakpoint
+CREATE INDEX "auditeur_events_target_id" ON "auditeur_events" ("tenant_id","target_id",(coalesce("occurred_at", "recorded_at")) desc,"id" DESC NULLS LAST) WHERE "target_id" is not null;--> statement-breakpoint
 CREATE INDEX "auditeur_events_request" ON "auditeur_events" ("tenant_id","request_id") WHERE "request_id" is not null;--> statement-breakpoint
 CREATE INDEX "auditeur_events_changed_fields" ON "auditeur_events" USING gin ("changed_fields");--> statement-breakpoint
 CREATE UNIQUE INDEX "auditeur_keys_one_per_subject" ON "auditeur_keys" ("tenant_id","subject_id") WHERE "scope" = 'subject' and "destroyed_at" is null;--> statement-breakpoint

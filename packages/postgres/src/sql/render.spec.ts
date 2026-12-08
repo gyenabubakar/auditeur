@@ -1,20 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { namesFor } from './names.ts';
 import health from './queries/health.sql?raw';
+import integrity from './queries/integrity.sql?raw';
 import keys from './queries/keys.sql?raw';
 import migrate from './queries/migrate.sql?raw';
 import read from './queries/read.sql?raw';
 import seal from './queries/seal.sql?raw';
 import write from './queries/write.sql?raw';
-import { HEALTH, KEYS, MIGRATE, READ, SEAL, WRITE } from './query-files.ts';
+import { HEALTH, INTEGRITY, KEYS, MIGRATE, READ, SEAL, WRITE } from './query-files.ts';
 import { queries, render } from './render.ts';
 import type { Queries } from './render.ts';
 
 /** Values a query takes from its caller, beyond table names and fragments. */
-const CALLER_VALUES = { wanted: '$9', schema: 'audit' };
+const CALLER_VALUES = { wanted: '$9', schema: 'audit', where: '', order: 'e.id' };
 
 const FILES: [string, string, Queries][] = [
   ['health.sql', health, HEALTH],
+  ['integrity.sql', integrity, INTEGRITY],
   ['keys.sql', keys, KEYS],
   ['migrate.sql', migrate, MIGRATE],
   ['read.sql', read, READ],

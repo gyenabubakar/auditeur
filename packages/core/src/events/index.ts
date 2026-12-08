@@ -1,5 +1,5 @@
-export { defineEvent } from './define-event.ts';
-export type { EventOptions } from './define-event.ts';
+export { defineEvent, defineInternalEvent } from './define-event.ts';
+export type { DescribeInput, EventOptions, UpcastPayload } from './define-event.ts';
 export type {
   ActorInput,
   AffectedUserMode,
@@ -28,4 +28,10 @@ export type {
 export { jsonPointer } from './paths.ts';
 export { bindEvent } from './registry.ts';
 export type { EventRunner } from './registry.ts';
-export type { AuditEvent, EventHandle, EventOptionsRuntime, StagedEntry } from './types.ts';
+export type {
+  AuditEvent,
+  EventHandle,
+  EventOptionsRuntime,
+  StagedEntry,
+  TypedView,
+} from './types.ts';

@@ -7,22 +7,47 @@ import type { DataKey, KeyStore, StoredEntry } from './adapter.ts';
 import type { Json } from './canonicalize.ts';
 import type { AuditEntry } from './types.ts';
 
-interface DecodeState {
+/** What a hidden value reads as: not shown to this reader, or its key was destroyed. */
+export interface Redacted {
+  $redacted: 'pii' | 'sensitive' | 'erased';
+}
+
+/** What a reader may see decrypted. Masked values read as `Redacted`. */
+export interface DecodePermission {
+  pii: 'decrypt' | 'mask';
+  sensitive: 'decrypt' | 'mask';
+}
+
+export interface DecodeOptions {
+  /** With it, keys created in that transaction and not committed yet are found too. */
+  tx?: unknown;
+  /**
+   * With it, masked and erased values read as `Redacted`. Without it, everything is decrypted
+   * and an erased value reads as `null` (spec section 4.1).
+   */
+  permission?: DecodePermission;
+}
+
+interface DecodeState extends DecodeOptions {
   tenantId: string;
   eventId: string;
   keyStore: KeyStore<unknown>;
-  tx: unknown;
   keys: Map<string, Promise<DataKey | null>>;
+}
+
+/** Subject keys hold personal data; entry keys hold the entry's `sensitive()` values. */
+function kindOf(kid: string): 'pii' | 'sensitive' {
+  return kid.startsWith('sk_') ? 'pii' : 'sensitive';
 }
 
 /**
  * Turns a stored row back into the entry readers see: encrypted values are decrypted, and a
- * value whose key was destroyed reads as `null` (spec section 4.1).
+ * value whose key was destroyed reads as `null` (spec section 4.1), or as `Redacted`.
  */
 export async function decodeEntry(
   stored: StoredEntry,
   keyStore: KeyStore<unknown>,
-  tx: unknown = null,
+  options: DecodeOptions = {},
 ): Promise<AuditEntry> {
   const body = JSON.parse(new TextDecoder().decode(stored.body)) as Record<string, Json>;
 
@@ -36,7 +61,7 @@ export async function decodeEntry(
     tenantId: stored.tenantId,
     eventId: stored.id,
     keyStore,
-    tx,
+    ...options,
     keys: new Map(),
   };
 
@@ -52,9 +77,13 @@ export async function decodeEntry(
 
 async function decodeValue(value: Json, keys: string[], state: DecodeState): Promise<Json> {
   if (isEncryptedValue(value)) {
+    const kind = kindOf(value.$enc.kid);
+
+    if (state.permission?.[kind] === 'mask') return { $redacted: kind };
+
     const key = await keyFor(value.$enc.kid, state);
 
-    if (key === null) return null;
+    if (key === null) return state.permission === undefined ? null : { $redacted: 'erased' };
 
     const context = { tenantId: state.tenantId, eventId: state.eventId, path: jsonPointer(keys) };
     let plain: Json;

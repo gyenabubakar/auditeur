@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "919bb7c1-8fb8-4fc7-a693-52ab5d77d98c",
+  "id": "16d73607-2073-4cd5-8ce6-c08e7517613b",
   "prevIds": ["00000000-0000-0000-0000-000000000000"],
   "footprints": [
     {
@@ -20,6 +20,19 @@
     },
     {
       "statementType": "create_table",
+      "statementTarget": ["table", "public", "auditeur_anchor_receipts"],
+      "writes": [
+        "s|tbl|public.auditeur_anchor_receipts",
+        "n|tbl|public.auditeur_anchor_receipts",
+        "e|tbl|public.auditeur_anchor_receipts",
+        "n|rel|public.auditeur_anchor_receipts",
+        "n|type|public.auditeur_anchor_receipts",
+        "n|rel|public.auditeur_anchor_receipts_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
       "statementTarget": ["table", "public", "auditeur_chain_heads"],
       "writes": [
         "s|tbl|public.auditeur_chain_heads",
@@ -28,6 +41,19 @@
         "n|rel|public.auditeur_chain_heads",
         "n|type|public.auditeur_chain_heads",
         "n|rel|public.auditeur_chain_heads_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "auditeur_checkpoints"],
+      "writes": [
+        "s|tbl|public.auditeur_checkpoints",
+        "n|tbl|public.auditeur_checkpoints",
+        "e|tbl|public.auditeur_checkpoints",
+        "n|rel|public.auditeur_checkpoints",
+        "n|type|public.auditeur_checkpoints",
+        "n|rel|public.auditeur_checkpoints_pkey"
       ],
       "reads": ["n|sch|public"]
     },
@@ -138,6 +164,28 @@
     },
     {
       "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "auditeur_checkpoints",
+        "auditeur_checkpoints_created"
+      ],
+      "writes": [
+        "s|idx|public.auditeur_checkpoints_created",
+        "n|idx|public.auditeur_checkpoints_created",
+        "e|idx|public.auditeur_checkpoints_created",
+        "n|rel|public.auditeur_checkpoints_created"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_checkpoints",
+        "n|sch|public",
+        "n|col|public.auditeur_checkpoints.created_at",
+        "n|col|public.auditeur_checkpoints.tenant_id",
+        "n|col|public.auditeur_checkpoints.sequence"
+      ]
+    },
+    {
+      "statementType": "create_index",
       "statementTarget": ["index", "public", "auditeur_events", "auditeur_events_id"],
       "writes": [
         "s|idx|public.auditeur_events_id",
@@ -181,7 +229,8 @@
         "n|tbl|public.auditeur_events",
         "n|sch|public",
         "n|col|public.auditeur_events.tenant_id",
-        "n|col|public.auditeur_events.action"
+        "n|col|public.auditeur_events.action",
+        "n|col|public.auditeur_events.id"
       ]
     },
     {
@@ -197,7 +246,8 @@
         "n|tbl|public.auditeur_events",
         "n|sch|public",
         "n|col|public.auditeur_events.tenant_id",
-        "n|col|public.auditeur_events.actor_id"
+        "n|col|public.auditeur_events.actor_id",
+        "n|col|public.auditeur_events.id"
       ]
     },
     {
@@ -213,7 +263,8 @@
         "n|tbl|public.auditeur_events",
         "n|sch|public",
         "n|col|public.auditeur_events.tenant_id",
-        "n|col|public.auditeur_events.affected_user_id"
+        "n|col|public.auditeur_events.affected_user_id",
+        "n|col|public.auditeur_events.id"
       ]
     },
     {
@@ -246,7 +297,8 @@
         "n|tbl|public.auditeur_events",
         "n|sch|public",
         "n|col|public.auditeur_events.tenant_id",
-        "n|col|public.auditeur_events.target_id"
+        "n|col|public.auditeur_events.target_id",
+        "n|col|public.auditeur_events.id"
       ]
     },
     {
@@ -355,7 +407,19 @@
     },
     {
       "schema": "public",
+      "name": "auditeur_anchor_receipts",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
       "name": "auditeur_chain_heads",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "auditeur_checkpoints",
       "isRlsEnabled": false,
       "entityType": "tables"
     },
@@ -461,6 +525,71 @@
     },
     {
       "schema": "public",
+      "table": "auditeur_anchor_receipts",
+      "name": "anchor",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_anchor_receipts",
+      "name": "tenant_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_anchor_receipts",
+      "name": "sequence",
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_anchor_receipts",
+      "name": "receipt",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_anchor_receipts",
+      "name": "published_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "date_trunc('milliseconds'::text, clock_timestamp())",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "auditeur_chain_heads",
       "name": "tenant_id",
       "type": "text",
@@ -492,6 +621,84 @@
       "type": "bytea",
       "typeSchema": null,
       "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_checkpoints",
+      "name": "tenant_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_checkpoints",
+      "name": "sequence",
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_checkpoints",
+      "name": "head_hash",
+      "type": "bytea",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_checkpoints",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_checkpoints",
+      "name": "key_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_checkpoints",
+      "name": "signature",
+      "type": "bytea",
+      "typeSchema": null,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -1124,6 +1331,40 @@
     },
     {
       "schema": "public",
+      "table": "auditeur_checkpoints",
+      "name": "auditeur_checkpoints_created",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "created_at",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "sequence",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
       "table": "auditeur_events",
       "name": "auditeur_events_id",
       "nameExplicit": true,
@@ -1205,6 +1446,20 @@
             "name": "text_pattern_ops",
             "default": false
           }
+        },
+        {
+          "value": "(coalesce(\"occurred_at\", \"recorded_at\")) desc",
+          "isExpression": true,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "id",
+          "isExpression": false,
+          "asc": false,
+          "nullsFirst": false,
+          "opclass": null
         }
       ],
       "isUnique": false,
@@ -1232,6 +1487,20 @@
           "asc": true,
           "nullsFirst": false,
           "opclass": null
+        },
+        {
+          "value": "(coalesce(\"occurred_at\", \"recorded_at\")) desc",
+          "isExpression": true,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "id",
+          "isExpression": false,
+          "asc": false,
+          "nullsFirst": false,
+          "opclass": null
         }
       ],
       "isUnique": false,
@@ -1257,6 +1526,20 @@
           "value": "affected_user_id",
           "isExpression": false,
           "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "(coalesce(\"occurred_at\", \"recorded_at\")) desc",
+          "isExpression": true,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "id",
+          "isExpression": false,
+          "asc": false,
           "nullsFirst": false,
           "opclass": null
         }
@@ -1318,6 +1601,20 @@
           "value": "target_id",
           "isExpression": false,
           "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "(coalesce(\"occurred_at\", \"recorded_at\")) desc",
+          "isExpression": true,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "id",
+          "isExpression": false,
+          "asc": false,
           "nullsFirst": false,
           "opclass": null
         }
@@ -1492,9 +1789,25 @@
     },
     {
       "schema": "public",
+      "table": "auditeur_anchor_receipts",
+      "name": "auditeur_anchor_receipts_pkey",
+      "columns": ["anchor", "tenant_id", "sequence"],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
       "table": "auditeur_chain_heads",
       "name": "auditeur_chain_heads_pkey",
       "columns": ["tenant_id"],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_checkpoints",
+      "name": "auditeur_checkpoints_pkey",
+      "columns": ["tenant_id", "sequence"],
       "nameExplicit": true,
       "entityType": "pks"
     },

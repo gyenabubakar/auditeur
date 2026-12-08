@@ -39,11 +39,7 @@ describe('auditeur generate', () => {
     const out = await folder();
 
     expect(await run(['generate', '--out', out, '--roles', '--schema', 'audit'], io())).toBe(0);
-    expect((await readdir(out)).sort()).toEqual([
-      'auditeur-0001-init.sql',
-      'auditeur-0002-checkpoints.sql',
-      'auditeur-roles.sql',
-    ]);
+    expect((await readdir(out)).sort()).toEqual(['auditeur-0001-init.sql', 'auditeur-roles.sql']);
 
     const sql = await readFile(join(out, 'auditeur-0001-init.sql'), 'utf8');
 
@@ -78,20 +74,14 @@ describe('auditeur generate', () => {
     await expect(run(['generate', '--out', out, '--roles'], io())).rejects.toThrow(/pass a folder/);
   });
 
-  it('writes only the newer migrations for an upgrade, and nothing from the latest', async () => {
+  it('writes nothing for an upgrade from the latest version', async () => {
     const out = await folder();
     const cli = io();
 
     await run(['generate', '--from', '1', '--out', out], cli);
 
-    expect(await readdir(out)).toEqual(['auditeur-0002-checkpoints.sql']);
-
-    const latest = await folder();
-
-    await run(['generate', '--from', '2', '--out', latest], cli);
-
-    expect(await readdir(latest)).toEqual([]);
-    expect(cli.stdout()).toContain('Nothing to write: schema version 2 is the latest.\n');
+    expect(await readdir(out)).toEqual([]);
+    expect(cli.stdout()).toBe('Nothing to write: schema version 1 is the latest.\n');
   });
 
   it.each([

@@ -13,6 +13,17 @@ import {
   verifyChain,
 } from './integrity/index.ts';
 import { build, prepare } from './pipeline/index.ts';
+import {
+  AuditLogExported,
+  AuditLogViewed,
+  exportLines,
+  INTERNAL_EVENTS,
+  loggedFilter,
+  normalizeFilter,
+  prepareRead,
+  readPage,
+} from './query/index.ts';
+import { sha256Hex } from './seal-hash.ts';
 import { ulid } from './ulid.ts';
 import type {
   AdapterCapabilities,
@@ -21,6 +32,7 @@ import type {
   KeyStore,
   SealResult,
 } from './adapter.ts';
+import type { JsonObject } from './canonicalize.ts';
 import type { ContextStore } from './context.ts';
 import type {
   AuditContext,
@@ -44,6 +56,14 @@ import type {
   VerifyReport,
 } from './integrity/index.ts';
 import type { Built, Prepared, PrepareRequest, Resolvers } from './pipeline/index.ts';
+import type {
+  Authorize,
+  ExportOptions,
+  PreparedRead,
+  QueryOptions,
+  QueryPage,
+  ReadDeps,
+} from './query/index.ts';
 import type { AuditEntry } from './types.ts';
 
 export interface KekOptions {
@@ -78,6 +98,12 @@ export interface AuditeurOptions<Tx> extends Resolvers {
    * the database and the signing key cannot rewrite what was already sent out.
    */
   anchors?: readonly Anchor[];
+  /**
+   * Who may read the log, and what they see decrypted. Runs inside every `query()` and
+   * `export()`. Without it, every read is allowed: personal data decrypted, `sensitive()`
+   * values masked, and only the reader's own tenant.
+   */
+  authorize?: Authorize;
 }
 
 export type SealingMode = 'deferred' | 'inline';
@@ -186,10 +212,24 @@ export interface Auditeur<Tx> extends AuditWriter<Tx> {
   exportBundle(options: ExportBundleOptions): AsyncIterable<string>;
   /** Every public signing key, as a JWKS document the app may publish. */
   publicKeys(): Promise<Jwks>;
+  /**
+   * One page of a tenant's entries that match a filter, decrypted as `authorize` allows.
+   * Logged as `audit_log.viewed`: once per reader and filter per 10 minutes.
+   */
+  query(options?: QueryOptions): Promise<QueryPage>;
+  /** The matching entries as CSV or NDJSON, streamed. Logged as `audit_log.exported`. */
+  export(options: ExportOptions): AsyncIterable<string>;
 }
 
 const DEFAULT_SEAL_LIMIT = 1000;
 const DEFAULT_SEAL_INTERVAL_MS = 1000;
+const READ_LOG_WINDOW_MS = 10 * 60_000;
+
+/** What an `audit_log.*` entry about a read holds. */
+interface ReadRecord {
+  metadata: JsonObject;
+  idempotencyKey?: string;
+}
 
 interface Staged extends StagedEntry {
   readonly prepared: Prepared;
@@ -210,9 +250,11 @@ export function createInstance<Tx>(
   replaceable: boolean,
 ): Auditeur<Tx> {
   const { database } = options;
-  const events = registerEvents(options.events);
+  const events = registerEvents([...options.events, ...INTERNAL_EVENTS]);
+  const byAction = new Map([...events].map((event) => [event.action, event]));
   const capabilities = database.capabilities;
   const sealing = options.sealing ?? 'deferred';
+
   let keyStorePromise: Promise<KeyStore<unknown>> | undefined;
 
   let keyringPromise: Promise<Keyring> | undefined;
@@ -305,7 +347,7 @@ export function createInstance<Tx>(
               recordedAt: result.entry.recordedAt,
               seal: result.entry.seal,
             }
-          : decodeEntry(result.entry, store, tx),
+          : decodeEntry(result.entry, store, { tx }),
       ),
     );
   }
@@ -522,15 +564,100 @@ export function createInstance<Tx>(
     async publicKeys() {
       return (await keyring()).jwks;
     },
+    query: (queryOptions = {}) => query(queryOptions),
+    async *export(exportOptions) {
+      const read = await prepareRead(
+        readDeps,
+        { ...exportOptions, reader: currentStore()?.context },
+        'export',
+      );
+      const run = { count: 0 };
+      let complete = false;
+
+      try {
+        yield* exportLines(readDeps, read, {
+          ...exportOptions,
+          run,
+          exportedAt: await database.now(),
+        });
+        complete = true;
+      } finally {
+        // Every read of the log is logged, also one the reader stopped early or that failed:
+        // the entries already sent were read.
+        await recordRead(read, AuditLogExported, {
+          metadata: {
+            filter: await loggedFilter(readDeps, read),
+            format: exportOptions.format,
+            count: run.count,
+            complete,
+          },
+        });
+      }
+    },
   };
+
+  const readDeps: ReadDeps = {
+    db,
+    keyStore,
+    events: byAction,
+    authorize: options.authorize,
+    defaultTenant: options.tenant?.default,
+  };
+
+  async function query(queryOptions: QueryOptions): Promise<QueryPage> {
+    const read = await prepareRead(
+      readDeps,
+      { ...queryOptions, reader: currentStore()?.context },
+      'query',
+    );
+    const page = await readPage(readDeps, read, queryOptions);
+    const order = queryOptions.order ?? 'newest';
+    const filterText = await loggedFilter(readDeps, read);
+    // One entry per reader and filter per 10 minutes, so paging does not flood the log.
+    const window = Math.floor(Date.now() / READ_LOG_WINDOW_MS);
+    const dedupe = await sha256Hex(
+      JSON.stringify([read.reader?.actor ?? null, filterText, order, window]),
+    );
+
+    await recordRead(read, AuditLogViewed, {
+      metadata: { filter: filterText, order, count: page.entries.length },
+      idempotencyKey: `audit_log.viewed:${dedupe.slice(0, 40)}`,
+    });
+
+    return page;
+  }
+
+  /** Writes an `audit_log.*` entry as the reader, in the tenant read. */
+  async function recordRead(
+    read: PreparedRead,
+    event: AuditEvent,
+    input: ReadRecord,
+  ): Promise<void> {
+    const reader = read.reader;
+
+    await writer({
+      tenantId: read.tenantId,
+      actor: reader?.actor ?? { type: 'system', name: 'unknown reader' },
+      ...(reader?.requestId === undefined ? {} : { requestId: reader.requestId }),
+      ...(reader?.origin === undefined ? {} : { origin: reader.origin }),
+    }).log(event, input as never);
+  }
 
   const runner: EventRunner = {
     log: (event, input) => unbound.log(event as AuditEvent, input as never),
     deny: (event, input) => unbound.deny(event as AuditEvent, input as never),
     stage: (event, input) => unbound.stage(event as AuditEvent, input as never),
+    query: (event, input) => {
+      const given = (input ?? {}) as QueryOptions;
+
+      return query({
+        ...given,
+        filter: { ...normalizeFilter(given.filter ?? {}), action: [event.action] },
+      });
+    },
   };
 
-  for (const event of events) bindEvent(event, runner, replaceable);
+  for (const event of options.events) bindEvent(event, runner, replaceable);
 
   return instance;
 }

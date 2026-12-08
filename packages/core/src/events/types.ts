@@ -1,7 +1,17 @@
+import type { JsonObject } from '~/canonicalize.ts';
+import type { QueryOptions, QueryPage } from '~/query/read.ts';
+import type { AuditEntryView, ChangesView, Description } from '~/query/view.ts';
 import type { AnySchema } from '~/schema.ts';
 import type { AuditEntry, EventSource } from '~/types.ts';
+import type { UpcastPayload } from './define-event.ts';
 import type { AffectedUserMode, DenyInput, EventDef, LogInput, StageInput } from './inputs.ts';
 import type { PrivacyMarker } from './markers.ts';
+
+/** An event's entries as `Event.query()` returns them. */
+export type TypedView<D extends EventDef> = AuditEntryView<
+  [D['changes']] extends [never] ? null : ChangesView<D['changes']> | null,
+  [D['metadata']] extends [never] ? JsonObject : D['metadata']
+>;
 
 /** What every event has, whatever its types. */
 export interface EventHandle {
@@ -14,6 +24,8 @@ export interface AuditEvent<D extends EventDef = EventDef> extends EventHandle {
   log(input: LogInput<D>): Promise<AuditEntry>;
   deny(input: DenyInput<D>): Promise<AuditEntry>;
   stage(input: StageInput<D>): Promise<StagedEntry>;
+  /** This event's entries only, with `changes` and `metadata` typed. */
+  query(options?: QueryOptions): Promise<QueryPage<TypedView<D>>>;
 }
 
 /** An event's options, with every default filled in. */
@@ -28,6 +40,10 @@ export interface EventOptionsRuntime {
   tier: string | undefined;
   standalone: boolean;
   targetIsPerson: boolean;
+  /** From each older version to the next. */
+  upcast: Readonly<Record<number, (old: UpcastPayload) => UpcastPayload>>;
+  /** A description per locale. */
+  describe: Readonly<Record<string, (entry: AuditEntryView) => Description>>;
 }
 
 /** A validated entry, not yet written. Pass it to `audit.logLinked()` or `audit.logBatch()`. */

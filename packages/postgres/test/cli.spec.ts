@@ -44,8 +44,8 @@ describe.skipIf(DATABASES.length === 0)('the CLI on Postgres', () => {
       expect(await run(['migrate', ...schema], cli)).toBe(0);
       expect(await run(['migrate', ...schema], cli)).toBe(0);
       expect(cli.lines.slice(-2)).toEqual([
-        'Migrated from schema version 0 to 2.',
-        'Already at schema version 2.',
+        'Migrated from schema version 0 to 1.',
+        'Already at schema version 1.',
       ]);
 
       const audit = auditeur({

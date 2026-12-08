@@ -16,6 +16,7 @@ import type {
   Tamper,
 } from '~/adapter.ts';
 import { memoryKeyStore } from './key-store.ts';
+import { page } from './query.ts';
 import { MemoryTx, refuseDeadlock, waitFor } from './tx.ts';
 
 export interface MemoryAdapterOptions {
@@ -70,6 +71,9 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
   const pending = new Set<string>();
   const checkpoints = new Map<string, Map<number, Checkpoint>>();
   const receipts = new Set<string>();
+  /** `tenant \0 email HMAC \0 subject`, as the Postgres subjects table holds them. */
+  const directory = new Set<string>();
+  const keyStores = new Map<string, KeyStore<unknown>>();
   // Each tenant's chain head lock: the end of the queue of those holding or waiting for it,
   // and the transactions in that queue.
   const headLocks = new Map<string, { tail: Promise<void>; txs: Set<MemoryTx> }>();
@@ -108,6 +112,10 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
         committed.set(entryKey(row.tenantId, row.id), row);
 
         if (row.seal === null) pending.add(entryKey(row.tenantId, row.id));
+
+        for (const listed of tx.directories.get(entryKey(row.tenantId, row.id)) ?? []) {
+          directory.add(`${row.tenantId}\u0000${listed.emailHmac}\u0000${listed.subjectId}`);
+        }
 
         if (row.index.idempotencyKey !== null) {
           byIdempotencyKey.set(entryKey(row.tenantId, row.index.idempotencyKey), row);
@@ -184,6 +192,7 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
     const entry = stored(row, clock());
 
     tx.rows.push(entry);
+    tx.directories.set(entryKey(row.tenantId, row.id), row.directory);
 
     if (key !== null) {
       reservations.set(key, { tx, entry });
@@ -354,6 +363,25 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
       const entry = committed.get(entryKey(tenantId, id));
 
       return entry === undefined ? null : copy(entry);
+    },
+
+    async query(tenantId, query) {
+      return page(
+        [...committed.values()].filter((entry) => entry.tenantId === tenantId),
+        query,
+      ).map(copy);
+    },
+
+    async subjectsByEmail(tenantId, emailHmacs) {
+      const found = new Set<string>();
+
+      for (const listed of directory) {
+        const [tenant, hmac, subjectId] = listed.split('\u0000') as [string, string, string];
+
+        if (tenant === tenantId && emailHmacs.includes(hmac)) found.add(subjectId);
+      }
+
+      return [...found].sort();
     },
 
     async scan(tenantId, scanOptions: ScanOptions) {
@@ -548,7 +576,17 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
       };
     },
 
-    keyStore: (kek) => memoryKeyStore(kek),
+    // One store per KEK, shared by every instance on this adapter, as a database's table is.
+    keyStore(kek) {
+      let store = keyStores.get(kek.id);
+
+      if (store === undefined) {
+        store = memoryKeyStore(kek);
+        keyStores.set(kek.id, store);
+      }
+
+      return store as KeyStore<MemoryTx>;
+    },
   };
 
   return adapter;

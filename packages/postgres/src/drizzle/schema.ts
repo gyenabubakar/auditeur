@@ -80,18 +80,38 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
         sql`(coalesce(${t.occurredAt}, ${t.recordedAt})) desc`,
         t.id.desc(),
       ),
-      index('auditeur_events_action').on(t.tenantId, t.action.op('text_pattern_ops')),
+      index('auditeur_events_action').on(
+        t.tenantId,
+        t.action.op('text_pattern_ops'),
+        sql`(coalesce(${t.occurredAt}, ${t.recordedAt})) desc`,
+        t.id.desc(),
+      ),
       index('auditeur_events_actor')
-        .on(t.tenantId, t.actorId)
+        .on(
+          t.tenantId,
+          t.actorId,
+          sql`(coalesce(${t.occurredAt}, ${t.recordedAt})) desc`,
+          t.id.desc(),
+        )
         .where(sql`${t.actorId} is not null`),
       index('auditeur_events_affected_user')
-        .on(t.tenantId, t.affectedUserId)
+        .on(
+          t.tenantId,
+          t.affectedUserId,
+          sql`(coalesce(${t.occurredAt}, ${t.recordedAt})) desc`,
+          t.id.desc(),
+        )
         .where(sql`${t.affectedUserId} is not null`),
       index('auditeur_events_target')
         .on(t.tenantId, t.targetType, t.targetId)
         .where(sql`${t.targetType} is not null`),
       index('auditeur_events_target_id')
-        .on(t.tenantId, t.targetId)
+        .on(
+          t.tenantId,
+          t.targetId,
+          sql`(coalesce(${t.occurredAt}, ${t.recordedAt})) desc`,
+          t.id.desc(),
+        )
         .where(sql`${t.targetId} is not null`),
       index('auditeur_events_request')
         .on(t.tenantId, t.requestId)

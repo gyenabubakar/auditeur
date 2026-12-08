@@ -176,8 +176,11 @@ marked `sensitive()` under the entry's own key. Fields marked `secret()` are mas
 - A `null` value is stored as `null`, not encrypted: there is nothing to hide.
 - The body hash covers the envelope, ciphertext included. Destroying the key makes the value
   unreadable and changes no hashed byte.
-- A reader shows a value whose key was destroyed as `null`. This is how an erased person's
+- A plain decode shows a value whose key was destroyed as `null`. This is how an erased person's
   `email` and `name` become `null`, while their `id` stays.
+- `query()` and `export()` show a value the reader may not see as `{ "$redacted": "pii" }`,
+  `{ "$redacted": "sensitive" }` or, when its key was destroyed, `{ "$redacted": "erased" }`.
+  `$redacted` exists only in what is read. It is never stored.
 
 ### 4.2 Masked secrets
 
@@ -248,6 +251,14 @@ Postgres, the column default is `date_trunc('milliseconds', clock_timestamp())`.
 - These categories are reserved for entries auditeur writes itself:
   - `audit_log.*`: reads, exports, holds, purges and erasures of the log
   - `data.*`: erasure records
+- Each read of the log writes one entry, as the reader, in the tenant read:
+  - `audit_log.viewed`, for `query()`, with `metadata` `{ filter, order, count }`. One entry per
+    reader, filter, order and 10 minutes: its `idempotencyKey` is made from those four.
+  - `audit_log.exported`, for `export()`, with `metadata` `{ filter, format, count, complete }`.
+    It is written also when the export stops early or fails; `complete` says which.
+  - `filter` is the filter as text. Each email in it is written as `email:` and the first 16
+    lowercase hex characters of HMAC-SHA-256, keyed with the tenant's `index` key, over the
+    UTF-8 of the email trimmed, in NFC and lowercased.
 
 ## 8. Test vectors
 

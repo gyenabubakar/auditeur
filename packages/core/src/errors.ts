@@ -27,6 +27,11 @@ export class AuditAdapterError extends AuditError {
   override name = 'AuditAdapterError';
 }
 
+/** `authorize` refused a read, or the read is for another tenant without `crossTenant`. */
+export class AuditPermissionError extends AuditError {
+  override name = 'AuditPermissionError';
+}
+
 /** auditeur or an event is set up wrongly, such as an event registered in two instances. */
 export class AuditConfigError extends AuditError {
   override name = 'AuditConfigError';

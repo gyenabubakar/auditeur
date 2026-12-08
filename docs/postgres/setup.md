@@ -47,16 +47,18 @@ When an Auditeur upgrade adds to the tables, `drizzle-kit generate` shows the ch
 other. Auditeur only ever adds: tables, columns with defaults, indexes. It never renames, drops
 or changes a column's type, so drizzle-kit never proposes dropping anything of Auditeur's.
 
-An upgrade can also add triggers. Write only the new ones with `--from`, the schema version your
-database is at (`npx auditeur health` says which), into a new custom migration:
+A later version can also add triggers. Write only the new ones with `--from`, the schema version
+your database is at (`npx auditeur health` says when it is behind), into a new custom migration:
 
 ```bash
-npx drizzle-kit generate --custom --name=auditeur-checkpoints-triggers
+npx drizzle-kit generate --custom --name=auditeur-triggers-upgrade
 ```
 
 ```bash
-npx auditeur generate --orm drizzle --from 1 --out drizzle/<the folder it made>/migration.sql
+npx auditeur generate --orm drizzle --from <your version> --out drizzle/<the folder it made>/migration.sql
 ```
+
+Version 1 is the only version so far, so there is nothing to upgrade yet.
 
 To keep the tables in a Postgres schema of their own, export what `auditeurTables` returns,
 `auditeurSchema` included, and give the adapter the same name:

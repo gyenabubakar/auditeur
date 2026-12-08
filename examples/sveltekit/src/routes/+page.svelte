@@ -57,24 +57,18 @@
   <table>
     <thead>
       <tr>
-        <th>Recorded</th>
-        <th>Action</th>
-        <th>Actor</th>
-        <th>Member</th>
+        <th>When</th>
+        <th>What happened</th>
         <th>Outcome</th>
-        <th>Changed</th>
         <th>Sequence</th>
       </tr>
     </thead>
     <tbody>
       {#each data.entries as entry (entry.id)}
         <tr>
-          <td>{entry.recordedAt}</td>
-          <td>{entry.action}</td>
-          <td>{entry.actorId}</td>
-          <td>{entry.targetId}</td>
+          <td>{entry.occurredAt}</td>
+          <td>{entry.description}</td>
           <td>{entry.outcome}</td>
-          <td>{entry.changedFields.join(', ')}</td>
           <td>{entry.sequence ?? 'not sealed yet'}</td>
         </tr>
       {/each}

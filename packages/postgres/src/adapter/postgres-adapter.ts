@@ -7,6 +7,7 @@ import { healthOf, schemaProblems } from './health.ts';
 import { insertEntries } from './insert.ts';
 import * as integrity from './integrity.ts';
 import { sqlKeyStore } from './key-store.ts';
+import { query, subjectsByEmail } from './query.ts';
 import { getById, pendingTenants, scan } from './read.ts';
 import { sealPending } from './seal.ts';
 import type { SqlKeyStoreOptions } from './key-store.ts';
@@ -80,6 +81,11 @@ export function postgresAdapter<Tx>(
     getById: (tenantId, id) => getById(ctx(driver.pool), tenantId, id),
 
     scan: (tenantId, scanOptions) => scan(ctx(driver.pool), tenantId, scanOptions),
+
+    query: async (tenantId, adapterQuery) => query(await checkedPool(), tenantId, adapterQuery),
+
+    subjectsByEmail: async (tenantId, emailHmacs) =>
+      subjectsByEmail(await checkedPool(), tenantId, emailHmacs),
 
     async seal(tenantId, sealOptions) {
       await ready();

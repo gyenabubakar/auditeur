@@ -7,6 +7,8 @@ export interface EventRunner {
   log(event: EventHandle, input: unknown): Promise<AuditEntry>;
   deny(event: EventHandle, input: unknown): Promise<AuditEntry>;
   stage(event: EventHandle, input: unknown): Promise<StagedEntry>;
+  /** A query for this event's entries only. */
+  query(event: EventHandle, input: unknown): Promise<unknown>;
 }
 
 interface Binding {

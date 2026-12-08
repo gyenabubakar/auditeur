@@ -118,3 +118,29 @@ const audit = auditeur({
 void audit.log(MemberRoleUpdated, base);
 // @ts-expect-error a plain object is not a MemoryTx
 void audit.log(MemberRoleUpdated, { ...base, tx: {} });
+
+// describe() never sees a secret() field: using one does not compile.
+defineEvent('webhook.updated', {
+  changes: z.object({ url: z.string(), name: z.string() }),
+  metadata: z.object({ token: z.string(), note: z.string() }),
+  privacy: { 'changes.url': secret(), 'metadata.token': secret() },
+  describe: {
+    en: (e) => {
+      expectTypeOf(e.changes?.after?.name).toEqualTypeOf<string | undefined>();
+      expectTypeOf(e.metadata.note).toEqualTypeOf<string>();
+      // @ts-expect-error `url` is a secret
+      void e.changes?.after?.url;
+      // @ts-expect-error `token` is a secret
+      void e.metadata.token;
+
+      return [];
+    },
+  },
+});
+
+// Event.query() types the changes of that event.
+const page = await MemberRoleUpdated.query({ filter: 'outcome:allowed' });
+
+expectTypeOf(page.entries[0]!.changes!.after!.role).toEqualTypeOf<
+  'viewer' | 'editor' | 'admin' | undefined
+>();

@@ -32,6 +32,42 @@ Run it yourself:
 pnpm db:up && pnpm build && node packages/postgres/bench/run.ts
 ```
 
+## Querying
+
+`audit.query()` pages on a table of 10 000 000 entries, the tenant asked holding 5 000 000 of
+them over two years, 50 entries a page, 200 runs each (same Mac, Postgres 18):
+
+| Query                                         | p50    | p95    |
+| --------------------------------------------- | ------ | ------ |
+| `created:` a month, and one `action:`         | 0.6 ms | 3.4 ms |
+| `created:` a month, and an `action:` category | 0.9 ms | 2.3 ms |
+| `actor:` one actor                            | 1.5 ms | 6.7 ms |
+| `outcome:denied`, and `created:` a month      | 0.6 ms | 1.0 ms |
+| no filter, newest first                       | 0.9 ms | 2.8 ms |
+
+Each search key has an index together with the time, so "this action, newest first" reads only
+the rows it returns, however rare the action. The figures are the database's part; decrypting
+and describing each entry adds the app's part.
+
+The test servers in `compose.yaml` keep their data in memory, too little for 10 million entries,
+so this one needs a Postgres with its data on disk (about 9 GB):
+
+```bash
+docker run -d --name auditeur-bench-pg -p 54400:5432 -v auditeur-bench-data:/var/lib/postgresql \
+  -e POSTGRES_USER=auditeur -e POSTGRES_PASSWORD=auditeur -e POSTGRES_DB=auditeur postgres:18
+```
+
+```bash
+pnpm build && node packages/postgres/bench/query.ts
+```
+
+`BENCH_URL` points it at another database, and `BENCH_ENTRIES` changes the size. Remove the
+container and its volume when done:
+
+```bash
+docker rm -f auditeur-bench-pg && docker volume rm auditeur-bench-data
+```
+
 ## Verifying
 
 `verify()` on one tenant with 1 000 000 entries and a signed checkpoint every 1 000, on the same

@@ -6,10 +6,11 @@ import { memoryKeyStore } from '~/memory/key-store.ts';
 import { sealHash } from '~/seal-hash.ts';
 import type { DatabaseAdapter, KeySet, KeyStore, Tamper } from '~/adapter.ts';
 import { describeIntegrity } from './integrity.ts';
+import { describeQueries } from './queries.ts';
 import { row } from './rows.ts';
 
 /** The version of the suite. An adapter states which version it passes. */
-export const CONFORMANCE_VERSION = 3;
+export const CONFORMANCE_VERSION = 4;
 
 export interface ConformanceHarness<Tx> {
   adapter: DatabaseAdapter<Tx>;
@@ -511,5 +512,6 @@ export function describeAdapterConformance<Tx>(name: string, factory: HarnessFac
       }));
 
     describeIntegrity(withHarness);
+    describeQueries(withHarness, (adapter) => keyStoreOf(adapter) as Promise<KeyStore<unknown>>);
   });
 }

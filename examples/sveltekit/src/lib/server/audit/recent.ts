@@ -1,44 +1,30 @@
-import { auditeurEvents, auditeurSeals } from '@auditeur/postgres/drizzle/schema';
-import { and, desc, eq } from 'drizzle-orm';
-import { db } from '#lib/server/db/db.ts';
+import { toText } from 'auditeur';
+import { audit } from './audit.ts';
 
 export interface RecentEntry {
   id: string;
-  action: string;
-  actorId: string | null;
-  targetId: string | null;
+  occurredAt: string;
+  description: string;
   outcome: string;
-  changedFields: string[];
-  recordedAt: string;
   /** `null` until the sealer links the entry into the tenant's hash chain. */
   sequence: number | null;
 }
 
 /**
- * The newest entries, from the search columns only: those hold ids, never personal data.
- * Reading and decrypting whole entries is a later part of Auditeur.
+ * The newest member changes, read through Auditeur: decrypted, described, and logged as an
+ * `audit_log.viewed` entry (once per 10 minutes for the same reader and filter).
  */
-export function recentEntries(tenantId: string): Promise<RecentEntry[]> {
-  return db
-    .select({
-      id: auditeurEvents.id,
-      action: auditeurEvents.action,
-      actorId: auditeurEvents.actorId,
-      targetId: auditeurEvents.targetId,
-      outcome: auditeurEvents.outcome,
-      changedFields: auditeurEvents.changedFields,
-      recordedAt: auditeurEvents.recordedAt,
-      sequence: auditeurSeals.sequence,
-    })
-    .from(auditeurEvents)
-    .leftJoin(
-      auditeurSeals,
-      and(
-        eq(auditeurSeals.tenantId, auditeurEvents.tenantId),
-        eq(auditeurSeals.eventId, auditeurEvents.id),
-      ),
-    )
-    .where(eq(auditeurEvents.tenantId, tenantId))
-    .orderBy(desc(auditeurEvents.recordedAt), desc(auditeurEvents.id))
-    .limit(20);
+export async function recentEntries(tenantId: string): Promise<RecentEntry[]> {
+  const page = await audit.context.run(
+    { tenantId, actor: { type: 'system', name: 'members page' } },
+    () => audit.query({ filter: 'action:member.*', limit: 20 }),
+  );
+
+  return page.entries.map((entry) => ({
+    id: entry.id,
+    occurredAt: entry.occurredAt,
+    description: toText(entry.description),
+    outcome: entry.outcome,
+    sequence: entry.seal?.sequence ?? null,
+  }));
 }

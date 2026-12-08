@@ -1,9 +1,11 @@
 import { AuditConfigError } from '~/errors.ts';
+import type { JsonObject } from '~/canonicalize.ts';
+import type { AuditEntryView, ChangesView, Description } from '~/query/view.ts';
 import type { AnySchema, SchemaInput, SchemaOutput } from '~/schema.ts';
-import type { EventSource } from '~/types.ts';
+import type { Changes, EventSource } from '~/types.ts';
 import { boundInstance } from './registry.ts';
 import type { AffectedUserMode } from './inputs.ts';
-import type { PrivacyMarker } from './markers.ts';
+import type { PrivacyMarker, SecretMarker } from './markers.ts';
 import type { PrivacyPath } from './paths.ts';
 import type { AuditEvent, EventOptionsRuntime } from './types.ts';
 
@@ -13,6 +15,38 @@ type OutputOf<S> = S extends AnySchema ? SchemaOutput<S> : never;
 type PrivacyMap<P extends string> = [P] extends [never]
   ? Record<string, never>
   : { [K in P]?: PrivacyMarker };
+
+/** The top-level fields under `root` that a `secret()` marker covers, in whole or in part. */
+type SecretFields<P, Root extends string> = {
+  [K in keyof P & string]-?: P[K] extends SecretMarker
+    ? K extends `${Root}.${infer Rest}`
+      ? Rest extends `${infer Head}.${string}`
+        ? Head
+        : Rest
+      : never
+    : never;
+}[keyof P & string];
+
+type WithoutSecrets<T, Fields extends string> = [T] extends [never]
+  ? never
+  : T extends object
+    ? Omit<T, Fields>
+    : T;
+
+/**
+ * What `describe` receives: the read view, with every `secret()` field left out of `changes`
+ * and `metadata`, so using one is a compile error.
+ */
+export type DescribeInput<C, M, P> = AuditEntryView<
+  [C] extends [never] ? null : ChangesView<WithoutSecrets<C, SecretFields<P, 'changes'>>> | null,
+  [M] extends [never] ? JsonObject : WithoutSecrets<M, SecretFields<P, 'metadata'>>
+>;
+
+/** What an upcast gets and returns: the parts of an entry whose shape changes by version. */
+export interface UpcastPayload {
+  changes: Changes | null;
+  metadata: JsonObject;
+}
 
 export interface EventOptions<
   C extends AnySchema | undefined,
@@ -41,6 +75,11 @@ export interface EventOptions<
   tier?: string;
   /** For events with no surrounding write, such as a failed login: `tx` becomes optional. */
   standalone?: A;
+  /**
+   * Turns entries of an older version into the current shape when they are read. One function
+   * per old version, from it to the next: `{ 1: (v1) => v2 }`. Stored entries never change.
+   */
+  upcast?: Record<number, (old: UpcastPayload) => UpcastPayload>;
 }
 
 const ACTION_PATTERN = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
@@ -62,6 +101,28 @@ const PRESENT_TENSE = new Set([
   'view',
 ]);
 
+/**
+ * One of auditeur's own events (`audit_log.*`, `data.*`), which apps cannot define. Only an
+ * instance writes them, through its own write path, so `Event.log()` is refused.
+ */
+export function defineInternalEvent(
+  action: string,
+  options: Parameters<typeof runtimeOptions>[1],
+): AuditEvent {
+  function refuse(): never {
+    throw new AuditConfigError(`${action} is written by auditeur itself`);
+  }
+
+  return {
+    action,
+    options: runtimeOptions(action, options),
+    log: async () => refuse(),
+    deny: async () => refuse(),
+    stage: async () => refuse(),
+    query: async () => refuse(),
+  } as AuditEvent;
+}
+
 /** Defines an audit event once, with its schemas and privacy markers. */
 export function defineEvent<
   const Action extends string,
@@ -71,9 +132,19 @@ export function defineEvent<
   U extends AffectedUserMode = 'none',
   S extends EventSource = 'internal',
   A extends boolean = false,
+  const P extends PrivacyMap<PrivacyPath<OutputOf<C>, OutputOf<M>>> = Record<never, never>,
 >(
   action: Action,
-  options: EventOptions<C, M, T, U, S, A> = {},
+  options: EventOptions<C, M, T, U, S, A> & {
+    privacy?: P;
+    /**
+     * A sentence per locale, rendered when the entry is read, never stored. Build it with
+     * the `d` tag, so the actor and target stay parts a UI can link.
+     */
+    describe?: Partial<
+      Record<string, (entry: DescribeInput<OutputOf<C>, OutputOf<M>, P>) => Description>
+    >;
+  } = {},
 ): AuditEvent<{
   action: Action;
   changes: OutputOf<C>;
@@ -86,13 +157,14 @@ export function defineEvent<
 }> {
   checkAction(action);
 
-  const runtime = runtimeOptions(action, options);
+  const runtime = runtimeOptions(action, options as Parameters<typeof runtimeOptions>[1]);
   const event: AuditEvent = {
     action,
     options: runtime,
     log: async (input) => boundInstance(event).log(event, input),
     deny: async (input) => boundInstance(event).deny(event, input),
     stage: async (input) => boundInstance(event).stage(event, input),
+    query: async (input) => boundInstance(event).query(event, input) as never,
   };
 
   return event as never;
@@ -143,7 +215,29 @@ function runtimeOptions(
     throw new AuditConfigError(`${action}: targetIsPerson needs a target`);
   }
 
+  const upcast = options.upcast ?? {};
+
+  for (const [from, step] of Object.entries(upcast)) {
+    const old = Number(from);
+
+    if (!Number.isSafeInteger(old) || old < 1 || old >= version || typeof step !== 'function') {
+      throw new AuditConfigError(
+        `${action}: upcast keys are older versions (1 to ${version - 1}), each with a function`,
+      );
+    }
+  }
+
+  const describe = (options as { describe?: Record<string, unknown> }).describe ?? {};
+
+  for (const [locale, render] of Object.entries(describe)) {
+    if (typeof render !== 'function') {
+      throw new AuditConfigError(`${action}: describe.${locale} must be a function`);
+    }
+  }
+
   return {
+    upcast,
+    describe: describe as EventOptionsRuntime['describe'],
     version,
     source: options.source ?? 'internal',
     target: options.target,

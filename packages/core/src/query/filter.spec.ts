@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import { AuditValidationError } from '~/errors.ts';
+import { filter, formatFilter, normalizeFilter, parseFilter } from './filter.ts';
+
+describe('the filter language', () => {
+  it('reads keys, ORs values of one key, and keeps quoted values whole', () => {
+    expect(
+      parseFilter(
+        'action:member.removed action:api_key.revoked outcome:denied actor:"CI deploy key" sealed:true',
+      ),
+    ).toEqual({
+      action: ['member.removed', 'api_key.revoked'],
+      outcome: ['denied'],
+      actor: ['CI deploy key'],
+      sealed: true,
+    });
+  });
+
+  it('turns created: into UTC ranges: a month, a day, a range, and comparisons', () => {
+    expect(parseFilter('created:2026-03').created).toEqual([
+      { gte: '2026-03-01T00:00:00.000Z', lt: '2026-04-01T00:00:00.000Z' },
+    ]);
+    expect(parseFilter('created:2026-12-31').created).toEqual([
+      { gte: '2026-12-31T00:00:00.000Z', lt: '2027-01-01T00:00:00.000Z' },
+    ]);
+    expect(parseFilter('created:2026-03-01..2026-03-15').created).toEqual([
+      { gte: '2026-03-01T00:00:00.000Z', lt: '2026-03-16T00:00:00.000Z' },
+    ]);
+    expect(parseFilter('created:>=2026-03 created:<2026').created).toEqual([
+      { gte: '2026-03-01T00:00:00.000Z' },
+      { lt: '2026-01-01T00:00:00.000Z' },
+    ]);
+  });
+
+  it('refuses free text, unknown keys and bad values, naming what is allowed', () => {
+    expect(() => parseFilter('jane')).toThrow(/no free-text search.*actor:, actor_type:/);
+    expect(() => parseFilter('who:jane')).toThrow(/Unknown filter key "who:"/);
+    expect(() => parseFilter('outcome:maybe')).toThrow(/allowed or denied/);
+    expect(() => parseFilter('created:2026-02-30')).toThrow(AuditValidationError);
+    expect(() => parseFilter('created:2026-03..2026-02')).toThrow(/is not before/);
+
+    expect(() => parseFilter('actor:"open')).toThrow(/not closed/);
+    expect(() => parseFilter('country:gh')).toThrow(/two capital letters/);
+  });
+
+  it('takes times only in RFC 3339 with a zone, and no control characters', () => {
+    expect(parseFilter('created:2026-03-01T10:00:00Z').created).toEqual([
+      { gte: '2026-03-01T10:00:00.000Z', lt: '2026-03-01T10:00:00.001Z' },
+    ]);
+    // Read in the server's own zone, these would mean different times on different servers.
+    expect(() => parseFilter('created:2026-3')).toThrow(AuditValidationError);
+    expect(() => parseFilter('created:12')).toThrow(AuditValidationError);
+    expect(() => parseFilter('created:2026-03-01T10:00:00')).toThrow(AuditValidationError);
+    expect(() => normalizeFilter({ created: { gte: 'March 1' } })).toThrow(/RFC 3339/);
+    expect(() => parseFilter('actor:"x\n=HYPERLINK(1)"')).toThrow(/control characters/);
+  });
+
+  it('builds the same AST from a string, the builder and a plain object', () => {
+    const fromText = parseFilter('action:member.* outcome:denied created:2026-03');
+    const fromBuilder = filter().action('member.*').outcome('denied').created('2026-03').ast;
+    const fromObject = normalizeFilter({
+      action: 'member.*',
+      outcome: ['denied'],
+      created: { gte: '2026-03-01', lt: '2026-04-01' },
+    });
+
+    expect(fromBuilder).toEqual(fromText);
+    expect(fromObject).toEqual(fromText);
+  });
+
+  it('formats an AST back to text that parses to the same AST', () => {
+    const ast = parseFilter(
+      'actor:"Ada \\"the\\" admin" action:member.* created:2026-03-01..2026-03-15 created:>=2026-06 sealed:false',
+    );
+
+    expect(parseFilter(formatFilter(ast))).toEqual(ast);
+    expect(ast.actor).toEqual(['Ada "the" admin']);
+  });
+});

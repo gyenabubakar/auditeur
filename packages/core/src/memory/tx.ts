@@ -1,11 +1,13 @@
 import { AuditAdapterError } from '~/errors.ts';
-import type { StoredEntry } from '~/adapter.ts';
+import type { DirectoryEntry, StoredEntry } from '~/adapter.ts';
 
 /** A transaction of the memory adapter. Get one from `adapter.transaction()`. */
 export class MemoryTx {
   state: 'open' | 'committed' | 'rolled back' = 'open';
   readonly rows: StoredEntry[] = [];
   readonly reserved: string[] = [];
+  /** Each new row's directory entries, by entry key: stored if the row commits. */
+  readonly directories = new Map<string, readonly DirectoryEntry[]>();
   /** Tenants whose chain head this transaction holds, as an inline writer does in Postgres. */
   readonly heldTenants = new Set<string>();
   /** Releases the held chain heads. Run when the transaction ends, either way. */

@@ -29,15 +29,17 @@ create {{unique}}index auditeur_events_id on {{events}} (tenant_id, id);
 --> statement-breakpoint
 create index auditeur_events_time on {{events}} (tenant_id, (coalesce(occurred_at, recorded_at)) desc, id desc);
 --> statement-breakpoint
-create index auditeur_events_action on {{events}} (tenant_id, action text_pattern_ops);
+-- Each search key with the time, so "this action (or actor, user, target), newest first" reads
+-- only the rows it returns, however rare the value.
+create index auditeur_events_action on {{events}} (tenant_id, action text_pattern_ops, (coalesce(occurred_at, recorded_at)) desc, id desc);
 --> statement-breakpoint
-create index auditeur_events_actor on {{events}} (tenant_id, actor_id) where actor_id is not null;
+create index auditeur_events_actor on {{events}} (tenant_id, actor_id, (coalesce(occurred_at, recorded_at)) desc, id desc) where actor_id is not null;
 --> statement-breakpoint
-create index auditeur_events_affected_user on {{events}} (tenant_id, affected_user_id) where affected_user_id is not null;
+create index auditeur_events_affected_user on {{events}} (tenant_id, affected_user_id, (coalesce(occurred_at, recorded_at)) desc, id desc) where affected_user_id is not null;
 --> statement-breakpoint
 create index auditeur_events_target on {{events}} (tenant_id, target_type, target_id) where target_type is not null;
 --> statement-breakpoint
-create index auditeur_events_target_id on {{events}} (tenant_id, target_id) where target_id is not null;
+create index auditeur_events_target_id on {{events}} (tenant_id, target_id, (coalesce(occurred_at, recorded_at)) desc, id desc) where target_id is not null;
 --> statement-breakpoint
 create index auditeur_events_request on {{events}} (tenant_id, request_id) where request_id is not null;
 --> statement-breakpoint
@@ -136,5 +138,30 @@ create table {{meta}} (
   key   text not null,
   value text not null,
   constraint auditeur_meta_pkey primary key (key)
+);
+--> statement-breakpoint
+
+-- Signed statements that a tenant's chain had head_hash at sequence. Insert-only.
+create table {{checkpoints}} (
+  tenant_id  text        not null,
+  sequence   bigint      not null,
+  head_hash  bytea       not null,
+  created_at timestamptz not null,
+  key_id     text        not null,
+  signature  bytea       not null,
+  constraint auditeur_checkpoints_pkey primary key (tenant_id, sequence)
+);
+--> statement-breakpoint
+create index auditeur_checkpoints_created on {{checkpoints}} (created_at, tenant_id, sequence);
+--> statement-breakpoint
+
+-- Which anchor holds a copy of which checkpoint. Insert-only.
+create table {{receipts}} (
+  anchor       text        not null,
+  tenant_id    text        not null,
+  sequence     bigint      not null,
+  receipt      text,
+  published_at timestamptz not null default date_trunc('milliseconds', clock_timestamp()),
+  constraint auditeur_anchor_receipts_pkey primary key (anchor, tenant_id, sequence)
 );
 --> statement-breakpoint

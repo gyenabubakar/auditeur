@@ -13,7 +13,7 @@
     "packages/core": {
       // Only tsc checks the type tests: `src/**/*.test-d.ts`, and `type-tests/`, its own project.
       // The CLI entry is built under another name, so list it.
-      "entry": ["src/**/*.test-d.ts", "type-tests/*.ts", "src/cli/main.ts", "src/cli/index.ts"],
+      "entry": ["src/**/*.test-d.ts", "type-tests/*.ts", "src/cli/main.ts"],
       // `cloudflare:workers` is a workerd built-in, which only the Workers specs import.
       "ignoreDependencies": ["cloudflare"],
       "project": ["src/**/*.ts", "type-tests/*.ts"],

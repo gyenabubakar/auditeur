@@ -51,6 +51,21 @@ join {{idempotency}} k
 join json_to_recordset($1::json) as x(tenant_id text, idempotency_key text)
   on x.tenant_id = k.tenant_id and x.idempotency_key = k.idempotency_key
 
+-- name: query
+-- One page of a filtered query. $1: tenant, $2: limit. `where` and `order` are built from the
+-- filter, with every value passed as a parameter from $3 on.
+{{entry}}
+where e.tenant_id = $1{{where}}
+order by {{order}}
+limit $2::int
+
+-- name: subjects_by_email
+-- $1: tenant, $2: the email HMACs as a JSON list of hex strings.
+select distinct subject_id from {{subjects}}
+where tenant_id = $1
+  and email_hmac = any(array(select decode(jsonb_array_elements_text($2::jsonb), 'hex')))
+order by subject_id
+
 -- name: pending_tenants
 -- Tenants with unsealed entries, the longest waiting first. $1: limit.
 select tenant_id from {{pending}}

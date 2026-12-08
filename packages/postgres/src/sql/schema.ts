@@ -1,7 +1,5 @@
 import extras0001 from './files/0001-extras.sql?raw';
 import tables0001 from './files/0001-tables.sql?raw';
-import extras0002 from './files/0002-extras.sql?raw';
-import tables0002 from './files/0002-tables.sql?raw';
 import partitions from './files/partitions.sql?raw';
 import rolesInline from './files/roles-inline.sql?raw';
 import roles from './files/roles.sql?raw';
@@ -9,7 +7,7 @@ import { placeholders, render } from './render.ts';
 import type { Names, TableKey } from './names.ts';
 
 /** The schema version this package writes and expects. Bumped by every migration. */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 1;
 
 export interface Column {
   name: string;
@@ -145,12 +143,6 @@ export const MIGRATIONS: readonly Migration[] = [
         ...placeholders(names),
         partitions: options.partition === 'monthly' ? render(partitions, placeholders(names)) : '',
       }),
-  },
-  {
-    version: 2,
-    name: 'checkpoints',
-    tables: (names) => render(tables0002, placeholders(names)),
-    extras: (names) => render(extras0002, placeholders(names)),
   },
 ];
 

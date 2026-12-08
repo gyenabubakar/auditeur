@@ -10,8 +10,8 @@ Where to look:
 - `src/lib/server/members.ts`: the service layer. The role change and its entry commit together.
 - `src/lib/server/audit/`: the events, the instance, and a list of recent entries.
 - `src/lib/server/db/schema.ts`: the app's tables, with Auditeur's re-exported for drizzle-kit.
-- `drizzle/`: the migrations. `*_auditeur-triggers` and `*_auditeur-checkpoints-triggers` were
-  written by `auditeur generate --orm drizzle`.
+- `drizzle/`: the migrations. `*_auditeur-triggers` was written by
+  `auditeur generate --orm drizzle`.
 - `compose.yaml`: the `sealer` service runs `auditeur seal --watch` with the signing key.
 
 ## Run it
