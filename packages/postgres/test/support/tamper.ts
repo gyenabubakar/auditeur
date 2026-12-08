@@ -15,6 +15,7 @@ const COLUMN: Record<keyof IndexColumns, string> = {
   country: 'country',
   occurredAt: 'occurred_at',
   idempotencyKey: 'idempotency_key',
+  tier: 'tier',
 };
 
 function base64(signature: string): string {
@@ -87,6 +88,22 @@ export function pgTamper(admin: pg.Pool, n: Names): Tamper {
           checkpoint.createdAt,
           checkpoint.keyId,
           base64(checkpoint.signature),
+        ],
+      ),
+    insertPurgeRecord: (record) =>
+      run(
+        `insert into ${n.purges} (tenant_id, purge_id, tier, before, ranges, count, created_at, key_id, signature)
+         values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, decode($9, 'base64'))`,
+        [
+          record.tenantId,
+          record.purgeId,
+          record.tier,
+          record.before,
+          JSON.stringify(record.ranges),
+          record.count,
+          record.createdAt,
+          record.keyId,
+          base64(record.signature),
         ],
       ),
   };

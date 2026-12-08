@@ -15,9 +15,19 @@ export interface Names {
   meta: string;
   checkpoints: string;
   receipts: string;
+  holds: string;
+  purges: string;
+  erasures: string;
+  certificates: string;
+  purgeSteps: string;
   refuseChange: string;
   refuseDuplicate: string;
   createPartitions: string;
+  refuseHoldChange: string;
+  purge: string;
+  dropPurged: string;
+  purgeCleanup: string;
+  purgeRanges: string;
 }
 
 export const TABLES = {
@@ -32,6 +42,11 @@ export const TABLES = {
   meta: 'auditeur_meta',
   checkpoints: 'auditeur_checkpoints',
   receipts: 'auditeur_anchor_receipts',
+  holds: 'auditeur_holds',
+  purges: 'auditeur_purges',
+  purgeSteps: 'auditeur_purge_steps',
+  erasures: 'auditeur_erasures',
+  certificates: 'auditeur_certificates',
 } as const;
 
 export type TableKey = keyof typeof TABLES;
@@ -66,8 +81,18 @@ export function namesFor(schema: string | null = null): Names {
     meta: qualify(TABLES.meta),
     checkpoints: qualify(TABLES.checkpoints),
     receipts: qualify(TABLES.receipts),
+    holds: qualify(TABLES.holds),
+    purges: qualify(TABLES.purges),
+    erasures: qualify(TABLES.erasures),
+    certificates: qualify(TABLES.certificates),
+    purgeSteps: qualify(TABLES.purgeSteps),
     refuseChange: qualify('auditeur_refuse_change'),
     refuseDuplicate: qualify('auditeur_refuse_duplicate'),
     createPartitions: qualify('auditeur_create_partitions'),
+    refuseHoldChange: qualify('auditeur_refuse_hold_change'),
+    purge: qualify('auditeur_purge'),
+    dropPurged: qualify('auditeur_drop_purged'),
+    purgeCleanup: qualify('auditeur_purge_cleanup'),
+    purgeRanges: qualify('auditeur_purge_ranges'),
   };
 }

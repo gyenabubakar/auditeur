@@ -20,7 +20,8 @@
       ["request_id", "text", false],
       ["country", "character(2)", false],
       ["occurred_at", "timestamp with time zone", false],
-      ["idempotency_key", "text", false]
+      ["idempotency_key", "text", false],
+      ["tier", "text", false]
     ],
     "auditeur_pending": [
       ["tenant_id", "text", true],
@@ -45,6 +46,7 @@
       ["kid", "text", true],
       ["scope", "text", true],
       ["subject_id", "text", false],
+      ["event_id", "text", false],
       ["kek_id", "text", true],
       ["wrapped", "bytea", false],
       ["created_at", "timestamp with time zone", true],
@@ -85,6 +87,50 @@
       ["sequence", "bigint", true],
       ["receipt", "text", false],
       ["published_at", "timestamp with time zone", true]
+    ],
+    "auditeur_holds": [
+      ["tenant_id", "text", true],
+      ["hold_id", "text", true],
+      ["subject_id", "text", false],
+      ["filter", "jsonb", false],
+      ["reason", "text", true],
+      ["placed_by", "text", true],
+      ["placed_at", "timestamp with time zone", true],
+      ["released_by", "text", false],
+      ["released_at", "timestamp with time zone", false]
+    ],
+    "auditeur_purges": [
+      ["tenant_id", "text", true],
+      ["purge_id", "text", true],
+      ["tier", "text", true],
+      ["before", "timestamp with time zone", true],
+      ["ranges", "jsonb", true],
+      ["count", "bigint", true],
+      ["created_at", "timestamp with time zone", true],
+      ["key_id", "text", true],
+      ["signature", "bytea", true]
+    ],
+    "auditeur_erasures": [
+      ["tenant_id", "text", true],
+      ["event_id", "text", true],
+      ["subject_id", "text", true],
+      ["request_ref", "text", false],
+      ["kids_destroyed", "jsonb", true],
+      ["entries_affected", "bigint", true],
+      ["erased_at", "timestamp with time zone", true]
+    ],
+    "auditeur_purge_steps": [
+      ["tenant_id", "text", true],
+      ["purge_id", "text", true],
+      ["step", "text", true],
+      ["done_at", "timestamp with time zone", true]
+    ],
+    "auditeur_certificates": [
+      ["tenant_id", "text", true],
+      ["event_id", "text", true],
+      ["payload", "text", true],
+      ["key_id", "text", true],
+      ["signature", "bytea", true]
     ]
   }
 }

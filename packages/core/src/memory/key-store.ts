@@ -6,11 +6,12 @@ import { MemoryTx, waitFor } from './tx.ts';
 
 type KeyScope = 'subject' | 'entry' | TenantKeyScope;
 
-/** A key a tenant has one of per name: per subject, or per scope for tenant keys. */
-interface NamedKey {
+/** Which key: a tenant's key of a scope, a subject's key, or an entry's own key. */
+interface KeyOwner {
   tenantId: string;
   scope: KeyScope;
-  name: string;
+  /** The subject id, the entry id, or `''` for a tenant key. */
+  owner: string;
 }
 
 interface NamedEntry {
@@ -19,13 +20,19 @@ interface NamedEntry {
   tx: MemoryTx | null;
 }
 
-interface StoredKey {
-  tenantId: string;
+interface StoredKey extends KeyOwner {
   kid: string;
-  scope: KeyScope;
   kekId: string;
   /** `null` once destroyed. */
   wrapped: Uint8Array<ArrayBuffer> | null;
+}
+
+/** What the memory adapter's erase, redact and purge do to the keys, in their transaction. */
+export interface MemoryKeyStore extends KeyStore<unknown> {
+  /** Destroys the live keys that `test` picks. Returns their kids. */
+  destroyWhere(tenantId: string, test: (key: KeyOwner) => boolean): string[];
+  /** Removes the keys that `test` picks, destroyed or not. */
+  deleteWhere(tenantId: string, test: (key: KeyOwner) => boolean): void;
 }
 
 const KID_PREFIX: Record<KeyScope, string> = {
@@ -39,17 +46,17 @@ const KID_PREFIX: Record<KeyScope, string> = {
  * Keeps data keys in memory, wrapped with the KEK, as a database store would. A key created
  * in a memory adapter transaction is dropped if that transaction rolls back.
  */
-export function memoryKeyStore(kek: KeyEncryptionKey): KeyStore<unknown> {
+export function memoryKeyStore(kek: KeyEncryptionKey): MemoryKeyStore {
   const keys = new Map<string, StoredKey>();
   const named = new Map<string, NamedEntry>();
   const unwrapped = new Map<string, Promise<DataKey | null>>();
 
-  async function create(tx: unknown, tenantId: string, scope: KeyScope): Promise<DataKey> {
-    const kid = `${KID_PREFIX[scope]}_${ulid()}`;
-    const created = await createDataKey(kek, kindOf(scope));
-    const id = storeKey(tenantId, kid);
+  async function create(tx: unknown, owner: KeyOwner): Promise<DataKey> {
+    const kid = `${KID_PREFIX[owner.scope]}_${ulid()}`;
+    const created = await createDataKey(kek, kindOf(owner.scope));
+    const id = storeKey(owner.tenantId, kid);
 
-    keys.set(id, { tenantId, kid, scope, kekId: kek.id, wrapped: created.wrapped });
+    keys.set(id, { ...owner, kid, kekId: kek.id, wrapped: created.wrapped });
 
     if (tx instanceof MemoryTx) {
       tx.onRollback.push(() => {
@@ -61,8 +68,8 @@ export function memoryKeyStore(kek: KeyEncryptionKey): KeyStore<unknown> {
     return { kid, key: created.key };
   }
 
-  async function getOrCreate(tx: unknown, wanted: NamedKey): Promise<DataKey> {
-    const id = `${wanted.tenantId}\u0000${wanted.scope}\u0000${wanted.name}`;
+  async function getOrCreate(tx: unknown, wanted: KeyOwner): Promise<DataKey> {
+    const id = namedKey(wanted);
     const own = tx instanceof MemoryTx ? tx : null;
 
     for (;;) {
@@ -77,7 +84,7 @@ export function memoryKeyStore(kek: KeyEncryptionKey): KeyStore<unknown> {
       await waitFor(own, [found.tx], found.tx.finished);
     }
 
-    const fresh: NamedEntry = { key: create(own, wanted.tenantId, wanted.scope), tx: own };
+    const fresh: NamedEntry = { key: create(own, wanted), tx: own };
 
     named.set(id, fresh);
     fresh.key.catch(() => named.delete(id));
@@ -89,6 +96,17 @@ export function memoryKeyStore(kek: KeyEncryptionKey): KeyStore<unknown> {
     return fresh.key;
   }
 
+  /** Stops handing out a live key: the next entry gets a new one. */
+  function forget(id: string, stored: StoredKey): void {
+    unwrapped.delete(id);
+
+    if (stored.wrapped !== null && stored.scope !== 'entry') named.delete(namedKey(stored));
+  }
+
+  function pick(tenantId: string, test: (key: KeyOwner) => boolean): [string, StoredKey][] {
+    return [...keys].filter((pair) => pair[1].tenantId === tenantId && test(pair[1]));
+  }
+
   return {
     async keysFor(tx, tenantId, request): Promise<KeySet> {
       const subjects = await Promise.all(
@@ -96,20 +114,22 @@ export function memoryKeyStore(kek: KeyEncryptionKey): KeyStore<unknown> {
           async (subject) =>
             [
               subject,
-              await getOrCreate(tx, { tenantId, scope: 'subject', name: subject }),
+              await getOrCreate(tx, { tenantId, scope: 'subject', owner: subject }),
             ] as const,
         ),
       );
       const tenant = await Promise.all(
         request.tenant.map(
-          async (scope) => [scope, await getOrCreate(tx, { tenantId, scope, name: '' })] as const,
+          async (scope) => [scope, await getOrCreate(tx, { tenantId, scope, owner: '' })] as const,
         ),
       );
 
       return {
         subjects: new Map(subjects),
         tenant: new Map(tenant),
-        entry: request.entry ? await create(tx, tenantId, 'entry') : null,
+        entry: request.entry
+          ? await create(tx, { tenantId, scope: 'entry', owner: request.entryId ?? '' })
+          : null,
       };
     },
 
@@ -127,17 +147,40 @@ export function memoryKeyStore(kek: KeyEncryptionKey): KeyStore<unknown> {
 
     async destroy(tenantId, kids) {
       for (const kid of kids) {
-        const stored = keys.get(storeKey(tenantId, kid));
+        const id = storeKey(tenantId, kid);
+        const stored = keys.get(id);
 
-        if (stored !== undefined) stored.wrapped = null;
+        if (stored === undefined || stored.wrapped === null) continue;
 
-        unwrapped.delete(storeKey(tenantId, kid));
+        forget(id, stored);
+        stored.wrapped = null;
+      }
+    },
+
+    async subjectKids(tenantId, subjectId) {
+      return pick(tenantId, (key) => key.scope === 'subject' && key.owner === subjectId).map(
+        (pair) => pair[1].kid,
+      );
+    },
+
+    destroyWhere(tenantId, test) {
+      const destroyed: string[] = [];
+
+      for (const [id, stored] of pick(tenantId, test)) {
+        if (stored.wrapped === null) continue;
+
+        forget(id, stored);
+        stored.wrapped = null;
+        destroyed.push(stored.kid);
       }
 
-      for (const [id, entry] of named) {
-        if (id.startsWith(`${tenantId}\u0000`) && kids.includes((await entry.key).kid)) {
-          named.delete(id);
-        }
+      return destroyed;
+    },
+
+    deleteWhere(tenantId, test) {
+      for (const [id, stored] of pick(tenantId, test)) {
+        forget(id, stored);
+        keys.delete(id);
       }
     },
   };
@@ -158,4 +201,8 @@ function kindOf(scope: KeyScope): DataKeyKind {
 
 function storeKey(tenantId: string, kid: string): string {
   return `${tenantId}\u0000${kid}`;
+}
+
+function namedKey(key: KeyOwner): string {
+  return `${key.tenantId}\u0000${key.scope}\u0000${key.owner}`;
 }

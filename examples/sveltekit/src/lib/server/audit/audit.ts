@@ -19,6 +19,8 @@ export const audit = auditeur({
   events: EVENTS,
   keys: { kek: AUDITEUR_KEK },
   signing: { publicKeys: { [AUDITEUR_SIGNING_KEY_ID]: AUDITEUR_SIGNING_PUBLIC_KEY } },
+  // How long entries are kept. A purge job deletes what is older; this app never deletes.
+  retention: { tiers: { standard: '2y' }, default: 'standard' },
 });
 
 // Types `tx` in `Event.log()` as this app's Drizzle transaction.

@@ -14,7 +14,8 @@ export interface Redacted {
 
 /** What a reader may see decrypted. Masked values read as `Redacted`. */
 export interface DecodePermission {
-  pii: 'decrypt' | 'mask';
+  /** `{ only }`: decrypts values under these keys only, as a subject export does. */
+  pii: 'decrypt' | 'mask' | { only: ReadonlySet<string> };
   sensitive: 'decrypt' | 'mask';
 }
 
@@ -78,8 +79,11 @@ export async function decodeEntry(
 async function decodeValue(value: Json, keys: string[], state: DecodeState): Promise<Json> {
   if (isEncryptedValue(value)) {
     const kind = kindOf(value.$enc.kid);
+    const rule = state.permission?.[kind];
 
-    if (state.permission?.[kind] === 'mask') return { $redacted: kind };
+    if (rule === 'mask' || (typeof rule === 'object' && !rule.only.has(value.$enc.kid))) {
+      return { $redacted: kind };
+    }
 
     const key = await keyFor(value.$enc.kid, state);
 

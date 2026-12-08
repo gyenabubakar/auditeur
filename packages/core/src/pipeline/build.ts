@@ -58,6 +58,7 @@ export async function build(request: BuildRequest): Promise<Built> {
     batchId: request.batchId,
     idempotencyKey: p.idempotencyKey,
     occurredAt: p.occurredAt,
+    tier: p.event.options.tier ?? null,
   };
 
   const subjects = subjectRefs(actor, affectedUser);
@@ -72,15 +73,14 @@ export async function build(request: BuildRequest): Promise<Built> {
     privacyTargets({ body, actor, target, affectedUser, request, subjects }),
   );
   const emails = emailsOf(actor, affectedUser);
-  const keys = await request.keyStore.keysFor(
-    request.tx,
-    p.tenantId,
-    keyRequest(
+  const keys = await request.keyStore.keysFor(request.tx, p.tenantId, {
+    ...keyRequest(
       targets,
       secrets.some((secret) => secret.mask === 'fingerprint'),
       emails.length > 0,
     ),
-  );
+    entryId: id,
+  });
 
   await maskSecrets(body, secrets, keys);
 
@@ -247,6 +247,7 @@ export function indexColumnsOf(body: Record<string, Json>): IndexColumns {
     country: origin?.country ?? null,
     occurredAt: body.occurredAt as string | null,
     idempotencyKey: body.idempotencyKey as string | null,
+    tier: body.tier as string | null,
   };
 }
 

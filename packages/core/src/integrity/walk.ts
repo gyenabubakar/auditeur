@@ -1,8 +1,9 @@
 import { indexColumnsOf } from '~/pipeline/index.ts';
 import { sealHash, sha256Hex } from '~/seal-hash.ts';
-import type { ChainLink, Checkpoint, IndexColumns } from '~/adapter.ts';
+import type { ChainLink, Checkpoint, IndexColumns, PurgeRecord } from '~/adapter.ts';
 import type { Json } from '~/canonicalize.ts';
 import { checkpointSignatureValid } from './checkpoint.ts';
+import { purgeSignatureValid } from './records.ts';
 import type { VerifyingKey } from './signing.ts';
 
 /** Something `verify()` or `verifyBundle()` found wrong. */
@@ -29,6 +30,9 @@ export type VerifyProblem =
   | { kind: 'chain_truncated'; sequence: number }
   | { kind: 'checkpoint_signature_invalid'; sequence: number; keyId: string }
   | { kind: 'checkpoint_unknown_key'; sequence: number; keyId: string }
+  /** A purge record that does not verify: the entries it lists count as missing. */
+  | { kind: 'purge_signature_invalid'; purgeId: string; keyId: string }
+  | { kind: 'purge_unknown_key'; purgeId: string; keyId: string }
   /** The newest seals have gone unsigned for longer than the checkpoint policy allows. */
   | { kind: 'checkpoint_overdue'; fromSequence: number }
   /** An anchor has no copy of a checkpoint older than one it does have. */
@@ -67,6 +71,7 @@ const COLUMNS: readonly (keyof IndexColumns)[] = [
   'country',
   'occurredAt',
   'idempotencyKey',
+  'tier',
 ];
 
 export interface WalkOptions {
@@ -80,7 +85,77 @@ export interface WalkOptions {
   startHash?: string | null | undefined;
   /** Checkpoints by sequence, to compare with the link at each. */
   checkpoints: ReadonlyMap<number, Checkpoint>;
+  /** Sequences that signed purge records list: their entries may be gone. */
+  purged?: PurgedSequences;
   problems: Problems;
+}
+
+/** The sequences of valid purge records, looked up by binary search. */
+export class PurgedSequences {
+  private readonly ranges: Array<readonly [number, number]>;
+
+  constructor(records: Iterable<Pick<PurgeRecord, 'ranges'>>) {
+    const sorted = [...records].flatMap((record) => record.ranges).sort((a, b) => a[0] - b[0]);
+
+    // Merged, so the search works when records overlap: a later purge can list rows an
+    // earlier one listed but did not get to delete.
+    this.ranges = [];
+
+    for (const range of sorted) {
+      const last = this.ranges.at(-1);
+
+      if (last !== undefined && range[0] <= last[1] + 1) {
+        this.ranges[this.ranges.length - 1] = [last[0], Math.max(last[1], range[1])];
+      } else {
+        this.ranges.push(range);
+      }
+    }
+  }
+
+  has(sequence: number): boolean {
+    let low = 0;
+    let high = this.ranges.length - 1;
+
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      const [first, last] = this.ranges[middle]!;
+
+      if (sequence < first) high = middle - 1;
+      else if (sequence > last) low = middle + 1;
+      else return true;
+    }
+
+    return false;
+  }
+}
+
+/**
+ * Splits purge records into those that verify and those that do not. Without keys none can be
+ * checked: they are all taken, and the caller says so in a note.
+ */
+export async function checkPurgeRecords(
+  records: readonly PurgeRecord[],
+  keys: ReadonlyMap<string, VerifyingKey>,
+  problems: Problems,
+): Promise<PurgeRecord[]> {
+  if (keys.size === 0) return [...records];
+
+  const valid: PurgeRecord[] = [];
+
+  for (const record of records) {
+    const key = keys.get(record.keyId);
+    const at = { purgeId: record.purgeId, keyId: record.keyId };
+
+    if (key === undefined) {
+      problems.add({ kind: 'purge_unknown_key', ...at });
+    } else if (!(await purgeSignatureValid(key, record))) {
+      problems.add({ kind: 'purge_signature_invalid', ...at });
+    } else {
+      valid.push(record);
+    }
+  }
+
+  return valid;
 }
 
 /** Where a problem was found. */
@@ -127,6 +202,8 @@ function digestsOf(tenantId: string): (link: ChainLink) => Promise<Digests> {
  */
 export class ChainWalker {
   checked = 0;
+  /** Seals whose entry was deleted by a signed purge. */
+  purged = 0;
   private expected: number;
   private prevHash: string | null;
   /** The first link's `prevHash` cannot be checked: the caller did not know the hash before it. */
@@ -138,11 +215,13 @@ export class ChainWalker {
    */
   private readonly tenantId: string;
   private readonly checkpoints: ReadonlyMap<number, Checkpoint>;
+  private readonly purgedSequences: PurgedSequences | undefined;
   private readonly problems: Problems;
 
   constructor(options: WalkOptions) {
     this.tenantId = options.tenantId;
     this.checkpoints = options.checkpoints;
+    this.purgedSequences = options.purged;
     this.problems = options.problems;
 
     this.expected = options.from;
@@ -212,7 +291,8 @@ export class ChainWalker {
     const at = { sequence: link.sequence, eventId: link.eventId };
 
     if (entry === null) {
-      this.problems.add({ kind: 'event_missing', ...at });
+      if (this.purgedSequences?.has(link.sequence) === true) this.purged += 1;
+      else this.problems.add({ kind: 'event_missing', ...at });
 
       return;
     }

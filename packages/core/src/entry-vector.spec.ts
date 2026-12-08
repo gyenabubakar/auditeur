@@ -30,6 +30,7 @@ const BODY_MEMBERS = [
   'source',
   'target',
   'tenantId',
+  'tier',
 ];
 
 async function importKey(kid: string): Promise<DataKey | null> {

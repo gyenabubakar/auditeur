@@ -13,7 +13,7 @@ with input as (
     ord int, tenant_id text, id text, format smallint, body text, body_hash text,
     action text, actor_type text, actor_id text, affected_user_id text, target_type text,
     target_id text, outcome text, changed_fields text[], request_id text, country text,
-    occurred_at timestamptz, idempotency_key text, subjects json, directory json
+    occurred_at timestamptz, idempotency_key text, tier text, subjects json, directory json
   )
 ),
 claimed as (
@@ -33,11 +33,11 @@ entries as (
   insert into {{events}} (
     tenant_id, recorded_at, id, format, body, body_hash, action, actor_type, actor_id,
     affected_user_id, target_type, target_id, outcome, changed_fields, request_id, country,
-    occurred_at, idempotency_key
+    occurred_at, idempotency_key, tier
   )
   select tenant_id, ts, id, format, decode(body, 'base64'), decode(body_hash, 'hex'), action,
     actor_type, actor_id, affected_user_id, target_type, target_id, outcome, changed_fields,
-    request_id, country, occurred_at, idempotency_key
+    request_id, country, occurred_at, idempotency_key, tier
   from chosen
   order by ord
 ),

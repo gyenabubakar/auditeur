@@ -96,6 +96,7 @@ for (let sequence = 1; sequence <= count; sequence++) {
     requestId: null,
     occurredAt: null,
     idempotencyKey: null,
+    tier: null,
   });
   const bodyHash = sha256(body);
   const hash = sha256(

@@ -7,6 +7,7 @@ import { healthOf, schemaProblems } from './health.ts';
 import { insertEntries } from './insert.ts';
 import * as integrity from './integrity.ts';
 import { sqlKeyStore } from './key-store.ts';
+import * as lifecycle from './lifecycle.ts';
 import { query, subjectsByEmail } from './query.ts';
 import { getById, pendingTenants, scan } from './read.ts';
 import { sealPending } from './seal.ts';
@@ -64,6 +65,12 @@ export function postgresAdapter<Tx>(
     return ctx(driver.pool);
   }
 
+  async function inTransaction<T>(fn: (ctx: Ctx) => Promise<T>): Promise<T> {
+    await ready();
+
+    return driver.transaction((exec) => fn(ctx(exec)));
+  }
+
   return {
     names: n,
     capabilities: { transactions: 'interactive', sealing: 'both', maxBatch: null },
@@ -118,6 +125,26 @@ export function postgresAdapter<Tx>(
     unanchored: async (anchor, listOptions) =>
       integrity.unanchored(await checkedPool(), anchor, listOptions.limit),
     anchorLag: async (anchor) => integrity.anchorLag(await checkedPool(), anchor),
+
+    placeHold: (request) => lifecycle.placeHold(inTransaction, request),
+    releaseHold: (request) => lifecycle.releaseHold(inTransaction, request),
+    holds: async (tenantId, holdOptions) =>
+      lifecycle.holds(await checkedPool(), tenantId, holdOptions.active),
+    erase: (request) => lifecycle.erase(inTransaction, request),
+    redact: (request) => lifecycle.redact(inTransaction, request),
+    subjectEntries: async (tenantId, subjectId, pageOptions) =>
+      lifecycle.subjectEntries(await checkedPool(), { tenantId, subjectId, ...pageOptions }),
+    planPurge: async (request) => lifecycle.planPurge(await checkedPool(), request),
+    purge: (request) => lifecycle.purge(inTransaction, request),
+    cleanUpPurges: (request) => lifecycle.cleanUpPurges(inTransaction, request),
+    purgeRecords: async (tenantId) => lifecycle.purgeRecords(await checkedPool(), tenantId),
+    tierCounts: async (tenantId) => lifecycle.tierCounts(await checkedPool(), tenantId),
+    uncertifiedErasures: async (listOptions) =>
+      lifecycle.uncertifiedErasures(await checkedPool(), listOptions.limit),
+    insertCertificate: async (certificate) =>
+      lifecycle.insertCertificate(await checkedPool(), certificate),
+    certificate: async (tenantId, eventId) =>
+      lifecycle.certificate(await checkedPool(), tenantId, eventId),
 
     keyStore: (kek) =>
       sqlKeyStore(

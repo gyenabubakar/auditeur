@@ -73,6 +73,12 @@ export interface EventOptions<
   privacy?: PrivacyMap<PrivacyPath<OutputOf<C>, OutputOf<M>>>;
   /** The retention tier. */
   tier?: string;
+  /**
+   * Someone looked at personal data, such as a profile. Views by one actor of one person are
+   * logged once per window: `true` for 15 minutes, or `{ windowMinutes }`. Log views of
+   * personal data only; other page views are telemetry, not audit.
+   */
+  access?: boolean | { windowMinutes: number };
   /** For events with no surrounding write, such as a failed login: `tx` becomes optional. */
   standalone?: A;
   /**
@@ -107,7 +113,10 @@ const PRESENT_TENSE = new Set([
  */
 export function defineInternalEvent(
   action: string,
-  options: Parameters<typeof runtimeOptions>[1],
+  options: Omit<Parameters<typeof runtimeOptions>[1], 'privacy'> & {
+    // The metadata schema accepts anything, so the paths cannot be typed.
+    privacy?: Record<string, PrivacyMarker>;
+  },
 ): AuditEvent {
   function refuse(): never {
     throw new AuditConfigError(`${action} is written by auditeur itself`);
@@ -115,7 +124,7 @@ export function defineInternalEvent(
 
   return {
     action,
-    options: runtimeOptions(action, options),
+    options: runtimeOptions(action, options as Parameters<typeof runtimeOptions>[1]),
     log: async () => refuse(),
     deny: async () => refuse(),
     stage: async () => refuse(),
@@ -215,6 +224,17 @@ function runtimeOptions(
     throw new AuditConfigError(`${action}: targetIsPerson needs a target`);
   }
 
+  // Views are counted once per actor and person (or target): with neither, every view in a
+  // window would fold into one.
+  if (
+    options.access !== undefined &&
+    options.access !== false &&
+    options.target === undefined &&
+    (options.affectedUser ?? 'none') === 'none'
+  ) {
+    throw new AuditConfigError(`${action}: access needs an affectedUser or a target`);
+  }
+
   const upcast = options.upcast ?? {};
 
   for (const [from, step] of Object.entries(upcast)) {
@@ -246,9 +266,29 @@ function runtimeOptions(
     metadata: options.metadata,
     privacy,
     tier: options.tier,
+    access: accessOf(action, options.access),
     standalone: options.standalone ?? false,
     targetIsPerson: options.targetIsPerson ?? false,
   };
+}
+
+const ACCESS_WINDOW_MINUTES = 15;
+
+function accessOf(
+  action: string,
+  access: boolean | { windowMinutes: number } | undefined,
+): EventOptionsRuntime['access'] {
+  if (access === undefined || access === false) return null;
+
+  const windowMinutes = access === true ? ACCESS_WINDOW_MINUTES : access.windowMinutes;
+
+  if (!Number.isSafeInteger(windowMinutes) || windowMinutes < 1) {
+    throw new AuditConfigError(
+      `${action}: access.windowMinutes must be a whole number of 1 or more`,
+    );
+  }
+
+  return { windowMinutes };
 }
 
 interface SchemaSlots {

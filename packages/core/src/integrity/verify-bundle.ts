@@ -1,8 +1,14 @@
 import { fromBase64Url } from '~/encoding.ts';
-import type { ChainLink, Checkpoint } from '~/adapter.ts';
+import type { ChainLink, Checkpoint, PurgeRecord } from '~/adapter.ts';
 import { parseCheckpoint } from './checkpoint.ts';
 import { importVerifyingKey } from './signing.ts';
-import { ChainWalker, checkSignatures, Problems } from './walk.ts';
+import {
+  ChainWalker,
+  checkPurgeRecords,
+  checkSignatures,
+  Problems,
+  PurgedSequences,
+} from './walk.ts';
 import type { BundleLine } from './bundle.ts';
 import type { Jwks, VerifyingKey } from './signing.ts';
 import type { VerifyProblem } from './walk.ts';
@@ -22,6 +28,8 @@ export interface BundleReport {
   from: number | null;
   to: number | null;
   checked: number;
+  /** Of those, seals whose entry a signed purge record says was deleted on purpose. */
+  purged: number;
   checkpoints: number;
   /** A checkpoint signs the last entry of the range, so every entry in it is covered. */
   covered: boolean;
@@ -39,9 +47,12 @@ class BundleRun {
   readonly notes: string[] = [];
   readonly bundled = new Map<string, VerifyingKey>();
   readonly checkpoints = new Map<number, Checkpoint>();
+  readonly purges: PurgeRecord[] = [];
   header: Header | null = null;
   walker: ChainWalker | null = null;
   number = 0;
+
+  constructor(readonly trusted: Map<string, VerifyingKey> | null) {}
   /** Links read but not walked yet: they are walked in batches, which is much faster. */
   private queued: ChainLink[] = [];
 
@@ -64,13 +75,23 @@ class BundleRun {
     this.problems.add({ kind: 'bundle_malformed', line: this.number, reason });
   }
 
-  walkerFor(header: Header): ChainWalker {
-    this.walker ??= new ChainWalker({
-      tenantId: header.tenantId,
-      from: header.from,
-      checkpoints: this.checkpoints,
-      problems: this.problems,
-    });
+  /** Made at the first link: the purge records and keys, which come before, are all read. */
+  async walkerFor(header: Header): Promise<ChainWalker> {
+    if (this.walker === null) {
+      const valid = await checkPurgeRecords(
+        this.purges,
+        this.trusted ?? this.bundled,
+        this.problems,
+      );
+
+      this.walker = new ChainWalker({
+        tenantId: header.tenantId,
+        from: header.from,
+        checkpoints: this.checkpoints,
+        purged: new PurgedSequences(valid),
+        problems: this.problems,
+      });
+    }
 
     return this.walker;
   }
@@ -84,8 +105,8 @@ export async function verifyBundle(
   source: AsyncIterable<string> | Iterable<string>,
   options: VerifyBundleOptions = {},
 ): Promise<BundleReport> {
-  const run = new BundleRun();
   const trusted = await trustedKeys(options.publicKeys);
+  const run = new BundleRun(trusted);
 
   for await (const text of lines(source)) {
     run.number += 1;
@@ -120,10 +141,14 @@ export async function verifyBundle(
     return report(run, false);
   }
 
-  const walker = run.walkerFor(header);
+  const walker = await run.walkerFor(header);
 
   await run.flush();
   walker.finish(header.to);
+
+  if (run.purges.length > 0 && (trusted ?? run.bundled).size === 0) {
+    run.notes.push('No public keys at all: purge records were taken without checking.');
+  }
 
   let keys = trusted;
 
@@ -171,8 +196,20 @@ async function readLine(run: BundleRun, header: Header, line: BundleLine): Promi
       return;
     }
 
+    case 'purge': {
+      const record = parsePurge(line);
+
+      if (record === null || record.tenantId !== header.tenantId || run.walker !== null) {
+        run.malformed('misplaced purge record');
+      } else {
+        run.purges.push(record);
+      }
+
+      return;
+    }
+
     case 'link': {
-      run.walkerFor(header);
+      await run.walkerFor(header);
 
       if (line.sequence < header.from || line.sequence > header.to) {
         run.malformed('link out of range');
@@ -232,6 +269,7 @@ function report(run: BundleRun, covered: boolean): BundleReport {
     from: run.header?.from ?? null,
     to: run.header?.to ?? null,
     checked: run.walker?.checked ?? 0,
+    purged: run.walker?.purged ?? 0,
     checkpoints: run.checkpoints.size,
     covered,
     problems: run.problems.list,
@@ -309,6 +347,46 @@ function parseLine(text: string): BundleLine | null {
     default:
       return line;
   }
+}
+
+/** Reads a purge record from untrusted JSON. `null` if malformed. */
+function parsePurge(line: BundleLine): PurgeRecord | null {
+  const r = line as unknown as Record<string, unknown>;
+  const ranges = r.ranges;
+
+  if (
+    typeof r.tenantId !== 'string' ||
+    typeof r.purgeId !== 'string' ||
+    typeof r.tier !== 'string' ||
+    typeof r.before !== 'string' ||
+    typeof r.createdAt !== 'string' ||
+    typeof r.keyId !== 'string' ||
+    typeof r.signature !== 'string' ||
+    !Number.isSafeInteger(r.count) ||
+    !Array.isArray(ranges) ||
+    !ranges.every(
+      (range) =>
+        Array.isArray(range) &&
+        range.length === 2 &&
+        Number.isSafeInteger(range[0]) &&
+        Number.isSafeInteger(range[1]) &&
+        (range[0] as number) <= (range[1] as number),
+    )
+  ) {
+    return null;
+  }
+
+  return {
+    tenantId: r.tenantId,
+    purgeId: r.purgeId,
+    tier: r.tier,
+    before: r.before,
+    ranges: ranges as Array<[number, number]>,
+    count: r.count as number,
+    createdAt: r.createdAt,
+    keyId: r.keyId,
+    signature: r.signature,
+  };
 }
 
 function validLink(line: LinkLine): boolean {

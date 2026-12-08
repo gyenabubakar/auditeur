@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
   AuditConfigError,
+  certifyErasures,
   checkpointTenant,
   DEFAULT_CHECKPOINTS,
   importSigningKey,
@@ -16,7 +17,9 @@ import { namesFor } from '~/sql/names.ts';
 import { MIGRATIONS, rolesSql } from '~/sql/schema.ts';
 import type { PostgresAdapter } from '~/adapter/postgres-adapter.ts';
 import { connect } from './connect.ts';
+import { runLifecycle } from './lifecycle-commands.ts';
 import type { Connection } from './connect.ts';
+import type { LifecycleOptions } from './lifecycle-commands.ts';
 
 /** Where the commands write, and how they connect. Tests replace them all. */
 export interface Io {
@@ -87,6 +90,10 @@ export function databaseCommands(io: Io = processIo()): DatabaseCli {
     verify: (options) =>
       withConnection(options, io, (db) =>
         verify(options as unknown as VerifyCommandOptions, db, io),
+      ),
+    lifecycle: (name, options) =>
+      withConnection(options, io, (db) =>
+        runLifecycle(name, options as LifecycleOptions, { db, io }),
       ),
   };
 }
@@ -219,6 +226,7 @@ async function migrateCommand(options: MigrateOptions, db: Connection, io: Io): 
 interface SealPass {
   sealed: number;
   signed: number;
+  certified: number;
   failed: number;
   more: boolean;
 }
@@ -242,6 +250,7 @@ async function sealPass(s: Sealing): Promise<SealPass> {
   const pass: SealPass = {
     sealed: 0,
     signed: 0,
+    certified: 0,
     failed: 0,
     more: tenants.length === options.limit,
   };
@@ -278,6 +287,13 @@ async function signPass(s: Sealing, signer: Signer, pass: SealPass): Promise<voi
       s.io.err(`auditeur: signing ${tenantId} failed: ${(error as Error).message}\n`);
     }
   }
+
+  try {
+    pass.certified += await certifyErasures(s.adapter, signer.key, s.options.limit);
+  } catch (error) {
+    pass.failed += 1;
+    s.io.err(`auditeur: signing erasure certificates failed: ${(error as Error).message}\n`);
+  }
 }
 
 /** A pass that cannot stop the watcher: a lost connection is reported, and the next pass retries. */
@@ -287,7 +303,7 @@ async function watchedPass(s: Sealing): Promise<SealPass> {
   } catch (error) {
     s.io.err(`auditeur: sealing failed: ${(error as Error).message}\n`);
 
-    return { sealed: 0, signed: 0, failed: 1, more: false };
+    return { sealed: 0, signed: 0, certified: 0, failed: 1, more: false };
   }
 }
 
@@ -338,6 +354,12 @@ async function seal(options: SealOptions, db: Connection, io: Io): Promise<numbe
 
     if (pass.signed > 0) {
       io.out(`Signed ${pass.signed} ${pass.signed === 1 ? 'checkpoint' : 'checkpoints'}.\n`);
+    }
+
+    if (pass.certified > 0) {
+      io.out(
+        `Signed ${pass.certified} erasure ${pass.certified === 1 ? 'certificate' : 'certificates'}.\n`,
+      );
     }
 
     if (watch && !pass.more && !stop) {
@@ -396,6 +418,10 @@ async function verify(options: VerifyCommandOptions, db: Connection, io: Io): Pr
     io.out(
       `Checked ${report.checked} seals and ${report.checkpoints} checkpoints of ${report.tenantId}, sequences ${report.from} to ${report.to}.\n`,
     );
+
+    if (report.purged > 0) {
+      io.out(`Of those, ${report.purged} entries were purged, as signed purge records list.\n`);
+    }
 
     for (const problem of report.problems) io.out(`Problem: ${JSON.stringify(problem)}\n`);
     for (const note of report.notes) io.out(`Note: ${note}\n`);

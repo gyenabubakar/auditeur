@@ -201,5 +201,59 @@ describe.skipIf(DATABASES.length === 0)('the CLI on Postgres', () => {
       expect(await run(args, cli)).toBe(1);
       expect(cli.lines).toContain('Chain: NOT ok');
     });
+
+    it('holds, erases once released, signs the certificate, and purges', async () => {
+      const db = await scratch(database, { binding: 'pg', placement: 'schema' });
+
+      open.push(db);
+
+      const kek = generateKek();
+      const audit = auditeur({
+        database: postgresAdapter(db.driver, db.options),
+        events: EVENTS,
+        // A named KEK: the CLI must use the same name to read the app's keys.
+        keys: { kek, kekId: 'kek_app' },
+      });
+
+      await audit.context.run(CONTEXT, () =>
+        db.transaction((tx) => audit.log(RoleChanged, roleChange(tx))),
+      );
+
+      const cli = io(db);
+      const env = {
+        ...cli.env,
+        AUDITEUR_KEK: kek,
+        AUDITEUR_KEK_ID: 'kek_app',
+        AUDITEUR_SIGNING_KEY: await generateSigningKey(),
+        AUDITEUR_SIGNING_KEY_ID: 'sig_1',
+      };
+
+      const ops = { ...cli, env };
+      const as = ['--schema', db.schema, '--tenant', CONTEXT.tenantId, '--by', 'ops:jo'];
+      function lastJson() {
+        return JSON.parse(cli.lines.slice(cli.lines.lastIndexOf('{')).join('\n'));
+      }
+
+      expect(await run(['hold', ...as, '--subject', 'usr_ada', '--reason', 'case 1'], ops)).toBe(0);
+
+      const { holdId } = lastJson() as { holdId: string };
+
+      await expect(run(['erase', ...as, '--subject', 'usr_ada'], ops)).rejects.toThrow(
+        /covers usr_ada/,
+      );
+      expect(await run(['release', ...as, '--hold', holdId], ops)).toBe(0);
+      expect(await run(['erase', ...as, '--subject', 'usr_ada', '--ref', 'DSR-9'], ops)).toBe(0);
+      expect(lastJson()).toMatchObject({ subjectId: 'usr_ada', requestRef: 'DSR-9' });
+
+      expect(await run(['seal', '--schema', db.schema], ops)).toBe(0);
+      expect(cli.lines).toContain('Signed 1 erasure certificate.');
+
+      const retention = ['--retention', 'standard=1d'];
+
+      expect(await run(['purge', ...as, ...retention, '--dry-run'], ops)).toBe(0);
+      expect(cli.lines.at(-1)).toMatch(/^standard: 0 past retention/);
+      expect(await run(['retention', ...as, ...retention], ops)).toBe(0);
+      expect(cli.lines.at(-1)).toMatch(/^standard: keeps 1d, 4 entries, oldest /);
+    });
   });
 });

@@ -1,6 +1,6 @@
 import { toBase64Url } from '~/encoding.ts';
 import { AuditError } from '~/errors.ts';
-import type { ChainLink, Checkpoint, DatabaseAdapter } from '~/adapter.ts';
+import type { ChainLink, Checkpoint, DatabaseAdapter, PurgeRecord } from '~/adapter.ts';
 import { allCheckpoints } from './verify.ts';
 import type { PublicJwk, VerifyingKey } from './signing.ts';
 
@@ -28,6 +28,8 @@ export type BundleLine =
     }
   | { type: 'key'; jwk: PublicJwk }
   | ({ type: 'checkpoint' } & Checkpoint)
+  /** A signed purge record that lists sequences in the range: their entries are gone on purpose. */
+  | ({ type: 'purge' } & PurgeRecord)
   | {
       type: 'link';
       sequence: number;
@@ -60,6 +62,12 @@ export async function* exportBundle(
   const to = cover?.sequence ?? wanted;
   const checkpoints = await allCheckpoints(db, tenantId, { fromSequence: from, toSequence: to });
 
+  const purges = (await db.purgeRecords(tenantId)).filter(
+    (record) =>
+      record.tenantId === tenantId &&
+      record.ranges.some((range) => range[0] <= to && range[1] >= from),
+  );
+
   yield line({
     type: 'auditeur.bundle',
     v: BUNDLE_VERSION,
@@ -69,13 +77,15 @@ export async function* exportBundle(
     createdAt: await db.now(),
   });
 
-  for (const keyId of new Set(checkpoints.map((checkpoint) => checkpoint.keyId))) {
+  for (const keyId of new Set([...checkpoints, ...purges].map((signed) => signed.keyId))) {
     const key = keys.get(keyId);
 
     if (key !== undefined) yield line({ type: 'key', jwk: key.publicJwk });
   }
 
   for (const checkpoint of checkpoints) yield line({ type: 'checkpoint', ...checkpoint });
+
+  for (const record of purges) yield line({ type: 'purge', ...record });
 
   let next = from;
 

@@ -18,9 +18,19 @@ export function placeholders(n: Names): Record<string, string> {
     meta: n.meta,
     checkpoints: n.checkpoints,
     receipts: n.receipts,
+    holds: n.holds,
+    purges: n.purges,
+    erasures: n.erasures,
+    certificates: n.certificates,
     refuse_change: n.refuseChange,
     refuse_duplicate: n.refuseDuplicate,
     create_partitions: n.createPartitions,
+    refuse_hold_change: n.refuseHoldChange,
+    purge: n.purge,
+    drop_purged: n.dropPurged,
+    purge_cleanup: n.purgeCleanup,
+    purge_steps: n.purgeSteps,
+    purge_ranges: n.purgeRanges,
   };
 }
 

@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "16d73607-2073-4cd5-8ce6-c08e7517613b",
+  "id": "afae80fc-ad48-4827-b2c0-8aeff6f29865",
   "prevIds": ["00000000-0000-0000-0000-000000000000"],
   "footprints": [
     {
@@ -28,6 +28,19 @@
         "n|rel|public.auditeur_anchor_receipts",
         "n|type|public.auditeur_anchor_receipts",
         "n|rel|public.auditeur_anchor_receipts_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "auditeur_certificates"],
+      "writes": [
+        "s|tbl|public.auditeur_certificates",
+        "n|tbl|public.auditeur_certificates",
+        "e|tbl|public.auditeur_certificates",
+        "n|rel|public.auditeur_certificates",
+        "n|type|public.auditeur_certificates",
+        "n|rel|public.auditeur_certificates_pkey"
       ],
       "reads": ["n|sch|public"]
     },
@@ -59,6 +72,19 @@
     },
     {
       "statementType": "create_table",
+      "statementTarget": ["table", "public", "auditeur_erasures"],
+      "writes": [
+        "s|tbl|public.auditeur_erasures",
+        "n|tbl|public.auditeur_erasures",
+        "e|tbl|public.auditeur_erasures",
+        "n|rel|public.auditeur_erasures",
+        "n|type|public.auditeur_erasures",
+        "n|rel|public.auditeur_erasures_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
       "statementTarget": ["table", "public", "auditeur_events"],
       "writes": [
         "s|tbl|public.auditeur_events",
@@ -67,6 +93,19 @@
         "n|rel|public.auditeur_events",
         "n|type|public.auditeur_events",
         "n|rel|public.auditeur_events_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "auditeur_holds"],
+      "writes": [
+        "s|tbl|public.auditeur_holds",
+        "n|tbl|public.auditeur_holds",
+        "e|tbl|public.auditeur_holds",
+        "n|rel|public.auditeur_holds",
+        "n|type|public.auditeur_holds",
+        "n|rel|public.auditeur_holds_pkey"
       ],
       "reads": ["n|sch|public"]
     },
@@ -119,6 +158,32 @@
         "n|rel|public.auditeur_pending",
         "n|type|public.auditeur_pending",
         "n|rel|public.auditeur_pending_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "auditeur_purge_steps"],
+      "writes": [
+        "s|tbl|public.auditeur_purge_steps",
+        "n|tbl|public.auditeur_purge_steps",
+        "e|tbl|public.auditeur_purge_steps",
+        "n|rel|public.auditeur_purge_steps",
+        "n|type|public.auditeur_purge_steps",
+        "n|rel|public.auditeur_purge_steps_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "auditeur_purges"],
+      "writes": [
+        "s|tbl|public.auditeur_purges",
+        "n|tbl|public.auditeur_purges",
+        "e|tbl|public.auditeur_purges",
+        "n|rel|public.auditeur_purges",
+        "n|type|public.auditeur_purges",
+        "n|rel|public.auditeur_purges_pkey"
       ],
       "reads": ["n|sch|public"]
     },
@@ -334,6 +399,22 @@
     },
     {
       "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_idempotency", "auditeur_idempotency_event"],
+      "writes": [
+        "s|idx|public.auditeur_idempotency_event",
+        "n|idx|public.auditeur_idempotency_event",
+        "e|idx|public.auditeur_idempotency_event",
+        "n|rel|public.auditeur_idempotency_event"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_idempotency",
+        "n|sch|public",
+        "n|col|public.auditeur_idempotency.tenant_id",
+        "n|col|public.auditeur_idempotency.event_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
       "statementTarget": ["index", "public", "auditeur_keys", "auditeur_keys_one_per_subject"],
       "writes": [
         "s|idx|public.auditeur_keys_one_per_subject",
@@ -366,6 +447,38 @@
     },
     {
       "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_keys", "auditeur_keys_subject"],
+      "writes": [
+        "s|idx|public.auditeur_keys_subject",
+        "n|idx|public.auditeur_keys_subject",
+        "e|idx|public.auditeur_keys_subject",
+        "n|rel|public.auditeur_keys_subject"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_keys",
+        "n|sch|public",
+        "n|col|public.auditeur_keys.tenant_id",
+        "n|col|public.auditeur_keys.subject_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_keys", "auditeur_keys_event"],
+      "writes": [
+        "s|idx|public.auditeur_keys_event",
+        "n|idx|public.auditeur_keys_event",
+        "e|idx|public.auditeur_keys_event",
+        "n|rel|public.auditeur_keys_event"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_keys",
+        "n|sch|public",
+        "n|col|public.auditeur_keys.tenant_id",
+        "n|col|public.auditeur_keys.event_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
       "statementTarget": ["index", "public", "auditeur_pending", "auditeur_pending_order"],
       "writes": [
         "s|idx|public.auditeur_pending_order",
@@ -379,6 +492,27 @@
         "n|col|public.auditeur_pending.tenant_id",
         "n|col|public.auditeur_pending.recorded_at",
         "n|col|public.auditeur_pending.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "auditeur_subject_refs",
+        "auditeur_subject_refs_event"
+      ],
+      "writes": [
+        "s|idx|public.auditeur_subject_refs_event",
+        "n|idx|public.auditeur_subject_refs_event",
+        "e|idx|public.auditeur_subject_refs_event",
+        "n|rel|public.auditeur_subject_refs_event"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_subject_refs",
+        "n|sch|public",
+        "n|col|public.auditeur_subject_refs.tenant_id",
+        "n|col|public.auditeur_subject_refs.event_id"
       ]
     },
     {
@@ -413,6 +547,12 @@
     },
     {
       "schema": "public",
+      "name": "auditeur_certificates",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
       "name": "auditeur_chain_heads",
       "isRlsEnabled": false,
       "entityType": "tables"
@@ -425,7 +565,19 @@
     },
     {
       "schema": "public",
+      "name": "auditeur_erasures",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
       "name": "auditeur_events",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "auditeur_holds",
       "isRlsEnabled": false,
       "entityType": "tables"
     },
@@ -450,6 +602,18 @@
     {
       "schema": "public",
       "name": "auditeur_pending",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "auditeur_purge_steps",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "name": "auditeur_purges",
       "isRlsEnabled": false,
       "entityType": "tables"
     },
@@ -590,6 +754,71 @@
     },
     {
       "schema": "public",
+      "table": "auditeur_certificates",
+      "name": "tenant_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_certificates",
+      "name": "event_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_certificates",
+      "name": "payload",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_certificates",
+      "name": "key_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_certificates",
+      "name": "signature",
+      "type": "bytea",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "auditeur_chain_heads",
       "name": "tenant_id",
       "type": "text",
@@ -701,6 +930,97 @@
       "notNull": true,
       "dimensions": 0,
       "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_erasures",
+      "name": "tenant_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_erasures",
+      "name": "event_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_erasures",
+      "name": "subject_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_erasures",
+      "name": "request_ref",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_erasures",
+      "name": "kids_destroyed",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_erasures",
+      "name": "entries_affected",
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_erasures",
+      "name": "erased_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "date_trunc('milliseconds'::text, clock_timestamp())",
       "generated": null,
       "identity": null,
       "entityType": "columns"
@@ -941,6 +1261,136 @@
     },
     {
       "schema": "public",
+      "table": "auditeur_events",
+      "name": "tier",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_holds",
+      "name": "tenant_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_holds",
+      "name": "hold_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_holds",
+      "name": "subject_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_holds",
+      "name": "filter",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_holds",
+      "name": "reason",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_holds",
+      "name": "placed_by",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_holds",
+      "name": "placed_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "date_trunc('milliseconds'::text, clock_timestamp())",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_holds",
+      "name": "released_by",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_holds",
+      "name": "released_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "auditeur_idempotency",
       "name": "tenant_id",
       "type": "text",
@@ -1034,6 +1484,19 @@
       "schema": "public",
       "table": "auditeur_keys",
       "name": "subject_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_keys",
+      "name": "event_id",
       "type": "text",
       "typeSchema": null,
       "notNull": false,
@@ -1152,6 +1615,175 @@
       "table": "auditeur_pending",
       "name": "recorded_at",
       "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_purge_steps",
+      "name": "tenant_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_purge_steps",
+      "name": "purge_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_purge_steps",
+      "name": "step",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_purge_steps",
+      "name": "done_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "date_trunc('milliseconds'::text, clock_timestamp())",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_purges",
+      "name": "tenant_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_purges",
+      "name": "purge_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_purges",
+      "name": "tier",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_purges",
+      "name": "before",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_purges",
+      "name": "ranges",
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_purges",
+      "name": "count",
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_purges",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_purges",
+      "name": "key_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_purges",
+      "name": "signature",
+      "type": "bytea",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -1674,6 +2306,33 @@
     },
     {
       "schema": "public",
+      "table": "auditeur_idempotency",
+      "name": "auditeur_idempotency_event",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "event_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
       "table": "auditeur_keys",
       "name": "auditeur_keys_one_per_subject",
       "nameExplicit": true,
@@ -1728,6 +2387,60 @@
     },
     {
       "schema": "public",
+      "table": "auditeur_keys",
+      "name": "auditeur_keys_subject",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "subject_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "\"subject_id\" is not null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_keys",
+      "name": "auditeur_keys_event",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "event_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "\"event_id\" is not null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
       "table": "auditeur_pending",
       "name": "auditeur_pending_order",
       "nameExplicit": true,
@@ -1748,6 +2461,33 @@
         },
         {
           "value": "id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_subject_refs",
+      "name": "auditeur_subject_refs_event",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "event_id",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
@@ -1797,6 +2537,14 @@
     },
     {
       "schema": "public",
+      "table": "auditeur_certificates",
+      "name": "auditeur_certificates_pkey",
+      "columns": ["tenant_id", "event_id"],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
       "table": "auditeur_chain_heads",
       "name": "auditeur_chain_heads_pkey",
       "columns": ["tenant_id"],
@@ -1813,9 +2561,25 @@
     },
     {
       "schema": "public",
+      "table": "auditeur_erasures",
+      "name": "auditeur_erasures_pkey",
+      "columns": ["tenant_id", "event_id"],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
       "table": "auditeur_events",
       "name": "auditeur_events_pkey",
       "columns": ["tenant_id", "recorded_at", "id"],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_holds",
+      "name": "auditeur_holds_pkey",
+      "columns": ["tenant_id", "hold_id"],
       "nameExplicit": true,
       "entityType": "pks"
     },
@@ -1848,6 +2612,22 @@
       "table": "auditeur_pending",
       "name": "auditeur_pending_pkey",
       "columns": ["tenant_id", "id"],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_purge_steps",
+      "name": "auditeur_purge_steps_pkey",
+      "columns": ["tenant_id", "purge_id", "step"],
+      "nameExplicit": true,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_purges",
+      "name": "auditeur_purges_pkey",
+      "columns": ["tenant_id", "purge_id"],
       "nameExplicit": true,
       "entityType": "pks"
     },
@@ -1901,6 +2681,13 @@
     },
     {
       "schema": "public",
+      "table": "auditeur_holds",
+      "name": "auditeur_holds_released",
+      "value": "(\"released_by\" is null) = (\"released_at\" is null)",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
       "table": "auditeur_keys",
       "name": "auditeur_keys_scope",
       "value": "\"scope\" in ('subject', 'entry', 'secret-hmac', 'index')",
@@ -1918,6 +2705,13 @@
       "table": "auditeur_keys",
       "name": "auditeur_keys_destroyed",
       "value": "(\"wrapped\" is null) = (\"destroyed_at\" is not null)",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_purge_steps",
+      "name": "auditeur_purge_steps_step",
+      "value": "\"step\" in ('deleted', 'cleaned')",
       "entityType": "checks"
     },
     {

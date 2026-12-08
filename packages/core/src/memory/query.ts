@@ -6,7 +6,7 @@ function timeOf(entry: StoredEntry): string {
 }
 
 /** `true` when the entry matches every key of the filter, and one value of each. */
-function matches(entry: StoredEntry, filter: ResolvedFilter): boolean {
+export function matches(entry: StoredEntry, filter: ResolvedFilter): boolean {
   const { index } = entry;
 
   return (

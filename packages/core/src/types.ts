@@ -73,6 +73,8 @@ export interface AuditEntry {
   causedBy: string | null;
   batchId: string | null;
   idempotencyKey: string | null;
+  /** The event's retention tier when it was written, or `null` for the default tier. */
+  tier: string | null;
   occurredAt: string;
   recordedAt: string;
   seal: Seal | null;

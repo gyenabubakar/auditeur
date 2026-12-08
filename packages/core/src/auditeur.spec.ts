@@ -167,6 +167,7 @@ describe('what is stored', () => {
       'source',
       'target',
       'tenantId',
+      'tier',
     ]);
   });
 
@@ -374,6 +375,7 @@ describe('what is stored', () => {
       country: 'GH',
       occurredAt: null,
       idempotencyKey: 'k1',
+      tier: 'critical',
     });
   });
 });
@@ -897,6 +899,7 @@ describe('sealing and health', () => {
       checkpoints: 0,
       anchored: 0,
       anchorErrors: [],
+      certificates: 0,
     });
   });
 

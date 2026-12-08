@@ -2,6 +2,7 @@ import { callerObject, identifier, isPlainObject, setOwn, wellFormed } from '~/d
 import { diff } from '~/diff.ts';
 import { AuditTenantError, AuditValidationError } from '~/errors.ts';
 import { declaredKeys, hidePrivateIssues, issueKeys, validate } from '~/schema.ts';
+import { sha256Hex } from '~/seal-hash.ts';
 import type { JsonObject } from '~/canonicalize.ts';
 import type { ActorInput, EventHandle, OriginInput, TargetRef, UserRef } from '~/events/index.ts';
 import type { Changes } from '~/types.ts';
@@ -28,25 +29,83 @@ export async function prepare(request: PrepareRequest): Promise<Prepared> {
   const input = checkInputKeys(request);
   const context = request.store.context;
   const where = event.action;
+  const tenantId = tenantOf(input.tenantId ?? context.tenantId ?? request.defaultTenant);
+
+  const actor = (input.actor ??
+    context.actor ??
+    missing(`${where}: no actor in the input or the context`)) as ActorInput;
+  const target = targetOf(event, input.target);
+  const affectedUser = affectedUserOf(event, input.affectedUser);
+  // A refused look is always logged: only allowed views count as one per window.
+  const idempotencyKey =
+    optionalString(input.idempotencyKey ?? null, 'idempotencyKey') ??
+    (request.mode === 'deny'
+      ? null
+      : await accessKey(event, {
+          tenantId,
+          actor,
+          subject: affectedUser?.id ?? target?.id ?? null,
+        }));
 
   return {
     event,
     store: request.store,
-    tenantId: tenantOf(input.tenantId ?? context.tenantId ?? request.defaultTenant),
-    actor: (input.actor ??
-      context.actor ??
-      missing(`${where}: no actor in the input or the context`)) as ActorInput,
-    target: targetOf(event, input.target),
-    affectedUser: affectedUserOf(event, input.affectedUser),
+    tenantId,
+    actor,
+    target,
+    affectedUser,
     outcome: request.mode === 'deny' ? 'denied' : 'allowed',
     denialReason: request.mode === 'deny' ? reasonOf(input.reason) : null,
     changes: await changesOf(event, input.changes, request.mode !== 'deny'),
     metadata: await metadataOf(event, input.metadata),
     origin: optionalObject<OriginInput>(input.origin ?? context.origin ?? null, 'origin'),
     requestId: optionalString(input.requestId ?? context.requestId ?? null, 'requestId'),
-    idempotencyKey: optionalString(input.idempotencyKey ?? null, 'idempotencyKey'),
+    idempotencyKey,
     occurredAt: occurredAtOf(event, input.occurredAt),
   };
+}
+
+interface AccessView {
+  tenantId: string;
+  actor: ActorInput;
+  subject: string | null;
+}
+
+/**
+ * The same key for one actor's views of one person in one window, so the database keeps the
+ * first and drops the rest.
+ */
+async function accessKey(event: EventHandle, view: AccessView): Promise<string | null> {
+  const access = event.options.access;
+
+  if (access === null) return null;
+
+  const window = Math.floor(Date.now() / (access.windowMinutes * 60_000));
+  const hash = await sha256Hex(
+    JSON.stringify([event.action, view.tenantId, actorKey(view.actor), view.subject, window]),
+  );
+
+  return `access:${hash.slice(0, 40)}`;
+}
+
+function actorKey(actor: ActorInput): string {
+  switch (actor.type) {
+    case 'user':
+      return `user:${'id' in actor ? actor.id : actor.user.id}`;
+
+    case 'api_key':
+      return `api_key:${actor.key.id}`;
+
+    case 'system':
+    case 'agent':
+      return `${actor.type}:${actor.name}`;
+
+    case 'impersonation':
+      return `impersonation:${actor.operator.id}:${actor.subject.id}`;
+
+    default:
+      return 'anonymous';
+  }
 }
 
 function checkInputKeys(request: PrepareRequest): Record<string, unknown> {

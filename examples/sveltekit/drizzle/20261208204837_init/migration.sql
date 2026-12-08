@@ -14,6 +14,15 @@ CREATE TABLE "auditeur_anchor_receipts" (
 	CONSTRAINT "auditeur_anchor_receipts_pkey" PRIMARY KEY("anchor","tenant_id","sequence")
 );
 --> statement-breakpoint
+CREATE TABLE "auditeur_certificates" (
+	"tenant_id" text,
+	"event_id" text,
+	"payload" text NOT NULL,
+	"key_id" text NOT NULL,
+	"signature" bytea NOT NULL,
+	CONSTRAINT "auditeur_certificates_pkey" PRIMARY KEY("tenant_id","event_id")
+);
+--> statement-breakpoint
 CREATE TABLE "auditeur_chain_heads" (
 	"tenant_id" text PRIMARY KEY,
 	"sequence" bigint NOT NULL,
@@ -29,6 +38,17 @@ CREATE TABLE "auditeur_checkpoints" (
 	"key_id" text NOT NULL,
 	"signature" bytea NOT NULL,
 	CONSTRAINT "auditeur_checkpoints_pkey" PRIMARY KEY("tenant_id","sequence")
+);
+--> statement-breakpoint
+CREATE TABLE "auditeur_erasures" (
+	"tenant_id" text,
+	"event_id" text,
+	"subject_id" text NOT NULL,
+	"request_ref" text,
+	"kids_destroyed" jsonb NOT NULL,
+	"entries_affected" bigint NOT NULL,
+	"erased_at" timestamp with time zone DEFAULT date_trunc('milliseconds'::text, clock_timestamp()) NOT NULL,
+	CONSTRAINT "auditeur_erasures_pkey" PRIMARY KEY("tenant_id","event_id")
 );
 --> statement-breakpoint
 CREATE TABLE "auditeur_events" (
@@ -50,7 +70,22 @@ CREATE TABLE "auditeur_events" (
 	"country" char(2),
 	"occurred_at" timestamp with time zone,
 	"idempotency_key" text,
+	"tier" text,
 	CONSTRAINT "auditeur_events_pkey" PRIMARY KEY("tenant_id","recorded_at","id")
+);
+--> statement-breakpoint
+CREATE TABLE "auditeur_holds" (
+	"tenant_id" text,
+	"hold_id" text,
+	"subject_id" text,
+	"filter" jsonb,
+	"reason" text NOT NULL,
+	"placed_by" text NOT NULL,
+	"placed_at" timestamp with time zone DEFAULT date_trunc('milliseconds'::text, clock_timestamp()) NOT NULL,
+	"released_by" text,
+	"released_at" timestamp with time zone,
+	CONSTRAINT "auditeur_holds_pkey" PRIMARY KEY("tenant_id","hold_id"),
+	CONSTRAINT "auditeur_holds_released" CHECK (("released_by" is null) = ("released_at" is null))
 );
 --> statement-breakpoint
 CREATE TABLE "auditeur_idempotency" (
@@ -66,6 +101,7 @@ CREATE TABLE "auditeur_keys" (
 	"kid" text,
 	"scope" text NOT NULL,
 	"subject_id" text,
+	"event_id" text,
 	"kek_id" text NOT NULL,
 	"wrapped" bytea,
 	"created_at" timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
@@ -86,6 +122,28 @@ CREATE TABLE "auditeur_pending" (
 	"id" text,
 	"recorded_at" timestamp with time zone NOT NULL,
 	CONSTRAINT "auditeur_pending_pkey" PRIMARY KEY("tenant_id","id")
+);
+--> statement-breakpoint
+CREATE TABLE "auditeur_purge_steps" (
+	"tenant_id" text,
+	"purge_id" text,
+	"step" text,
+	"done_at" timestamp with time zone DEFAULT date_trunc('milliseconds'::text, clock_timestamp()) NOT NULL,
+	CONSTRAINT "auditeur_purge_steps_pkey" PRIMARY KEY("tenant_id","purge_id","step"),
+	CONSTRAINT "auditeur_purge_steps_step" CHECK ("step" in ('deleted', 'cleaned'))
+);
+--> statement-breakpoint
+CREATE TABLE "auditeur_purges" (
+	"tenant_id" text,
+	"purge_id" text,
+	"tier" text NOT NULL,
+	"before" timestamp with time zone NOT NULL,
+	"ranges" jsonb NOT NULL,
+	"count" bigint NOT NULL,
+	"created_at" timestamp with time zone NOT NULL,
+	"key_id" text NOT NULL,
+	"signature" bytea NOT NULL,
+	CONSTRAINT "auditeur_purges_pkey" PRIMARY KEY("tenant_id","purge_id")
 );
 --> statement-breakpoint
 CREATE TABLE "auditeur_seals" (
@@ -125,7 +183,11 @@ CREATE INDEX "auditeur_events_target" ON "auditeur_events" ("tenant_id","target_
 CREATE INDEX "auditeur_events_target_id" ON "auditeur_events" ("tenant_id","target_id",(coalesce("occurred_at", "recorded_at")) desc,"id" DESC NULLS LAST) WHERE "target_id" is not null;--> statement-breakpoint
 CREATE INDEX "auditeur_events_request" ON "auditeur_events" ("tenant_id","request_id") WHERE "request_id" is not null;--> statement-breakpoint
 CREATE INDEX "auditeur_events_changed_fields" ON "auditeur_events" USING gin ("changed_fields");--> statement-breakpoint
+CREATE INDEX "auditeur_idempotency_event" ON "auditeur_idempotency" ("tenant_id","event_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "auditeur_keys_one_per_subject" ON "auditeur_keys" ("tenant_id","subject_id") WHERE "scope" = 'subject' and "destroyed_at" is null;--> statement-breakpoint
 CREATE UNIQUE INDEX "auditeur_keys_one_per_tenant" ON "auditeur_keys" ("tenant_id","scope") WHERE "scope" in ('secret-hmac', 'index') and "destroyed_at" is null;--> statement-breakpoint
+CREATE INDEX "auditeur_keys_subject" ON "auditeur_keys" ("tenant_id","subject_id") WHERE "subject_id" is not null;--> statement-breakpoint
+CREATE INDEX "auditeur_keys_event" ON "auditeur_keys" ("tenant_id","event_id") WHERE "event_id" is not null;--> statement-breakpoint
 CREATE INDEX "auditeur_pending_order" ON "auditeur_pending" ("tenant_id","recorded_at","id");--> statement-breakpoint
+CREATE INDEX "auditeur_subject_refs_event" ON "auditeur_subject_refs" ("tenant_id","event_id");--> statement-breakpoint
 CREATE INDEX "auditeur_subjects_email" ON "auditeur_subjects" ("tenant_id","email_hmac");

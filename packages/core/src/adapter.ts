@@ -26,6 +26,8 @@ export interface IndexColumns {
   /** Set for external entries only. For internal ones, the column holds `recordedAt`. */
   occurredAt: string | null;
   idempotencyKey: string | null;
+  /** The event's retention tier, or `null` for the default tier. */
+  tier: string | null;
 }
 
 export type SubjectRole =
@@ -223,6 +225,8 @@ export interface Tamper {
   setHead(tenantId: string, head: ChainHead): Promise<void>;
   deleteCheckpoint(tenantId: string, sequence: number): Promise<void>;
   setCheckpoint(checkpoint: Checkpoint): Promise<void>;
+  /** Stores a purge record as given, signed or not. */
+  insertPurgeRecord(record: PurgeRecord): Promise<void>;
 }
 
 export interface DataKey {
@@ -240,6 +244,8 @@ export interface KeyRequest {
   tenant: readonly TenantKeyScope[];
   /** A new key, used by this entry only, for values that belong to no one. */
   entry: boolean;
+  /** The entry the new key is for, so redaction and purge can find it. */
+  entryId?: string;
 }
 
 export interface KeySet {
@@ -267,6 +273,162 @@ export interface KeyStore<Tx = unknown> {
   /** With `tx`, also finds keys that `tx` created and has not committed yet. */
   getKey(tenantId: string, kid: string, tx?: Tx | null): Promise<DataKey | null>;
   destroy(tenantId: string, kids: string[]): Promise<void>;
+  /** Every key a subject has had, destroyed ones too: for a subject export. */
+  subjectKids(tenantId: string, subjectId: string): Promise<string[]>;
+}
+
+/** While active, erase, redact and purge leave the entries a hold covers alone. */
+export interface Hold {
+  tenantId: string;
+  holdId: string;
+  /** Covers only entries that mention this person. `null`: every person. */
+  subjectId: string | null;
+  /** Covers only entries that match. `null`: every entry. Emails are already subject ids. */
+  filter: ResolvedFilter | null;
+  reason: string;
+  placedBy: string;
+  placedAt: string;
+  releasedBy: string | null;
+  releasedAt: string | null;
+}
+
+export type NewHold = Pick<
+  Hold,
+  'tenantId' | 'holdId' | 'subjectId' | 'filter' | 'reason' | 'placedBy'
+>;
+
+/**
+ * Every lifecycle change writes its own entry in the same transaction, so the change and its
+ * record commit together.
+ */
+export interface Recorded {
+  entry: NewEntry;
+  /** Seal the entry before the transaction commits, as `InsertOptions.seal`. */
+  seal: boolean;
+}
+
+export interface PlaceHoldRequest extends Recorded {
+  hold: NewHold;
+}
+
+export interface ReleaseHoldRequest extends Recorded {
+  tenantId: string;
+  holdId: string;
+  releasedBy: string;
+}
+
+export interface EraseRequest extends Recorded {
+  tenantId: string;
+  subjectId: string;
+  requestRef: string | null;
+}
+
+/** What an erasure did, stored with it so the sealer can sign a certificate once it is sealed. */
+export interface ErasureReceipt {
+  tenantId: string;
+  /** The `data.erased` entry. */
+  eventId: string;
+  subjectId: string;
+  requestRef: string | null;
+  /** The subject keys destroyed: none when the person was already erased. */
+  kidsDestroyed: string[];
+  /** Entries that mention the person. */
+  entriesAffected: number;
+  /** By the database clock. */
+  erasedAt: string;
+}
+
+export interface EraseResult {
+  entry: StoredEntry;
+  receipt: ErasureReceipt;
+}
+
+export interface RedactRequest extends Recorded {
+  tenantId: string;
+  entryId: string;
+}
+
+export interface RedactResult {
+  entry: StoredEntry;
+  kidsDestroyed: string[];
+}
+
+export interface PurgePlanRequest {
+  tenantId: string;
+  tier: string;
+  /** `true`: entries with no tier are in this one. */
+  isDefault: boolean;
+  /** Entries that happened before this time are past their retention. */
+  before: string;
+  /** The most entries one purge removes. */
+  limit: number;
+}
+
+export interface PurgePlan {
+  /** Sealed entries past retention and under no hold, as `[first, last]` sequence ranges. */
+  ranges: Array<[number, number]>;
+  count: number;
+  /** The active holds when planned. The purge refuses to run if they changed since. */
+  holdIds: string[];
+}
+
+/**
+ * A signed statement that the entries at these sequences were deleted on purpose (spec
+ * section 11). `verify()` accepts a missing entry only when a record lists it.
+ */
+export interface PurgeRecord {
+  tenantId: string;
+  purgeId: string;
+  tier: string;
+  /** RFC 3339 UTC with milliseconds. */
+  before: string;
+  ranges: Array<[number, number]>;
+  count: number;
+  createdAt: string;
+  keyId: string;
+  /** Ed25519 over the canonical payload, as base64url. */
+  signature: string;
+}
+
+export interface PurgeRequest extends Recorded {
+  record: PurgeRecord;
+  holdIds: string[];
+}
+
+export interface CleanUpRequest {
+  tenantId: string;
+  /** Entries per batch: each batch is a transaction of its own. */
+  batch: number;
+}
+
+export interface PurgeResult {
+  entry: StoredEntry;
+  deleted: number;
+  /** Whole partitions dropped instead of deleting their rows one by one. */
+  partitionsDropped: number;
+}
+
+/** A signed erasure certificate (spec section 12), made by the sealer. */
+export interface ErasureCertificate {
+  tenantId: string;
+  eventId: string;
+  /** The canonical payload that was signed, as JSON text. */
+  payload: string;
+  keyId: string;
+  signature: string;
+}
+
+/** An erasure whose `data.erased` entry is sealed, and that has no certificate yet. */
+export interface UncertifiedErasure {
+  receipt: ErasureReceipt;
+  sequence: number;
+}
+
+export interface TierCount {
+  /** `null`: entries with no tier. */
+  tier: string | null;
+  count: number;
+  oldest: string | null;
 }
 
 /**
@@ -314,6 +476,45 @@ export interface DatabaseAdapter<Tx = unknown> {
   /** Checkpoints `anchor` has no receipt for, oldest first. */
   unanchored(anchor: string, options: { limit: number }): Promise<Checkpoint[]>;
   anchorLag(anchor: string): Promise<AnchorLag>;
+  /** Places a hold. Waits for an erase, redact or purge of the tenant in progress. */
+  placeHold(request: PlaceHoldRequest): Promise<Hold>;
+  /** Releases an active hold. `null` when there is no such hold, or it is already released. */
+  releaseHold(request: ReleaseHoldRequest): Promise<Hold | null>;
+  holds(tenantId: string, options: { active: boolean }): Promise<Hold[]>;
+  /**
+   * Destroys the subject's keys and their directory rows, and writes the entry, in one
+   * transaction. Throws `AuditHoldError` when an active hold covers an entry about them.
+   */
+  erase(request: EraseRequest): Promise<EraseResult>;
+  /** Destroys the entry's own key. Throws `AuditHoldError` when an active hold covers it. */
+  redact(request: RedactRequest): Promise<RedactResult>;
+  /** Entries that mention the subject in any role, oldest first, after the entry `after`. */
+  subjectEntries(
+    tenantId: string,
+    subjectId: string,
+    options: { after: string | null; limit: number },
+  ): Promise<StoredEntry[]>;
+  planPurge(request: PurgePlanRequest): Promise<PurgePlan>;
+  /**
+   * Stores the record and deletes the entries it lists, with the keys no other entry needs, in
+   * one transaction. Throws `AuditHoldError` when the active holds are not `holdIds`.
+   */
+  purge(request: PurgeRequest): Promise<PurgeResult>;
+  /**
+   * Deletes what purged entries leave behind, for every purge of the tenant not cleaned up
+   * yet: their subject references, idempotency keys and own keys, then the keys and directory
+   * rows of people no remaining entry mentions. In batches, so no lock is held for long. Returns
+   * how many purges it finished.
+   */
+  cleanUpPurges(request: CleanUpRequest): Promise<number>;
+  /** The tenant's purge records, oldest first. */
+  purgeRecords(tenantId: string): Promise<PurgeRecord[]>;
+  /** How many entries each tier holds, and the oldest. */
+  tierCounts(tenantId: string): Promise<TierCount[]>;
+  uncertifiedErasures(options: { limit: number }): Promise<UncertifiedErasure[]>;
+  /** Stores a certificate. A second one for the same entry is ignored. */
+  insertCertificate(certificate: ErasureCertificate): Promise<void>;
+  certificate(tenantId: string, eventId: string): Promise<ErasureCertificate | null>;
   /** A key store kept in the same database, used when the app passes `keys: { kek }`. */
   keyStore?(kek: KeyEncryptionKey): KeyStore<Tx>;
 }

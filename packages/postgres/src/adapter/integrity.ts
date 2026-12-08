@@ -139,15 +139,16 @@ function toCheckpoint(row: Row): Checkpoint {
     headHash: row.head_hash!,
     createdAt: row.created_at!,
     keyId: row.key_id!,
-    signature: row
-      .signature!.replaceAll(/\s/g, '')
-      .replaceAll('+', '-')
-      .replaceAll('/', '_')
-      .replace(/=+$/, ''),
+    signature: base64ToBase64Url(row.signature!),
   };
 }
 
-function base64UrlToBase64(text: string): string {
+/** Postgres's base64 (with line breaks every 76 characters) as base64url. */
+export function base64ToBase64Url(text: string): string {
+  return text.replaceAll(/\s/g, '').replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+export function base64UrlToBase64(text: string): string {
   const plain = text.replaceAll('-', '+').replaceAll('_', '/');
 
   return plain + '='.repeat((4 - (plain.length % 4)) % 4);

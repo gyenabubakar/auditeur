@@ -12,6 +12,7 @@ import {
   char,
   check,
   index,
+  jsonb,
   pgSchema,
   pgTable,
   primaryKey,
@@ -71,6 +72,7 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
       country: char('country', { length: 2 }),
       occurredAt: timestamptz('occurred_at'),
       idempotencyKey: text('idempotency_key'),
+      tier: text('tier'),
     },
     (t) => [
       primaryKey({ name: 'auditeur_events_pkey', columns: [t.tenantId, t.recordedAt, t.id] }),
@@ -173,6 +175,7 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
       kid: text('kid').notNull(),
       scope: text('scope').notNull(),
       subjectId: text('subject_id'),
+      eventId: text('event_id'),
       kekId: text('kek_id').notNull(),
       wrapped: bytea('wrapped'),
       createdAt: timestamptz('created_at')
@@ -194,6 +197,12 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
       uniqueIndex('auditeur_keys_one_per_tenant')
         .on(t.tenantId, t.scope)
         .where(sql`${t.scope} in ('secret-hmac', 'index') and ${t.destroyedAt} is null`),
+      index('auditeur_keys_subject')
+        .on(t.tenantId, t.subjectId)
+        .where(sql`${t.subjectId} is not null`),
+      index('auditeur_keys_event')
+        .on(t.tenantId, t.eventId)
+        .where(sql`${t.eventId} is not null`),
     ],
   );
 
@@ -226,6 +235,7 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
         name: 'auditeur_subject_refs_pkey',
         columns: [t.tenantId, t.subjectId, t.eventId, t.role],
       }),
+      index('auditeur_subject_refs_event').on(t.tenantId, t.eventId),
     ],
   );
 
@@ -239,6 +249,7 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
     },
     (t) => [
       primaryKey({ name: 'auditeur_idempotency_pkey', columns: [t.tenantId, t.idempotencyKey] }),
+      index('auditeur_idempotency_event').on(t.tenantId, t.eventId),
     ],
   );
 
@@ -284,6 +295,81 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
     ],
   );
 
+  const auditeurHolds = table(
+    'auditeur_holds',
+    {
+      tenantId: text('tenant_id').notNull(),
+      holdId: text('hold_id').notNull(),
+      subjectId: text('subject_id'),
+      filter: jsonb('filter'),
+      reason: text('reason').notNull(),
+      placedBy: text('placed_by').notNull(),
+      placedAt: timestamptz('placed_at').notNull().default(MS_NOW),
+      releasedBy: text('released_by'),
+      releasedAt: timestamptz('released_at'),
+    },
+    (t) => [
+      primaryKey({ name: 'auditeur_holds_pkey', columns: [t.tenantId, t.holdId] }),
+      check('auditeur_holds_released', sql`(${t.releasedBy} is null) = (${t.releasedAt} is null)`),
+    ],
+  );
+
+  const auditeurPurges = table(
+    'auditeur_purges',
+    {
+      tenantId: text('tenant_id').notNull(),
+      purgeId: text('purge_id').notNull(),
+      tier: text('tier').notNull(),
+      before: timestamptz('before').notNull(),
+      ranges: jsonb('ranges').notNull(),
+      count: bigint('count', { mode: 'number' }).notNull(),
+      createdAt: timestamptz('created_at').notNull(),
+      keyId: text('key_id').notNull(),
+      signature: bytea('signature').notNull(),
+    },
+    (t) => [primaryKey({ name: 'auditeur_purges_pkey', columns: [t.tenantId, t.purgeId] })],
+  );
+
+  const auditeurErasures = table(
+    'auditeur_erasures',
+    {
+      tenantId: text('tenant_id').notNull(),
+      eventId: text('event_id').notNull(),
+      subjectId: text('subject_id').notNull(),
+      requestRef: text('request_ref'),
+      kidsDestroyed: jsonb('kids_destroyed').notNull(),
+      entriesAffected: bigint('entries_affected', { mode: 'number' }).notNull(),
+      erasedAt: timestamptz('erased_at').notNull().default(MS_NOW),
+    },
+    (t) => [primaryKey({ name: 'auditeur_erasures_pkey', columns: [t.tenantId, t.eventId] })],
+  );
+
+  const auditeurPurgeSteps = table(
+    'auditeur_purge_steps',
+    {
+      tenantId: text('tenant_id').notNull(),
+      purgeId: text('purge_id').notNull(),
+      step: text('step').notNull(),
+      doneAt: timestamptz('done_at').notNull().default(MS_NOW),
+    },
+    (t) => [
+      primaryKey({ name: 'auditeur_purge_steps_pkey', columns: [t.tenantId, t.purgeId, t.step] }),
+      check('auditeur_purge_steps_step', sql`${t.step} in ('deleted', 'cleaned')`),
+    ],
+  );
+
+  const auditeurCertificates = table(
+    'auditeur_certificates',
+    {
+      tenantId: text('tenant_id').notNull(),
+      eventId: text('event_id').notNull(),
+      payload: text('payload').notNull(),
+      keyId: text('key_id').notNull(),
+      signature: bytea('signature').notNull(),
+    },
+    (t) => [primaryKey({ name: 'auditeur_certificates_pkey', columns: [t.tenantId, t.eventId] })],
+  );
+
   return {
     ...(auditeurSchema === undefined ? {} : { auditeurSchema }),
     auditeurEvents,
@@ -297,6 +383,11 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
     auditeurMeta,
     auditeurCheckpoints,
     auditeurAnchorReceipts,
+    auditeurHolds,
+    auditeurPurges,
+    auditeurErasures,
+    auditeurCertificates,
+    auditeurPurgeSteps,
   };
 }
 
@@ -313,3 +404,8 @@ export const auditeurIdempotency = tables.auditeurIdempotency;
 export const auditeurMeta = tables.auditeurMeta;
 export const auditeurCheckpoints = tables.auditeurCheckpoints;
 export const auditeurAnchorReceipts = tables.auditeurAnchorReceipts;
+export const auditeurHolds = tables.auditeurHolds;
+export const auditeurPurges = tables.auditeurPurges;
+export const auditeurErasures = tables.auditeurErasures;
+export const auditeurCertificates = tables.auditeurCertificates;
+export const auditeurPurgeSteps = tables.auditeurPurgeSteps;

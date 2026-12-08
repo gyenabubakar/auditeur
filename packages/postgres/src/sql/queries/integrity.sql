@@ -18,7 +18,7 @@ select s.sequence::text as sequence, s.event_id, encode(s.prev_hash, 'hex') as p
     'outcome', e.outcome, 'changedFields', to_json(e.changed_fields), 'requestId', e.request_id,
     'country', e.country,
     'occurredAt', to_char(e.occurred_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-    'idempotencyKey', e.idempotency_key
+    'idempotencyKey', e.idempotency_key, 'tier', e.tier
   )::text as index,
   to_char(e.recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as recorded_at
 -- The page of seals comes first, so only its own entries are joined, whatever the planner's
@@ -55,7 +55,7 @@ select e.tenant_id, e.id, e.format::text as format,
     'outcome', e.outcome, 'changedFields', to_json(e.changed_fields), 'requestId', e.request_id,
     'country', e.country,
     'occurredAt', to_char(e.occurred_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-    'idempotencyKey', e.idempotency_key
+    'idempotencyKey', e.idempotency_key, 'tier', e.tier
   )::text as index,
   to_char(e.recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as recorded_at,
   null::text as sequence

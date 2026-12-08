@@ -28,6 +28,7 @@ export async function row(options: RowOptions = {}): Promise<NewEntry> {
     country: null,
     occurredAt: null,
     idempotencyKey: options.idempotencyKey ?? null,
+    tier: null,
   };
 
   const bodyText =
@@ -46,6 +47,7 @@ export async function row(options: RowOptions = {}): Promise<NewEntry> {
       requestId: null,
       occurredAt: null,
       idempotencyKey: index.idempotencyKey,
+      tier: index.tier,
     });
 
   return {

@@ -91,8 +91,8 @@ auditeur({
 });
 ```
 
-`authorize` runs inside every `query()` and `export()`, with the reader's context, so no read
-can skip it. Without it, every read is allowed, personal data is decrypted, and `sensitive()`
+`authorize` runs inside every `query()`, `export()` and `exportForSubject()` (operation
+`subject_export`), with the reader's context, so no read can skip it. Without it, every read is allowed, personal data is decrypted, and `sensitive()`
 values are masked. Your own routes still decide who can reach them.
 
 - A masked value reads as `{ $redacted: 'pii' }` or `{ $redacted: 'sensitive' }`, never as

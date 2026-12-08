@@ -94,7 +94,9 @@ export function sqlKeyStore(
         : await exec.query(KEYS(n, 'for_entry', { wanted: '$4' }), [
             tenantId,
             kek.id,
-            JSON.stringify(entry === null ? [] : [entry.row]),
+            JSON.stringify(
+              entry === null ? [] : [{ ...entry.row, event_id: request.entryId ?? null }],
+            ),
             JSON.stringify(wanted),
           ]);
 
@@ -183,6 +185,12 @@ export function sqlKeyStore(
       await db.executor(null).query(KEYS(n, 'destroy'), [tenantId, JSON.stringify(kids)]);
 
       for (const kid of kids) cache.delete(`${tenantId}\u0000${kid}`);
+    },
+
+    async subjectKids(tenantId, subjectId) {
+      const rows = await db.executor(null).query(KEYS(n, 'subject_kids'), [tenantId, subjectId]);
+
+      return rows.map((row) => row.kid!);
     },
   };
 }

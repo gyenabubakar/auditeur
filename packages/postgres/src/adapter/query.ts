@@ -10,12 +10,23 @@ const TIME = 'coalesce(e.occurred_at, e.recorded_at)';
  * Builds the WHERE clause of a filtered query. Every value is a parameter, so the SQL text
  * depends only on which keys are present: the `pg` binding prepares each text once.
  */
-class Where {
+export class Where {
   readonly params: unknown[];
   readonly conditions: string[] = [];
 
   constructor(tenantId: string, limit: number) {
     this.params = [tenantId, String(limit)];
+  }
+
+  /** The conditions `fn` adds, joined with `and`, taken out of this clause's own list. */
+  collect(fn: () => void): string {
+    const start = this.conditions.length;
+
+    fn();
+
+    const added = this.conditions.splice(start);
+
+    return added.length === 0 ? 'true' : added.map((condition) => `(${condition})`).join(' and ');
   }
 
   param(value: unknown): string {
@@ -88,7 +99,7 @@ export async function query(ctx: Ctx, tenantId: string, q: AdapterQuery): Promis
   return rows.map(toStoredEntry);
 }
 
-function filterOn(where: Where, filter: ResolvedFilter): void {
+export function filterOn(where: Where, filter: ResolvedFilter): void {
   where.anyOf('e.actor_id', filter.actor);
   where.anyOf('e.actor_type', filter.actorType);
   where.anyOf('e.outcome', filter.outcome);

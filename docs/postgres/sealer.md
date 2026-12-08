@@ -21,7 +21,7 @@ await sealer.stop();
 export async function GET() {
   const run = await audit.seal({ limit: 1000 });
 
-  return Response.json(run); // { sealed, tenants, more, checkpoints, anchored, anchorErrors }
+  return Response.json(run); // { sealed, tenants, more, checkpoints, anchored, anchorErrors, certificates }
 }
 ```
 
@@ -35,11 +35,13 @@ npx auditeur seal --watch --url "$DATABASE_URL"
 
 The CLI needs no KEK: sealing hashes the stored bytes and never decrypts. With
 `AUDITEUR_SIGNING_KEY` and `--key-id` (or `AUDITEUR_SIGNING_KEY_ID`) set, it also signs
-checkpoints ([Signing](../integrity/signing.md)). To send checkpoints to anchors, run the sealer
+checkpoints ([Signing](../integrity/signing.md)) and erasure certificates
+([erasure](../privacy/requests.md#the-erasure-certificate)). To send checkpoints to anchors, run the sealer
 from your own script with `startSealer()` and the `anchors` option.
 
-The sealer is the only process that needs the private signing key. Run it apart from the web
-app, so a break-in on the app cannot sign anything. On Cloudflare Workers, that is a Worker of
+The sealer and the [purge job](../privacy/retention.md) are the only processes that need the
+private signing key. Run them apart from the web app, so a break-in on the app cannot sign
+anything. On Cloudflare Workers, that is a Worker of
 its own with a Cron Trigger that calls `audit.seal()`.
 
 Running several sealers is safe. Each tenant is sealed by one sealer at a time; the others skip

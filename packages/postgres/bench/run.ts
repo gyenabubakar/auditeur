@@ -235,6 +235,7 @@ async function sealerThroughput(): Promise<void> {
           country: null,
           occurredAt: null,
           idempotencyKey: null,
+          tier: null,
         },
         subjects: [],
         directory: [],

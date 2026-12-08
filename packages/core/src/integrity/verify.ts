@@ -1,7 +1,13 @@
 import type { ChainHead, Checkpoint, CheckpointRange, DatabaseAdapter } from '~/adapter.ts';
 import { checkpointSignatureValid, sameCheckpoint } from './checkpoint.ts';
 import { DEFAULT_CHECKPOINTS } from './checkpointer.ts';
-import { ChainWalker, checkSignatures, Problems } from './walk.ts';
+import {
+  ChainWalker,
+  checkPurgeRecords,
+  checkSignatures,
+  Problems,
+  PurgedSequences,
+} from './walk.ts';
 import type { Anchor } from './anchor.ts';
 import type { CheckpointPolicy } from './checkpointer.ts';
 import type { VerifyingKey } from './signing.ts';
@@ -27,6 +33,8 @@ export interface VerifyReport {
   to: number;
   /** Seals checked. */
   checked: number;
+  /** Of those, seals whose entry a signed purge record says was deleted on purpose. */
+  purged: number;
   /** Checkpoints whose signature was checked. */
   checkpoints: number;
   problems: VerifyProblem[];
@@ -84,7 +92,7 @@ export async function verifyChain(
 
   await checkCheckpoints(run);
 
-  const walker = await walkChain(run);
+  const walker = await walkChain(run, await validPurges(run));
 
   if (head !== null && run.to === head.sequence && walker.next > run.to) {
     if (walker.lastHash !== head.hash) {
@@ -104,6 +112,7 @@ export async function verifyChain(
     from,
     to: run.to,
     checked: walker.checked,
+    purged: walker.purged,
     checkpoints: context.keys.size === 0 ? 0 : run.checkpoints.length,
     problems: run.problems.list,
     truncated: run.problems.truncated,
@@ -126,7 +135,20 @@ async function checkCheckpoints(run: Run): Promise<void> {
   }
 }
 
-async function walkChain(run: Run): Promise<ChainWalker> {
+/** The tenant's purge records that verify. A record copied from another tenant excuses nothing. */
+async function validPurges(run: Run): Promise<PurgedSequences> {
+  const records = (await run.db.purgeRecords(run.tenantId)).filter(
+    (record) => record.tenantId === run.tenantId,
+  );
+
+  if (records.length > 0 && run.context.keys.size === 0) {
+    run.notes.push('No public keys were given, so purge records were taken without checking.');
+  }
+
+  return new PurgedSequences(await checkPurgeRecords(records, run.context.keys, run.problems));
+}
+
+async function walkChain(run: Run, purged: PurgedSequences): Promise<ChainWalker> {
   const { db, tenantId, from, to } = run;
   const [before] = from > 1 ? await db.chain(tenantId, { fromSequence: from - 1, limit: 1 }) : [];
   const walker = new ChainWalker({
@@ -134,6 +156,7 @@ async function walkChain(run: Run): Promise<ChainWalker> {
     from,
     startHash: before?.sequence === from - 1 ? before.hash : undefined,
     checkpoints: new Map(run.checkpoints.map((checkpoint) => [checkpoint.sequence, checkpoint])),
+    purged,
     problems: run.problems,
   });
   let reading = from <= to ? db.chain(tenantId, { fromSequence: from, limit: PAGE }) : null;

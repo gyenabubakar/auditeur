@@ -12,7 +12,23 @@ import {
   publishToAnchors,
   verifyChain,
 } from './integrity/index.ts';
+import { certifyErasures } from './integrity/records.ts';
+import {
+  checkRetention,
+  cleanUpPurges,
+  erase,
+  erasureCertificate,
+  exportForSubject,
+  LIFECYCLE_EVENTS,
+  listHolds,
+  placeHold,
+  purge,
+  redact,
+  releaseHold,
+  retentionReport,
+} from './lifecycle/index.ts';
 import { build, prepare } from './pipeline/index.ts';
+import { unmarkedFields } from './pipeline/unmarked.ts';
 import {
   AuditLogExported,
   AuditLogViewed,
@@ -28,8 +44,12 @@ import { ulid } from './ulid.ts';
 import type {
   AdapterCapabilities,
   DatabaseAdapter,
+  ErasureCertificate,
+  ErasureReceipt,
+  Hold,
   InsertResult,
   KeyStore,
+  Recorded,
   SealResult,
 } from './adapter.ts';
 import type { JsonObject } from './canonicalize.ts';
@@ -55,6 +75,22 @@ import type {
   VerifyOptions,
   VerifyReport,
 } from './integrity/index.ts';
+import type {
+  CertificateOptions,
+  CleanUpOptions,
+  EraseOptions,
+  HoldOptions,
+  HoldsOptions,
+  LifecycleDeps,
+  PurgeOptions,
+  PurgeReport,
+  RedactOptions,
+  RedactReceipt,
+  ReleaseOptions,
+  RetentionOptions,
+  RetentionReport,
+  SubjectExportOptions,
+} from './lifecycle/index.ts';
 import type { Built, Prepared, PrepareRequest, Resolvers } from './pipeline/index.ts';
 import type {
   Authorize,
@@ -104,6 +140,17 @@ export interface AuditeurOptions<Tx> extends Resolvers {
    * values masked, and only the reader's own tenant.
    */
   authorize?: Authorize;
+  /**
+   * How long each tier keeps its entries; `purge()` deletes what is past it. Without it,
+   * nothing is ever deleted, and the instance warns once: a period nobody chose is hard to
+   * defend.
+   */
+  retention?: RetentionOptions;
+  /**
+   * Development checks, such as a warning when a field that looks like an email, an IP or a
+   * token is stored with no privacy marker. Off unless you pass `true`; nothing reads NODE_ENV.
+   */
+  dev?: boolean;
 }
 
 export type SealingMode = 'deferred' | 'inline';
@@ -125,6 +172,8 @@ export interface SealRun {
   checkpoints: number;
   /** Checkpoint copies sent to anchors in this run. */
   anchored: number;
+  /** Erasure certificates signed in this run. */
+  certificates: number;
   /** Anchors that failed. They never fail the run: the copies are retried on the next one. */
   anchorErrors: Error[];
 }
@@ -219,11 +268,33 @@ export interface Auditeur<Tx> extends AuditWriter<Tx> {
   query(options?: QueryOptions): Promise<QueryPage>;
   /** The matching entries as CSV or NDJSON, streamed. Logged as `audit_log.exported`. */
   export(options: ExportOptions): AsyncIterable<string>;
+  /** Places a legal hold: erase, redact and purge leave what it covers alone until released. */
+  hold(options: HoldOptions): Promise<Hold>;
+  release(options: ReleaseOptions): Promise<Hold>;
+  holds(options?: HoldsOptions): Promise<Hold[]>;
+  /** Makes a person's personal data unreadable in every entry, at once. */
+  erase(options: EraseOptions): Promise<ErasureReceipt>;
+  /** Makes one entry's `sensitive()` values unreadable. */
+  redact(options: RedactOptions): Promise<RedactReceipt>;
+  /** Deletes entries past their retention, with a signed record per tier. Run it as a job. */
+  purge(options?: PurgeOptions): Promise<PurgeReport>;
+  /**
+   * Finishes the cleanup after purges run with `cleanUp: false`, or cut short. Returns how many
+   * purges it finished.
+   */
+  cleanUpPurges(options?: CleanUpOptions): Promise<number>;
+  /** The signed certificate of an erasure, or `null` until the sealer has signed it. */
+  erasureCertificate(options: CertificateOptions): Promise<ErasureCertificate | null>;
+  retentionReport(options?: { tenantId?: string }): Promise<RetentionReport>;
+  /** Everything about one person, as JSON, for their access request. */
+  exportForSubject(options: SubjectExportOptions): AsyncIterable<string>;
 }
 
 const DEFAULT_SEAL_LIMIT = 1000;
 const DEFAULT_SEAL_INTERVAL_MS = 1000;
 const READ_LOG_WINDOW_MS = 10 * 60_000;
+const NO_RETENTION =
+  'No retention option, so no entry is ever deleted. Choose how long each tier keeps its entries.';
 
 /** What an `audit_log.*` entry about a read holds. */
 interface ReadRecord {
@@ -250,7 +321,12 @@ export function createInstance<Tx>(
   replaceable: boolean,
 ): Auditeur<Tx> {
   const { database } = options;
-  const events = registerEvents([...options.events, ...INTERNAL_EVENTS]);
+  checkRetention(options.retention, options.events);
+
+  // Said once, by the sealer, which every setup runs: not by every short-lived instance.
+  let retentionWarned = options.retention !== undefined || replaceable;
+
+  const events = registerEvents([...options.events, ...INTERNAL_EVENTS, ...LIFECYCLE_EVENTS]);
   const byAction = new Map([...events].map((event) => [event.action, event]));
   const capabilities = database.capabilities;
   const sealing = options.sealing ?? 'deferred';
@@ -290,10 +366,25 @@ export function createInstance<Tx>(
     }
   }
 
+  const warned = new Set<string>();
+
   async function prepareFor(request: Omit<PrepareRequest, 'defaultTenant'>): Promise<Prepared> {
     checkEvent(request.event);
 
-    return prepare({ ...request, defaultTenant: options.tenant?.default });
+    const prepared = await prepare({ ...request, defaultTenant: options.tenant?.default });
+
+    if (options.dev === true) {
+      for (const field of unmarkedFields(prepared)) {
+        const warning = `auditeur: ${request.event.action}: ${field} and has no privacy marker, so it is stored in clear. Mark it pii(), sensitive() or secret().`;
+
+        if (!warned.has(warning)) {
+          warned.add(warning);
+          console.warn(warning);
+        }
+      }
+    }
+
+    return prepared;
   }
 
   async function write(tx: unknown, prepared: Prepared[], links: Links): Promise<AuditEntry[]> {
@@ -434,6 +525,11 @@ export function createInstance<Tx>(
   }
 
   async function seal(runOptions: SealRunOptions = {}): Promise<SealRun> {
+    if (!retentionWarned) {
+      retentionWarned = true;
+      console.warn(`auditeur: ${NO_RETENTION}`);
+    }
+
     const limit = runOptions.limit ?? DEFAULT_SEAL_LIMIT;
     const tenants =
       runOptions.tenantId === undefined
@@ -446,6 +542,7 @@ export function createInstance<Tx>(
       checkpoints: 0,
       anchored: 0,
       anchorErrors: [],
+      certificates: 0,
     };
 
     const failures: unknown[] = [];
@@ -487,6 +584,16 @@ export function createInstance<Tx>(
             new AuditAdapterError(`Signing a checkpoint for ${tenantId} failed`, { cause: error }),
           );
         }
+      }
+    }
+
+    if (signer !== null) {
+      try {
+        run.certificates = await certifyErasures(db, signer, limit);
+      } catch (error) {
+        failures.push(
+          new AuditAdapterError('Signing erasure certificates failed', { cause: error }),
+        );
       }
     }
 
@@ -551,6 +658,8 @@ export function createInstance<Tx>(
         );
       }
 
+      if (options.retention === undefined) warnings.push(NO_RETENTION);
+
       return { sealing, ...adapterHealth, signed, anchors: anchorHealth, warnings };
     },
     async verify(verifyOptions) {
@@ -565,6 +674,17 @@ export function createInstance<Tx>(
       return (await keyring()).jwks;
     },
     query: (queryOptions = {}) => query(queryOptions),
+    hold: (holdOptions) => placeHold(lifecycleDeps, holdOptions),
+    release: (releaseOptions) => releaseHold(lifecycleDeps, releaseOptions),
+    holds: (holdsOptions) => listHolds(lifecycleDeps, holdsOptions),
+    erase: (eraseOptions) => erase(lifecycleDeps, eraseOptions),
+    redact: (redactOptions) => redact(lifecycleDeps, redactOptions),
+    purge: (purgeOptions) => purge(lifecycleDeps, purgeOptions),
+    cleanUpPurges: (cleanUpOptions) => cleanUpPurges(lifecycleDeps, cleanUpOptions),
+    erasureCertificate: (certificateOptions) =>
+      erasureCertificate(lifecycleDeps, certificateOptions),
+    retentionReport: (reportOptions) => retentionReport(lifecycleDeps, reportOptions),
+    exportForSubject: (exportOptions) => exportForSubject(lifecycleDeps, exportOptions),
     async *export(exportOptions) {
       const read = await prepareRead(
         readDeps,
@@ -602,6 +722,40 @@ export function createInstance<Tx>(
     events: byAction,
     authorize: options.authorize,
     defaultTenant: options.tenant?.default,
+  };
+
+  /** The entry that records a lifecycle change, built to be written in the change's transaction. */
+  async function recorded(
+    event: AuditEvent,
+    input: Record<string, unknown>,
+    tenantId: string,
+  ): Promise<Recorded> {
+    const current = currentStore();
+    const store = newStore(
+      { tenantId, actor: current?.context.actor ?? { type: 'system', name: 'auditeur' } },
+      current,
+    );
+    const item = await build({
+      prepared: await prepareFor({ event, input, mode: 'log', store }),
+      keyStore: await keyStore(),
+      tx: null,
+      resolvers: options,
+      causedBy: null,
+      batchId: null,
+    });
+
+    return { entry: item.row, seal: sealing === 'inline' };
+  }
+
+  const lifecycleDeps: LifecycleDeps = {
+    db,
+    keyStore,
+    keyring,
+    retention: options.retention,
+    read: readDeps,
+    tiers: new Map(options.events.map((event) => [event.action, event.options.tier])),
+    context: () => currentStore()?.context,
+    record: recorded,
   };
 
   async function query(queryOptions: QueryOptions): Promise<QueryPage> {

@@ -10,7 +10,7 @@ select e.tenant_id, e.id, e.format::text as format,
     'outcome', e.outcome, 'changedFields', to_json(e.changed_fields), 'requestId', e.request_id,
     'country', e.country,
     'occurredAt', to_char(e.occurred_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-    'idempotencyKey', e.idempotency_key
+    'idempotencyKey', e.idempotency_key, 'tier', e.tier
   )::text as index,
   to_char(e.recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as recorded_at,
   s.sequence::text as sequence, encode(s.prev_hash, 'hex') as prev_hash,
@@ -28,6 +28,20 @@ where e.tenant_id = $1 and e.id = $2
 -- $1: tenant, $2: limit.
 {{entry}}
 where e.tenant_id = $1
+order by e.recorded_at, e.id
+limit $2::int
+
+-- name: subject_entries
+-- Entries that mention the subject, oldest first. $1: tenant, $2: limit, $3: subject,
+-- $4: the id to start after, or null.
+{{entry}}
+where e.tenant_id = $1
+  and exists (
+    select 1 from {{subject_refs}} r
+    where r.tenant_id = e.tenant_id and r.event_id = e.id and r.subject_id = $3
+  )
+  and ($4::text is null
+    or (e.recorded_at, e.id) > (select recorded_at, id from {{events}} where tenant_id = $1 and id = $4))
 order by e.recorded_at, e.id
 limit $2::int
 

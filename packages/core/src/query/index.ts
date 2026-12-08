@@ -4,7 +4,7 @@ export type { ExportOptions } from './export.ts';
 export { filter, FilterBuilder, formatFilter, normalizeFilter, parseFilter } from './filter.ts';
 export type { FilterAst, FilterInput, TimeRange } from './filter.ts';
 export { AuditLogExported, AuditLogViewed, INTERNAL_EVENTS } from './internal-events.ts';
-export { loggedFilter, prepareRead, readPage } from './read.ts';
+export { loggedFilter, prepareRead, readPage, resolveEmails, viewOf } from './read.ts';
 export type {
   Authorize,
   AuthorizeRequest,

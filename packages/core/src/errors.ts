@@ -32,6 +32,20 @@ export class AuditPermissionError extends AuditError {
   override name = 'AuditPermissionError';
 }
 
+/**
+ * A legal hold stops an erase, redact or purge. `holdId` names it: `null` when the holds
+ * changed while a purge ran, and running it again re-checks them.
+ */
+export class AuditHoldError extends AuditError {
+  override name = 'AuditHoldError';
+  readonly holdId: string | null;
+
+  constructor(message: string, holdId: string | null) {
+    super(message);
+    this.holdId = holdId;
+  }
+}
+
 /** auditeur or an event is set up wrongly, such as an event registered in two instances. */
 export class AuditConfigError extends AuditError {
   override name = 'AuditConfigError';

@@ -22,6 +22,7 @@ create table {{events}} (
   country          char(2),
   occurred_at      timestamptz,
   idempotency_key  text,
+  tier             text,
   constraint auditeur_events_pkey primary key (tenant_id, recorded_at, id)
 ){{partition_by}};
 --> statement-breakpoint
@@ -87,6 +88,8 @@ create table {{keys}} (
   kid          text        not null,
   scope        text        not null,
   subject_id   text,
+  -- The entry an entry key is for: redaction and purge find it here.
+  event_id     text,
   kek_id       text        not null,
   wrapped      bytea,
   created_at   timestamptz not null default clock_timestamp(),
@@ -100,6 +103,10 @@ create table {{keys}} (
 create unique index auditeur_keys_one_per_subject on {{keys}} (tenant_id, subject_id) where scope = 'subject' and destroyed_at is null;
 --> statement-breakpoint
 create unique index auditeur_keys_one_per_tenant on {{keys}} (tenant_id, scope) where scope in ('secret-hmac', 'index') and destroyed_at is null;
+--> statement-breakpoint
+create index auditeur_keys_subject on {{keys}} (tenant_id, subject_id) where subject_id is not null;
+--> statement-breakpoint
+create index auditeur_keys_event on {{keys}} (tenant_id, event_id) where event_id is not null;
 --> statement-breakpoint
 
 -- Finds a person by email without storing the email: HMAC(tenant index key, normalized email).
@@ -122,6 +129,8 @@ create table {{subject_refs}} (
   constraint auditeur_subject_refs_pkey primary key (tenant_id, subject_id, event_id, role)
 );
 --> statement-breakpoint
+create index auditeur_subject_refs_event on {{subject_refs}} (tenant_id, event_id);
+--> statement-breakpoint
 
 -- Idempotency keys, in their own table so they stay unique when entries are partitioned.
 create table {{idempotency}} (
@@ -131,6 +140,8 @@ create table {{idempotency}} (
   recorded_at     timestamptz not null,
   constraint auditeur_idempotency_pkey primary key (tenant_id, idempotency_key)
 );
+--> statement-breakpoint
+create index auditeur_idempotency_event on {{idempotency}} (tenant_id, event_id);
 --> statement-breakpoint
 
 -- The schema version, and when logging started.
@@ -163,5 +174,73 @@ create table {{receipts}} (
   receipt      text,
   published_at timestamptz not null default date_trunc('milliseconds', clock_timestamp()),
   constraint auditeur_anchor_receipts_pkey primary key (anchor, tenant_id, sequence)
+);
+--> statement-breakpoint
+
+-- Legal holds. While released_at is null, erase, redact and purge leave what a hold covers alone.
+create table {{holds}} (
+  tenant_id   text        not null,
+  hold_id     text        not null,
+  subject_id  text,
+  filter      jsonb,
+  reason      text        not null,
+  placed_by   text        not null,
+  placed_at   timestamptz not null default date_trunc('milliseconds', clock_timestamp()),
+  released_by text,
+  released_at timestamptz,
+  constraint auditeur_holds_pkey primary key (tenant_id, hold_id),
+  constraint auditeur_holds_released check ((released_by is null) = (released_at is null))
+);
+--> statement-breakpoint
+
+-- Signed records of what each purge deleted. Insert-only.
+create table {{purges}} (
+  tenant_id  text        not null,
+  purge_id   text        not null,
+  tier       text        not null,
+  before     timestamptz not null,
+  ranges     jsonb       not null,
+  count      bigint      not null,
+  created_at timestamptz not null,
+  key_id     text        not null,
+  signature  bytea       not null,
+  constraint auditeur_purges_pkey primary key (tenant_id, purge_id)
+);
+--> statement-breakpoint
+
+-- The steps of each purge that are done. `deleted`: the entries the record lists are deleted or
+-- dropped (or kept on purpose, when a hold came first); only then may `cleaned` follow:
+-- subject references and keys are cleaned up. Insert-only.
+create table {{purge_steps}} (
+  tenant_id text        not null,
+  purge_id  text        not null,
+  step      text        not null,
+  done_at   timestamptz not null default date_trunc('milliseconds', clock_timestamp()),
+  constraint auditeur_purge_steps_pkey primary key (tenant_id, purge_id, step),
+  constraint auditeur_purge_steps_step check (step in ('deleted', 'cleaned'))
+);
+--> statement-breakpoint
+
+-- What each erasure did, for its certificate. Insert-only.
+create table {{erasures}} (
+  tenant_id        text        not null,
+  event_id         text        not null,
+  subject_id       text        not null,
+  request_ref      text,
+  kids_destroyed   jsonb       not null,
+  entries_affected bigint      not null,
+  erased_at        timestamptz not null default date_trunc('milliseconds', clock_timestamp()),
+  constraint auditeur_erasures_pkey primary key (tenant_id, event_id)
+);
+--> statement-breakpoint
+
+-- Erasure certificates the sealer signed. Insert-only.
+create table {{certificates}} (
+  tenant_id text  not null,
+  event_id  text  not null,
+  payload   text  not null,
+  key_id    text  not null,
+  signature bytea not null,
+  constraint auditeur_certificates_pkey primary key (tenant_id, event_id)
 );
 --> statement-breakpoint

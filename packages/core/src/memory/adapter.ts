@@ -13,11 +13,14 @@ import type {
   SealOptions,
   SealResult,
   StoredEntry,
+  SubjectRef,
   Tamper,
 } from '~/adapter.ts';
 import { memoryKeyStore } from './key-store.ts';
+import { memoryLifecycle } from './lifecycle.ts';
 import { page } from './query.ts';
 import { MemoryTx, refuseDeadlock, waitFor } from './tx.ts';
+import type { MemoryKeyStore } from './key-store.ts';
 
 export interface MemoryAdapterOptions {
   /** The database clock. Tests can fix it. */
@@ -73,7 +76,8 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
   const receipts = new Set<string>();
   /** `tenant \0 email HMAC \0 subject`, as the Postgres subjects table holds them. */
   const directory = new Set<string>();
-  const keyStores = new Map<string, KeyStore<unknown>>();
+  const refs = new Map<string, readonly SubjectRef[]>();
+  const keyStores = new Map<string, MemoryKeyStore>();
   // Each tenant's chain head lock: the end of the queue of those holding or waiting for it,
   // and the transactions in that queue.
   const headLocks = new Map<string, { tail: Promise<void>; txs: Set<MemoryTx> }>();
@@ -112,6 +116,8 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
         committed.set(entryKey(row.tenantId, row.id), row);
 
         if (row.seal === null) pending.add(entryKey(row.tenantId, row.id));
+
+        refs.set(entryKey(row.tenantId, row.id), tx.refs.get(entryKey(row.tenantId, row.id)) ?? []);
 
         for (const listed of tx.directories.get(entryKey(row.tenantId, row.id)) ?? []) {
           directory.add(`${row.tenantId}\u0000${listed.emailHmac}\u0000${listed.subjectId}`);
@@ -193,6 +199,7 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
 
     tx.rows.push(entry);
     tx.directories.set(entryKey(row.tenantId, row.id), row.directory);
+    tx.refs.set(entryKey(row.tenantId, row.id), row.subjects);
 
     if (key !== null) {
       reservations.set(key, { tx, entry });
@@ -304,8 +311,39 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
     return { sealed: entries.length, lastSequence: head?.sequence ?? null };
   }
 
+  const lifecycle = memoryLifecycle({
+    clock,
+    committed,
+    refs,
+    directory,
+    byIdempotencyKey,
+    keyStores: () => [...keyStores.values()],
+    record: async (recorded) => {
+      const [result] = await adapter.transaction((tx) =>
+        adapter.insert(tx, [recorded.entry], { seal: recorded.seal }),
+      );
+
+      return result!.entry;
+    },
+  });
+
   const adapter: MemoryAdapter = {
     capabilities: { transactions: 'interactive', sealing: 'both', maxBatch: null },
+    placeHold: lifecycle.placeHold,
+    releaseHold: lifecycle.releaseHold,
+    holds: lifecycle.holds,
+    erase: lifecycle.erase,
+    redact: lifecycle.redact,
+    subjectEntries: lifecycle.subjectEntries,
+    planPurge: lifecycle.planPurge,
+    purge: lifecycle.purge,
+    // The memory adapter cleans up inside purge() itself: nothing is ever left to do here.
+    cleanUpPurges: async () => 0,
+    purgeRecords: lifecycle.purgeRecords,
+    tierCounts: lifecycle.tierCounts,
+    uncertifiedErasures: lifecycle.uncertifiedErasures,
+    insertCertificate: lifecycle.insertCertificate,
+    certificate: lifecycle.certificate,
 
     async transaction(fn) {
       const tx = new MemoryTx();
@@ -561,6 +599,9 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
       },
       async setCheckpoint(checkpoint) {
         checkpointsOf(checkpoint.tenantId).set(checkpoint.sequence, { ...checkpoint });
+      },
+      async insertPurgeRecord(record) {
+        lifecycle.insertPurgeRecord(record);
       },
     },
 

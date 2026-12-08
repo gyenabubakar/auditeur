@@ -88,16 +88,27 @@ describe('the auditeur command', () => {
       seal: record('seal'),
       health: record('health'),
       verify: record('verify'),
+      lifecycle: (name, options) => record(name)(options),
     };
 
     const cli = io({}, async () => database);
 
     expect(await runCli(['verify', '--tenant', 't', '--from', '2'], cli)).toBe(0);
     expect(await runCli(['seal', '--watch', '--key-id', 'sig_1'], cli)).toBe(0);
+    expect(
+      await runCli(
+        ['purge', '--tenant', 't', '--by', 'ops:jo', '--retention', 'standard=1y', '--dry-run'],
+        cli,
+      ),
+    ).toBe(0);
+    expect(await runCli(['erase', '--tenant', 't', '--by', 'ops:jo'], cli)).toBe(1);
     expect(seen).toEqual([
       ['verify', { tenant: 't', from: 2 }],
       ['seal', { watch: true, keyId: 'sig_1', interval: 1000, limit: 1000 }],
+      ['purge', { tenant: 't', by: 'ops:jo', retention: 'standard=1y', dryRun: true }],
     ]);
+
+    expect(cli.stderr()).toContain("required option '--subject <id>' not specified");
   });
 
   it('says when @auditeur/postgres is missing', async () => {

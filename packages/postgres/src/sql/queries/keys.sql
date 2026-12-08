@@ -11,12 +11,12 @@ where k.tenant_id = $1 and k.destroyed_at is null
 
 -- name: for_entry
 -- Stores the entry's new key, if any, and reads the subject and tenant keys it needs.
--- $1: tenant, $2: KEK id, $3: the entry key as a JSON list of { kid, wrapped } (or []),
--- $4: the wanted keys.
+-- $1: tenant, $2: KEK id, $3: the entry key as a JSON list of { kid, wrapped, event_id }
+-- (or []), $4: the wanted keys.
 with entry_key as (
-  insert into {{keys}} (tenant_id, kid, scope, kek_id, wrapped)
-  select $1, x.kid, 'entry', $2, decode(x.wrapped, 'base64')
-  from json_to_recordset($3::json) as x(kid text, wrapped text)
+  insert into {{keys}} (tenant_id, kid, scope, event_id, kek_id, wrapped)
+  select $1, x.kid, 'entry', x.event_id, $2, decode(x.wrapped, 'base64')
+  from json_to_recordset($3::json) as x(kid text, wrapped text, event_id text)
 )
 {{live}}
 
@@ -36,6 +36,12 @@ returning kid, scope, subject_id, kek_id, encode(wrapped, 'base64') as wrapped
 select kid, scope, subject_id, kek_id, encode(wrapped, 'base64') as wrapped
 from {{keys}}
 where tenant_id = $1 and kid = $2 and wrapped is not null
+
+-- name: subject_kids
+-- Every key the subject has had, destroyed ones too. $1: tenant, $2: subject.
+select kid from {{keys}}
+where tenant_id = $1 and scope = 'subject' and subject_id = $2
+order by created_at, kid
 
 -- name: destroy
 -- $1: tenant, $2: a JSON list of kids.

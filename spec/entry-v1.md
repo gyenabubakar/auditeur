@@ -1,10 +1,8 @@
 # Entry format, version 1
 
-Status: **draft**. It may change in ways that break stored entries until the first release
-candidate of `1.0.0`. Entries written by alpha or beta releases may then fail to verify or
-decrypt with later releases. From the first release candidate on, entries that are already
-stored must always verify and decrypt, so a change that would break them needs a new format
-version (`"format": 2`) that readers support alongside this one.
+Status: **final**. Entries that are already stored must always verify and decrypt, so a
+change that would break them needs a new format version (`"format": 2`) that readers support
+alongside this one, forever. The test vectors in [`vectors/`](./vectors/) do not change.
 
 This is the contract for what auditeur stores and hashes. Anyone can build a verifier from it
 and the test vectors in [`vectors/`](./vectors/), without reading auditeur's code.
@@ -48,6 +46,7 @@ type AuditEntry = {
   causedBy: string | null; // id of the entry that triggered this one
   batchId: string | null;
   idempotencyKey: string | null;
+  tier: string | null; // the retention tier, section 11; null for the default tier
 
   occurredAt: string; // equals recordedAt unless source is 'external'
   recordedAt: string; // assigned by the database clock, never by the caller
@@ -107,7 +106,8 @@ The body is a JSON object with exactly these members:
 - `format`: the number `1`.
 - `id`, `tenantId`, `action`, `eventVersion`, `source`, `actor`, `target`, `affectedUser`,
   `outcome`, `denialReason`, `changes`, `metadata`, `origin`, `requestId`, `causedBy`,
-  `batchId` and `idempotencyKey`: as in section 2, with the privacy envelopes of section 4.
+  `batchId`, `idempotencyKey` and `tier`: as in section 2, with the privacy envelopes of
+  section 4.
 - `occurredAt`: the caller's time when `source` is `'external'`, else `null`.
 
 - `recordedAt` and `seal` are **not** in the body. The database assigns `recordedAt` at
@@ -249,8 +249,17 @@ Postgres, the column default is `date_trunc('milliseconds', clock_timestamp())`.
 - `action` MUST match `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`, and SHOULD be in the past tense,
   such as `member.role_updated`.
 - These categories are reserved for entries auditeur writes itself:
-  - `audit_log.*`: reads, exports, holds, purges and erasures of the log
-  - `data.*`: erasure records
+  - `audit_log.*`: reads, exports, holds and purges of the log
+  - `data.*`: erasures and redactions
+- Each change to what the log keeps writes one entry, in the same transaction as the change:
+  - `audit_log.hold_placed` (`metadata`: `holdId`, `subjectId`, `filter`, and `reason`
+    encrypted with the entry's own key) and `audit_log.hold_released` (`holdId`).
+  - `data.erased`: `affectedUser` is `{ id, email: null, name: null }`, never the erased
+    values; `metadata.requestRef` is the caller's reference.
+  - `data.redacted`: `target` is `{ type: 'audit_entry', id }`; `metadata.reason` is encrypted
+    with the entry's own key.
+  - `audit_log.purged` (`purgeId`, `tier`, `before`, `count`), and
+    `audit_log.subject_exported` (`affectedUser` as in `data.erased`; `count`, `complete`).
 - Each read of the log writes one entry, as the reader, in the tenant read:
   - `audit_log.viewed`, for `query()`, with `metadata` `{ filter, order, count }`. One entry per
     reader, filter, order and 10 minutes: its `idempotencyKey` is made from those four.
@@ -289,6 +298,9 @@ fingerprint recomputes.
 [`vectors/checkpoint-v1.json`](./vectors/checkpoint-v1.json) holds one signed checkpoint
 (section 9) with its key, the exact payload text and the signature. Ed25519 is deterministic,
 so a signer is correct when it reproduces the signature byte for byte.
+[`vectors/purge-v1.json`](./vectors/purge-v1.json) (section 11) and
+[`vectors/erasure-v1.json`](./vectors/erasure-v1.json) (section 12) do the same for a purge
+record and an erasure certificate, with the same key.
 
 ## 9. Checkpoints
 
@@ -332,7 +344,8 @@ check without database access. Lines come in this order:
 1. A header: `{ "type": "auditeur.bundle", "v": 1, "tenantId", "from", "to", "createdAt" }`.
 2. `{ "type": "key", "jwk" }` for each key that signed a checkpoint in the bundle.
 3. `{ "type": "checkpoint", …the fields of section 9 }` for each checkpoint from `from` to
-   `to`.
+   `to`, then `{ "type": "purge", …the fields of section 11 }` for each purge record that lists
+   a sequence from `from` to `to`. Keys come for the purge records' signers too.
 4. `{ "type": "link", "sequence", "eventId", "prevHash", "hash", "sealedAt", "entry" }` for each
    sequence from `from` to `to`. `entry` is `{ "recordedAt", "bodyHash", "body" }`, with the
    stored body bytes in base64url, or `null` when the entry is gone.
@@ -343,9 +356,66 @@ A verifier recomputes every body hash and seal hash, checks every `prevHash` aga
 before it (the first link's `prevHash` cannot be checked, and is covered by the hash it feeds
 into), checks each checkpoint's signature and that it matches the link at its sequence, and
 reports the range as proven only when a checkpoint signs the link at `to`. The verifier should
-use public keys it trusts, such as the publisher's JWKS, not the keys inside the bundle.
+use public keys it trusts, such as the publisher's JWKS, not the keys inside the bundle. A link
+whose `entry` is `null` is a problem unless a purge record that verifies lists its sequence.
 
-## 11. Differences from auditlog.dev
+## 11. Purge records
+
+Entries are deleted only past their retention, and each deletion is listed in a signed record.
+The seals of deleted entries stay, so the chain stays whole.
+
+```
+payload   = UTF-8( JCS({
+  "kind": "auditeur.purge",
+  "v": 1,
+  "tenantId": …,
+  "purgeId": …,
+  "tier": …,
+  "before": …,
+  "ranges": [[first, last], …],
+  "count": …,
+  "createdAt": …,
+  "keyId": …
+}) )
+signature = Ed25519(privateKey, payload)
+```
+
+- `ranges` are the sequences deleted, as inclusive runs in ascending order; `count` is how
+  many sequences they hold. `before` is the cutoff: the entries happened before it. `before`
+  and `createdAt` are written as in section 3.3.
+- The record MUST be committed before or with the deletion of any entry it lists, so a deleted
+  entry is never without its record.
+- A verifier MUST accept a seal without its entry only when a purge record of the same tenant,
+  whose signature verifies with a trusted key, lists the seal's sequence. A record of another
+  tenant excuses nothing.
+- An entry's retention tier is its body's `tier`, or the default tier when `tier` is `null`.
+  The tier is hashed with the body, so it cannot be changed to purge an entry early.
+
+## 12. Erasure certificates
+
+When an erasure's `data.erased` entry is sealed, the holder of the signing key signs:
+
+```
+payload   = JCS({
+  "kind": "auditeur.erasure",
+  "v": 1,
+  "tenantId": …,
+  "subjectId": …,
+  "requestRef": … | null,
+  "eventId": …,       // the data.erased entry
+  "sequence": …,      // its sequence in the chain
+  "kidsDestroyed": [ … ],
+  "entriesAffected": …,
+  "erasedAt": …,
+  "keyId": …
+})
+signature = Ed25519(privateKey, UTF-8(payload))
+```
+
+The certificate is the payload text and the signature (base64url, no padding). Anyone with the
+public key can check it, and check that the chain at `sequence` holds `eventId`.
+
+## 13. Differences from auditlog.dev
 
 The entry is based on the event model at [auditlog.dev](https://auditlog.dev). Every field it
 defines is here. These are the places where this format differs, and why:

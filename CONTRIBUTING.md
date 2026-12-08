@@ -19,8 +19,10 @@ A change that breaks one of these is not merged, whatever else it adds.
 8. **Every adapter passes the same conformance suite.** An adapter that cannot keep a
    guarantee must say so, and core must refuse the feature instead of faking it.
 
-The stored format is described in [`spec/entry-v1.md`](./spec/entry-v1.md). From the first
-release candidate of `1.0.0` on, no change may break entries that are already stored.
+The stored format is described in [`spec/entry-v1.md`](./spec/entry-v1.md), and it is final:
+no change may break entries that are already stored, or change a test vector in
+[`spec/vectors/`](./spec/vectors/). A breaking change needs a new format version, read
+alongside version 1.
 
 Decisions are recorded in [`spec/adr/`](./spec/adr/). A new design question gets an ADR before
 the work that depends on it starts.

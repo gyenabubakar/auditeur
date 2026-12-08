@@ -4,6 +4,7 @@ export type { BundleLine, ExportBundleOptions } from './bundle.ts';
 export { checkpointTenant, DEFAULT_CHECKPOINTS, publishToAnchors } from './checkpointer.ts';
 export type { CheckpointPolicy, Signer } from './checkpointer.ts';
 export { checkSigningOptions, keyringOf } from './keyring.ts';
+export { certificateSignatureValid, certifyErasures } from './records.ts';
 export type { Keyring, SigningOptions } from './keyring.ts';
 export { generateSigningKey, importSigningKey, importVerifyingKey } from './signing.ts';
 export type { Jwks, PublicJwk, SigningKey, VerifyingKey } from './signing.ts';

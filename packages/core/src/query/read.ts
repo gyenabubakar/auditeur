@@ -9,7 +9,8 @@ import { formatFilter, normalizeFilter } from './filter.ts';
 import type { FilterAst, FilterInput } from './filter.ts';
 import type { AuditEntryView, Description } from './view.ts';
 
-export type ReadOperation = 'query' | 'export';
+/** `subject_export`: everything about one person, for their access request. */
+export type ReadOperation = 'query' | 'export' | 'subject_export';
 
 export interface AuthorizeRequest {
   /** The reader's context, from `audit.context.run()` or `audit.bind()`, if any. */
@@ -141,10 +142,10 @@ export async function readPage(
  * `actor:` and `affected_user:` take emails as well as ids. An email is turned into the
  * subjects it belongs to through the directory, so no email is stored or compared in clear.
  */
-async function resolveEmails(
+export async function resolveEmails(
   db: DatabaseAdapter<unknown>,
   keyStore: KeyStore<unknown>,
-  read: PreparedRead,
+  read: Pick<PreparedRead, 'tenantId' | 'filter'>,
 ): Promise<FilterAst> {
   const resolved: FilterAst = { ...read.filter };
 
@@ -211,7 +212,7 @@ interface ViewOptions {
 }
 
 /** Decrypts as far as allowed, upcasts to the event's current version, and describes. */
-async function viewOf(
+export async function viewOf(
   deps: ReadDeps,
   stored: StoredEntry,
   options: ViewOptions,

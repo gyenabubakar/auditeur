@@ -29,5 +29,8 @@ await db.transaction(async (tx) => {
 - [Hardening with roles](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/roles.md)
 - [Backups and crypto-shredding](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/backups.md)
 - [Performance](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/performance.md)
+- [Erasure and access requests](https://github.com/gyenabubakar/auditeur/blob/main/docs/privacy/requests.md)
+- [Legal holds](https://github.com/gyenabubakar/auditeur/blob/main/docs/privacy/holds.md)
+- [Retention and purge](https://github.com/gyenabubakar/auditeur/blob/main/docs/privacy/retention.md)
 
 Postgres 15 to 18, through `pg` or Drizzle's own driver (`drizzle-orm/postgres`).

@@ -17,7 +17,12 @@ export interface DatabaseCli {
   seal(options: CommandOptions): Promise<number>;
   health(options: CommandOptions): Promise<number>;
   verify(options: CommandOptions): Promise<number>;
+  /** Holds, erasure, redaction, purge and subject exports, on a connected instance. */
+  lifecycle(name: LifecycleCommand, options: CommandOptions): Promise<number>;
 }
+
+export type LifecycleCommand =
+  'hold' | 'release' | 'erase' | 'redact' | 'purge' | 'retention' | 'export-subject';
 
 /** Where the CLI reads and writes. Tests replace it. */
 export interface CliIo {
@@ -63,7 +68,9 @@ function program(io: CliIo, exit: Exit): Command {
     .command('keys')
     .description('Signing keys for checkpoints')
     .command('generate')
-    .description('Make a signing key pair: the private key for the sealer, the public one for all')
+    .description(
+      'Make a signing key pair: the private key for the sealer and the purge job, the public one for all',
+    )
     .option('--id <keyId>', 'the key id (default: sig_<year>_<month>)')
     .action(async (options: KeysGenerateOptions) => keysGenerate(options, io));
 
@@ -78,7 +85,7 @@ function program(io: CliIo, exit: Exit): Command {
         'only what the ORM cannot make: triggers and the schema version',
       ).choices(['drizzle']),
     )
-    .option('--roles', 'also write least-rights roles (auditeur_writer, auditeur_sealer)')
+    .option('--roles', 'also write least-rights roles (writer, sealer, eraser, purger)')
     .option('--inline', "with --roles: let the app's role seal inline")
     .addOption(partitionOption())
     .option('--from <version>', 'only the migrations after this schema version', wholeNumber)
@@ -136,11 +143,86 @@ function program(io: CliIo, exit: Exit): Command {
       }
     });
 
+  lifecycleCommands(cli, io, exit);
+
   return cli;
 }
 
+/**
+ * Privacy and retention, for operators. Each needs AUDITEUR_KEK, as it writes an entry; purge
+ * needs AUDITEUR_SIGNING_KEY and AUDITEUR_SIGNING_KEY_ID too.
+ */
+function lifecycleCommands(cli: Command, io: CliIo, exit: Exit): void {
+  const commands: Array<[LifecycleCommand, string, (command: Command) => Command]> = [
+    [
+      'hold',
+      'Place a legal hold: erase, redact and purge leave what it covers alone',
+      (c) =>
+        c
+          .requiredOption('--reason <text>', 'why, such as the case number')
+          .option('--subject <id>', 'hold what mentions this person')
+          .option('--filter <filter>', 'hold what matches, such as "action:billing.*"'),
+    ],
+    ['release', 'Release a hold', (c) => c.requiredOption('--hold <id>', 'the hold id')],
+    [
+      'erase',
+      "Make a person's personal data unreadable in every entry",
+      (c) =>
+        c
+          .requiredOption('--subject <id>', 'the person')
+          .option('--ref <text>', 'your reference for the request, such as a ticket id'),
+    ],
+    [
+      'redact',
+      "Make one entry's sensitive values unreadable",
+      (c) => c.requiredOption('--entry <id>', 'the entry').requiredOption('--reason <text>', 'why'),
+    ],
+    [
+      'purge',
+      'Delete entries past their retention, with a signed record',
+      (c) => retentionOptions(c).option('--dry-run', 'count what would go, and delete nothing'),
+    ],
+    ['retention', 'Show each tier: how long it keeps entries, and its oldest', retentionOptions],
+    [
+      'export-subject',
+      'Print everything about one person as JSON, for their access request',
+      (c) => c.requiredOption('--subject <id>', 'the person'),
+    ],
+  ];
+
+  for (const [name, description, add] of commands) {
+    add(
+      databaseCommand(cli, { name, description })
+        .requiredOption('--tenant <id>', 'the tenant')
+        .requiredOption('--by <name>', 'who runs it, written into the entry it makes'),
+    ).action(async (options: CommandOptions) => {
+      const database = await io.database();
+
+      if (database === null) {
+        io.err(
+          `auditeur: "${name}" needs @auditeur/postgres. Install it, or run auditeur --help.\n`,
+        );
+        exit.code = 1;
+
+        return;
+      }
+
+      exit.code = await database.lifecycle(name, options);
+    });
+  }
+}
+
+function retentionOptions(command: Command): Command {
+  return command
+    .requiredOption(
+      '--retention <tiers>',
+      'how long each tier keeps entries: standard=1y,noisy=90d',
+    )
+    .option('--default-tier <tier>', 'the tier of events that name none');
+}
+
 /** Runs one of `@auditeur/postgres`'s commands, or says it is missing. */
-function runOn(io: CliIo, exit: Exit, name: keyof DatabaseCli) {
+function runOn(io: CliIo, exit: Exit, name: Exclude<keyof DatabaseCli, 'lifecycle'>) {
   return async (options: CommandOptions): Promise<void> => {
     const database = await io.database();
 
@@ -205,7 +287,7 @@ async function keysGenerate(options: KeysGenerateOptions, io: CliIo): Promise<vo
 
   io.out(`Key id: ${keyId}
 
-Private key (put it in a secret manager; only the sealer needs it):
+Private key (put it in a secret manager; only the sealer and the purge job need it):
 ${privateKey}
 
 Public key, as JWK (keep it forever in signing.publicKeys, and publish it):
@@ -233,6 +315,10 @@ async function verifyBundleCommand(options: CommandOptions, io: CliIo): Promise<
     io.out(
       `Checked ${report.checked} entries and ${report.checkpoints} checkpoints of ${report.tenantId ?? '?'}, sequences ${report.from ?? '?'} to ${report.to ?? '?'}.\n`,
     );
+
+    if (report.purged > 0) {
+      io.out(`Of those, ${report.purged} entries were purged, as signed purge records list.\n`);
+    }
 
     for (const problem of report.problems) io.out(`Problem: ${JSON.stringify(problem)}\n`);
     for (const note of report.notes) io.out(`Note: ${note}\n`);

@@ -34,8 +34,12 @@ then gets its entry.
 
 ## Insert-only
 
-Triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on `auditeur_events` and `auditeur_seals`.
-They stop mistakes and bugs. They do not stop a database owner, who can drop a trigger: the
+Triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on `auditeur_events`, `auditeur_seals`,
+`auditeur_checkpoints`, `auditeur_anchor_receipts`, `auditeur_purges`,
+`auditeur_purge_steps`, `auditeur_erasures` and `auditeur_certificates`. The one exception is the purge function, which deletes entries past
+their retention, and only the ones a signed purge record lists
+([retention and purge](../privacy/retention.md)). Holds can be released, never changed or
+deleted. The triggers stop mistakes and bugs. They do not stop a database owner, who can drop a trigger: the
 hash chain and, later, signed checkpoints are what show that kind of change. See
 [hardening with roles](roles.md) for the next layer.
 

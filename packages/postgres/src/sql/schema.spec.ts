@@ -26,6 +26,11 @@ const DRIZZLE_TABLE: Record<TableKey, keyof ReturnType<typeof auditeurTables>> =
   meta: 'auditeurMeta',
   checkpoints: 'auditeurCheckpoints',
   receipts: 'auditeurAnchorReceipts',
+  holds: 'auditeurHolds',
+  purges: 'auditeurPurges',
+  erasures: 'auditeurErasures',
+  certificates: 'auditeurCertificates',
+  purgeSteps: 'auditeurPurgeSteps',
 };
 
 describe('the schema', () => {
@@ -71,6 +76,15 @@ describe('the schema', () => {
         columns.map((column) => [column.name, column.notNull]),
       );
     }
+  });
+
+  it("keeps the example app's triggers migration the same as `auditeur generate --orm drizzle`", () => {
+    const drizzle = join(import.meta.dirname, '../../../../examples/sveltekit/drizzle');
+    const folder = readdirSync(drizzle).find((name) => name.endsWith('_auditeur-triggers'))!;
+    const written = readFileSync(join(drizzle, folder, 'migration.sql'), 'utf8');
+
+    // Run `npx auditeur generate --orm drizzle --out <that migration.sql>` in the example to fix.
+    expect(written.trim()).toBe(MIGRATIONS[0]!.extras(namesFor(), {}).trim());
   });
 
   it('only adds to every earlier schema version: no column dropped, renamed or changed', () => {

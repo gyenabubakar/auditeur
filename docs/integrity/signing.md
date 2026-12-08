@@ -13,9 +13,9 @@ npx auditeur keys generate
 ```
 
 It prints a key id (`sig_2026_12` by default), the private key, and the public key as a JWK.
-Put the private key in your secret manager. Only the sealer needs it.
+Put the private key in your secret manager. Only the sealer and the purge job need it.
 
-## Give the key to the sealer only
+## Give the key to the sealer and the purge job only
 
 The process that seals signs checkpoints when it has `signing.current`:
 

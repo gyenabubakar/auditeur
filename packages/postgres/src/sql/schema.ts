@@ -45,6 +45,7 @@ export const COLUMNS: Record<TableKey, Column[]> = {
     col('country', 'character(2)', false),
     col('occurred_at', 'timestamp with time zone', false),
     col('idempotency_key', 'text', false),
+    col('tier', 'text', false),
   ],
   pending: [
     col('tenant_id', 'text'),
@@ -65,6 +66,7 @@ export const COLUMNS: Record<TableKey, Column[]> = {
     col('kid', 'text'),
     col('scope', 'text'),
     col('subject_id', 'text', false),
+    col('event_id', 'text', false),
     col('kek_id', 'text'),
     col('wrapped', 'bytea', false),
     col('created_at', 'timestamp with time zone'),
@@ -99,10 +101,66 @@ export const COLUMNS: Record<TableKey, Column[]> = {
     col('receipt', 'text', false),
     col('published_at', 'timestamp with time zone'),
   ],
+  holds: [
+    col('tenant_id', 'text'),
+    col('hold_id', 'text'),
+    col('subject_id', 'text', false),
+    col('filter', 'jsonb', false),
+    col('reason', 'text'),
+    col('placed_by', 'text'),
+    col('placed_at', 'timestamp with time zone'),
+    col('released_by', 'text', false),
+    col('released_at', 'timestamp with time zone', false),
+  ],
+  purges: [
+    col('tenant_id', 'text'),
+    col('purge_id', 'text'),
+    col('tier', 'text'),
+    col('before', 'timestamp with time zone'),
+    col('ranges', 'jsonb'),
+    col('count', 'bigint'),
+    col('created_at', 'timestamp with time zone'),
+    col('key_id', 'text'),
+    col('signature', 'bytea'),
+  ],
+  erasures: [
+    col('tenant_id', 'text'),
+    col('event_id', 'text'),
+    col('subject_id', 'text'),
+    col('request_ref', 'text', false),
+    col('kids_destroyed', 'jsonb'),
+    col('entries_affected', 'bigint'),
+    col('erased_at', 'timestamp with time zone'),
+  ],
+  certificates: [
+    col('tenant_id', 'text'),
+    col('event_id', 'text'),
+    col('payload', 'text'),
+    col('key_id', 'text'),
+    col('signature', 'bytea'),
+  ],
+  purgeSteps: [
+    col('tenant_id', 'text'),
+    col('purge_id', 'text'),
+    col('step', 'text'),
+    col('done_at', 'timestamp with time zone'),
+  ],
 };
 
-/** Tables made insert-only by triggers. */
-export const INSERT_ONLY: readonly TableKey[] = ['events', 'seals', 'checkpoints', 'receipts'];
+/**
+ * Tables made insert-only by triggers. Entries can still be deleted, by the purge function
+ * only; holds can be released.
+ */
+export const INSERT_ONLY: readonly TableKey[] = [
+  'events',
+  'seals',
+  'checkpoints',
+  'receipts',
+  'purges',
+  'erasures',
+  'certificates',
+  'purgeSteps',
+];
 
 export interface SchemaOptions {
   /** Range-partition `auditeur_events` by month of `recorded_at`. Plain SQL setups only. */

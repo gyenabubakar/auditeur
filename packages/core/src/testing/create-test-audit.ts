@@ -121,6 +121,7 @@ function lazyKeyStore(store: Promise<KeyStore<unknown>>): KeyStore<unknown> {
     keysFor: async (tx, tenantId, request) => (await store).keysFor(tx, tenantId, request),
     getKey: async (tenantId, kid, tx) => (await store).getKey(tenantId, kid, tx),
     destroy: async (tenantId, kids) => (await store).destroy(tenantId, kids),
+    subjectKids: async (tenantId, subjectId) => (await store).subjectKids(tenantId, subjectId),
   };
 }
 

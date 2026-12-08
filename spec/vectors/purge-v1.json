@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "about": "A purge record (spec section 11), signed with the key of checkpoint-v1.json. Ed25519 is deterministic, so the signature is exact.",
+  "privateKey": "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v_VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g",
+  "publicKey": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+  "record": {
+    "tenantId": "tenant_acme",
+    "purgeId": "purge_01M9C0000000000000000000",
+    "tier": "standard",
+    "before": "2025-12-31T00:00:00.000Z",
+    "ranges": [
+      [1, 4],
+      [7, 7]
+    ],
+    "count": 5,
+    "createdAt": "2026-12-31T00:00:00.000Z",
+    "keyId": "sig_2026_01",
+    "signature": "1zEOYxZf04tU2BJDrjn2MIhcNc0T5hgk0NxbWhn71YVilvsvV81DPbbMhgfn-CflTCzKq3vzZMOysiwd4IPoBg"
+  },
+  "payload": "{\"before\":\"2025-12-31T00:00:00.000Z\",\"count\":5,\"createdAt\":\"2026-12-31T00:00:00.000Z\",\"keyId\":\"sig_2026_01\",\"kind\":\"auditeur.purge\",\"purgeId\":\"purge_01M9C0000000000000000000\",\"ranges\":[[1,4],[7,7]],\"tenantId\":\"tenant_acme\",\"tier\":\"standard\",\"v\":1}"
+}

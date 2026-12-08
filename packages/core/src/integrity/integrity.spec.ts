@@ -206,16 +206,22 @@ describe('anchors', () => {
 });
 
 describe('health', () => {
-  it('warns when the log is unsigned, then when nothing anchors it', async () => {
-    expect((await setup().audit.health()).warnings).toEqual([
+  it('warns when the log is unsigned, when nothing anchors it, and with no retention', async () => {
+    const retention = { tiers: { critical: '7y', standard: '1y' }, default: 'standard' };
+
+    expect((await setup({ retention }).audit.health()).warnings).toEqual([
       expect.stringContaining('The log is unsigned'),
     ]);
-    expect((await setup({ signing: SIGNING }).audit.health()).warnings).toEqual([
+    expect((await setup({ signing: SIGNING, retention }).audit.health()).warnings).toEqual([
       expect.stringContaining('No anchor is configured'),
     ]);
     expect(
-      (await setup({ signing: SIGNING, anchors: [recordingAnchor()] }).audit.health()).warnings,
+      (await setup({ signing: SIGNING, anchors: [recordingAnchor()], retention }).audit.health())
+        .warnings,
     ).toEqual([]);
+    expect(
+      (await setup({ signing: SIGNING, anchors: [recordingAnchor()] }).audit.health()).warnings,
+    ).toEqual([expect.stringContaining('No retention option')]);
   });
 });
 

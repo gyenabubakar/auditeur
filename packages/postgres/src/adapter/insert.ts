@@ -63,6 +63,7 @@ function toInput(row: NewEntry, ord: number): Record<string, unknown> {
     country: row.index.country,
     occurred_at: row.index.occurredAt,
     idempotency_key: row.index.idempotencyKey,
+    tier: row.index.tier,
     subjects: row.subjects.map((ref) => ({ subject_id: ref.subjectId, role: ref.role })),
     directory: row.directory.map((item) => ({
       subject_id: item.subjectId,

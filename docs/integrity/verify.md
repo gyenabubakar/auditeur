@@ -4,7 +4,7 @@
 
 ```ts
 const report = await audit.verify({ tenantId: 'acme', anchors: true });
-// { ok, tenantId, from, to, checked, checkpoints, problems, truncated, notes }
+// { ok, tenantId, from, to, checked, purged, checkpoints, problems, truncated, notes }
 ```
 
 It reads the tenant's chain page by page, never all of it at once, and checks:
@@ -16,6 +16,8 @@ It reads the tenant's chain page by page, never all of it at once, and checks:
 5. Every checkpoint's signature, and that it matches the chain at its sequence.
 6. With `anchors: true`, every checkpoint against each anchor's copy.
 7. That no entry has waited unsealed for over an hour (`maxUnsealedMs` to change it).
+8. That every entry that is gone was deleted by a [purge](../privacy/retention.md): a signed
+   purge record lists it. `purged` counts those.
 
 `from` and `to` check part of the chain. Read `notes` as well as `ok`: they say what could not be
 checked, such as signatures with no public key given, or an anchor that cannot be read back.
@@ -28,7 +30,9 @@ The problems it reports:
 | `hash_mismatch`                | A seal's hash is not what its fields hash to            |
 | `chain_broken`                 | A seal does not link to the one before it               |
 | `sequence_gap`                 | Seals are missing                                       |
-| `event_missing`                | A seal's entry is gone                                  |
+| `event_missing`                | A seal's entry is gone, and no purge record lists it    |
+| `purge_signature_invalid`      | A purge record was changed, or signed by another key    |
+| `purge_unknown_key`            | A purge record names a key you did not give             |
 | `duplicate_entry`              | A sealed entry is stored twice: one copy was added      |
 | `projection_mismatch`          | A search column was changed on its own                  |
 | `head_mismatch`                | The tenant's head does not match its newest seal        |

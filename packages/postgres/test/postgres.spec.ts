@@ -413,5 +413,182 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
         /permission denied/,
       );
     });
+
+    it('purges as the purger, dropping a month partition whole, and only the purger can', async () => {
+      const db = await fresh(database, { partition: 'monthly' });
+      const n = namesFor(db.schema);
+      const old = `${db.schema}.auditeur_events_2025_01`;
+
+      await db.admin.query(rolesSql(n));
+      await db.admin.query(
+        `create table ${old} partition of ${n.events} for values from ('2025-01-01 00:00:00+00') to ('2025-02-01 00:00:00+00')`,
+      );
+      await writeRoleChanges(db, 3);
+      await postgresAdapter(db.driver, db.options).seal(CONTEXT.tenantId, { limit: 10 });
+      await moveToJanuary2025(db);
+
+      const signing = { current: { keyId: 'sig_1', privateKey: await generateSigningKey() } };
+      const retention = { tiers: { standard: '30d' }, default: 'standard' };
+      async function as(role: string) {
+        const login = await fresh(database, { role, migrate: false });
+
+        return auditeur({
+          database: postgresAdapter(login.driver, db.options),
+          events: EVENTS,
+          keys: { kek: KEK },
+          signing,
+          retention,
+        });
+      }
+
+      const writer = await as('auditeur_writer');
+
+      await expect(writer.purge({ tenantId: CONTEXT.tenantId })).rejects.toThrow(
+        /permission denied/,
+      );
+
+      const report = await (await as('auditeur_purger')).purge({ tenantId: CONTEXT.tenantId });
+
+      expect(report.tiers).toEqual([expect.objectContaining({ count: 3, deleted: 3 })]);
+      expect(report.cleanedUp).toBe(1);
+      expect((await db.admin.query(`select to_regclass('${old}') as gone`)).rows[0].gone).toBe(
+        null,
+      );
+
+      // The people only those entries mentioned: their references, keys and emails are gone.
+      const left = await db.admin.query(
+        `select (select count(*) from ${n.subjectRefs})::int as refs,
+           (select count(*) from ${n.keys} where scope = 'subject')::int as keys,
+           (select count(*) from ${n.subjects})::int as emails`,
+      );
+
+      expect(left.rows[0]).toEqual({ refs: 0, keys: 0, emails: 0 });
+      expect(await writer.verify({ tenantId: CONTEXT.tenantId })).toMatchObject({
+        ok: true,
+        purged: 3,
+      });
+    });
+
+    it('purges with unqualified table names, found through the search_path', async () => {
+      const db = await fresh(database, { placement: 'search_path' });
+
+      await writeRoleChanges(db, 2);
+      await postgresAdapter(db.driver, db.options).seal(CONTEXT.tenantId, { limit: 10 });
+      await moveToJanuary2025(db);
+
+      const audit = auditeur({
+        database: postgresAdapter(db.driver, db.options),
+        events: EVENTS,
+        keys: { kek: KEK },
+        signing: { current: { keyId: 'sig_1', privateKey: await generateSigningKey() } },
+        retention: { tiers: { standard: '30d' }, default: 'standard' },
+      });
+
+      expect((await audit.purge({ tenantId: CONTEXT.tenantId })).tiers[0]).toMatchObject({
+        deleted: 2,
+      });
+    });
+
+    it('cleans up after a purge only once its delete step is done', async () => {
+      const db = await fresh(database);
+      const n = namesFor(db.schema);
+      const adapter = postgresAdapter(db.driver, db.options);
+
+      await writeRoleChanges(db, 1);
+      await adapter.seal(CONTEXT.tenantId, { limit: 10 });
+      // A record whose delete has not finished: its entries are still there, as between the
+      // two steps of a purge that drops months.
+      await db.admin.query(
+        `insert into ${n.purges} (tenant_id, purge_id, tier, before, ranges, count, created_at, key_id, signature)
+         values ($1, 'p_open', 'standard', now(), '[[1, 1]]', 1, now(), 'k', '\\x00')`,
+        [CONTEXT.tenantId],
+      );
+
+      expect(await adapter.cleanUpPurges({ tenantId: CONTEXT.tenantId, batch: 10 })).toBe(0);
+      await expect(
+        db.admin.query(`select ${n.purgeCleanup}($1, 'p_open', 0, 10)`, [CONTEXT.tenantId]),
+      ).rejects.toThrow(/not done deleting/);
+      expect(
+        (await db.admin.query(`select count(*)::int as refs from ${n.subjectRefs}`)).rows[0].refs,
+      ).toBeGreaterThan(0);
+    });
+
+    it('erases as the eraser; the writer cannot destroy keys', async () => {
+      const db = await fresh(database);
+      const n = namesFor(db.schema);
+
+      await db.admin.query(rolesSql(n));
+      await writeRoleChanges(db, 1);
+
+      async function as(role: string) {
+        const login = await fresh(database, { role, migrate: false });
+
+        return auditeur({
+          database: postgresAdapter(login.driver, db.options),
+          events: EVENTS,
+          keys: { kek: KEK },
+        });
+      }
+
+      function erase(audit: Awaited<ReturnType<typeof as>>) {
+        return audit.context.run(CONTEXT, () => audit.erase({ subjectId: 'usr_ada' }));
+      }
+
+      await expect(erase(await as('auditeur_writer'))).rejects.toThrow(/permission denied/);
+      expect((await erase(await as('auditeur_eraser'))).kidsDestroyed).toHaveLength(1);
+    });
   });
 });
+
+/**
+ * Moves the tenant's sealed entries to January 2025, as if they were written then: their
+ * `recorded_at` changes, so their seals are recomputed, and the chain stays valid.
+ */
+async function moveToJanuary2025(db: Scratch): Promise<void> {
+  const n = namesFor(db.schema);
+  const client = await db.admin.connect();
+
+  try {
+    await client.query('begin');
+    await client.query('set local session_replication_role = replica');
+
+    const { rows } = await client.query(
+      `select s.sequence::int as sequence, e.id, encode(e.body_hash, 'hex') as body_hash
+       from ${n.seals} s join ${n.events} e on e.tenant_id = s.tenant_id and e.id = s.event_id
+       where s.tenant_id = $1 order by s.sequence`,
+      [CONTEXT.tenantId],
+    );
+    let prevHash: string | null = null;
+
+    for (const row of rows) {
+      const recordedAt = `2025-01-15T00:00:00.00${row.sequence}Z`;
+      const hash = await sealHash({
+        tenantId: CONTEXT.tenantId,
+        sequence: row.sequence,
+        eventId: row.id,
+        recordedAt,
+        bodyHash: row.body_hash,
+        prevHash,
+      });
+
+      await client.query(`update ${n.events} set recorded_at = $2 where id = $1`, [
+        row.id,
+        recordedAt,
+      ]);
+      await client.query(
+        `update ${n.seals} set prev_hash = decode($3, 'hex'), hash = decode($4, 'hex')
+         where tenant_id = $1 and sequence = $2`,
+        [CONTEXT.tenantId, row.sequence, prevHash, hash],
+      );
+      prevHash = hash;
+    }
+
+    await client.query(`update ${n.heads} set hash = decode($2, 'hex') where tenant_id = $1`, [
+      CONTEXT.tenantId,
+      prevHash,
+    ]);
+    await client.query('commit');
+  } finally {
+    client.release();
+  }
+}

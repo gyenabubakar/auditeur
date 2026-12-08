@@ -38,6 +38,8 @@ export interface EventOptionsRuntime {
   metadata: AnySchema | undefined;
   privacy: Readonly<Record<string, PrivacyMarker>>;
   tier: string | undefined;
+  /** For an access event: how long one actor's views of one person count as one, in minutes. */
+  access: { windowMinutes: number } | null;
   standalone: boolean;
   targetIsPerson: boolean;
   /** From each older version to the next. */
