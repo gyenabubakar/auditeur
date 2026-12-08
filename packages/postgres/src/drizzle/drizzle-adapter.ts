@@ -1,10 +1,11 @@
-import { AuditAdapterError } from 'auditeur';
+import { AuditAdapterError, AuditConfigError } from 'auditeur';
 import { sql } from 'drizzle-orm';
 import type { AnyRelations, SQL } from 'drizzle-orm';
 import type { PostgresDatabase } from 'drizzle-orm/postgres';
 import { postgresAdapter } from '~/adapter/postgres-adapter.ts';
 import type { PostgresAdapter, PostgresAdapterOptions } from '~/adapter/postgres-adapter.ts';
 import type { PostgresDriver, Row, SqlExecutor } from '~/executor.ts';
+import { watchClient } from './watch.ts';
 
 /** The transaction type of a Drizzle database. It carries the app's relations. */
 export type DrizzleTx<Db extends PostgresDatabase<AnyRelations>> = Parameters<
@@ -64,6 +65,14 @@ export function drizzleDriver<Db extends PostgresDatabase<AnyRelations>>(
 
     transaction: (fn) =>
       outside(() => db.transaction((tx) => fn(executorOf(tx as unknown as Executes)))),
+
+    watchMutations(watcher) {
+      if (client === undefined) {
+        throw new AuditConfigError('dev.auditedTables needs a Drizzle database with a $client');
+      }
+
+      watchClient(client as unknown as Parameters<typeof watchClient>[0], watcher);
+    },
   };
 }
 

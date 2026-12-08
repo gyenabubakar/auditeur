@@ -503,6 +503,12 @@ export interface StreamFailed {
   recorded: Recorded | null;
 }
 
+export interface MutationWatch {
+  /** Table names, as the app's SQL writes them, without a schema. */
+  auditedTables: readonly string[];
+  onMissing: 'warn' | 'throw';
+}
+
 /** A stream that is behind, paused or failing. */
 export interface StreamLag {
   tenantId: string;
@@ -593,6 +599,12 @@ export interface DatabaseAdapter<Tx = unknown> {
   scan(tenantId: string, options: ScanOptions): Promise<StoredEntry[]>;
   /** One page of the tenant's entries that match the filter. */
   query(tenantId: string, query: AdapterQuery): Promise<StoredEntry[]>;
+  /** How many of the tenant's entries match the filter. */
+  count(tenantId: string, filter: ResolvedFilter): Promise<number>;
+  /** Every action written by any tenant since `since`, by `recordedAt`, in no order. */
+  actionsSince(since: string): Promise<string[]>;
+  /** When Auditeur's tables were made: no entry can be older. `null` if not known. */
+  loggingStartedAt(): Promise<string | null>;
   /** The subjects whose email has one of these HMACs (see `emailIndex()`). */
   subjectsByEmail(tenantId: string, emailHmacs: readonly string[]): Promise<string[]>;
   /**
@@ -706,6 +718,12 @@ export interface DatabaseAdapter<Tx = unknown> {
    * (a copy that was retried) is skipped. Returns how many were new.
    */
   insertForwarded(rows: readonly IntakeEntry[]): Promise<number>;
+  /**
+   * Dev only: from now on, a transaction of the app's that changes one of `auditedTables` and
+   * commits with no audit entry warns or throws. Adapters that cannot see the app's queries
+   * leave it out, and `auditeur()` then refuses `dev.auditedTables`.
+   */
+  watchMutations?(watch: MutationWatch): void;
   /** A key store kept in the same database, used when the app passes `keys: { kek }`. */
   keyStore?(kek: KeyEncryptionKey): KeyStore<Tx>;
 }

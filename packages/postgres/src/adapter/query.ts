@@ -99,6 +99,28 @@ export async function query(ctx: Ctx, tenantId: string, q: AdapterQuery): Promis
   return rows.map(toStoredEntry);
 }
 
+export async function count(ctx: Ctx, tenantId: string, filter: ResolvedFilter): Promise<number> {
+  const where = new Where(tenantId, 1);
+
+  filterOn(where, filter);
+
+  const [row] = await ctx.exec.query(READ(ctx.n, 'count', { where: where.sql }), where.params);
+
+  return Number(row!.count);
+}
+
+export async function actionsSince(ctx: Ctx, since: string): Promise<string[]> {
+  const rows = await ctx.exec.query(READ(ctx.n, 'actions_since'), [since]);
+
+  return rows.map((row) => row.action!);
+}
+
+export async function loggingStartedAt(ctx: Ctx): Promise<string | null> {
+  const [row] = await ctx.exec.query(READ(ctx.n, 'logging_started_at'), []);
+
+  return row?.value ?? null;
+}
+
 export function filterOn(where: Where, filter: ResolvedFilter): void {
   where.anyOf('e.actor_id', filter.actor);
   where.anyOf('e.actor_type', filter.actorType);

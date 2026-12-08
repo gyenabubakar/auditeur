@@ -1,10 +1,26 @@
 export { auditeur } from './auditeur.ts';
+export { definePack } from './compliance/index.ts';
+export type {
+  CompliancePack,
+  ControlMapping,
+  Coverage,
+  CoverageCheck,
+  CoverageFinding,
+  CoverageOptions,
+  Evidence,
+  EvidenceFile,
+  EvidenceOptions,
+  EvidenceQuestion,
+  EvidenceResult,
+  PackSource,
+} from './compliance/index.ts';
 export type {
   AnchorHealth,
   AuditWriter,
   Auditeur,
   AuditeurOptions,
   BatchInput,
+  DevOptions,
   Health,
   KekOptions,
   LinkedInput,
@@ -201,6 +217,7 @@ export type {
   StreamStatus,
   UpdateStreamRequest,
   QueryCursor,
+  MutationWatch,
   Recorded,
   RedactRequest,
   RedactResult,

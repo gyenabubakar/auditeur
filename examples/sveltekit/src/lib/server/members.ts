@@ -1,7 +1,7 @@
 // The service layer: business changes and their audit entries, in one transaction.
 import { eq } from 'drizzle-orm';
 import { audit } from '#lib/server/audit/audit.ts';
-import { MemberRoleChanged, MemberRoleChangeDenied } from '#lib/server/audit/events.ts';
+import { MemberRoleChangeDenied, MemberRoleUpdated } from '#lib/server/audit/events.ts';
 import { db } from '#lib/server/db/db.ts';
 import { members } from '#lib/server/db/schema.ts';
 
@@ -69,7 +69,7 @@ export async function changeRole(change: RoleChange): Promise<RoleChangeResult> 
 
       await tx.update(members).set({ role: change.role }).where(eq(members.id, member.id));
       // Written in the same transaction: both commit, or neither.
-      await MemberRoleChanged.log({
+      await MemberRoleUpdated.log({
         tx,
         target: { id: member.id, name: member.name },
         affectedUser: { id: member.id, email: member.email, name: member.name },

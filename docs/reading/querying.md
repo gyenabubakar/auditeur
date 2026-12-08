@@ -91,8 +91,9 @@ auditeur({
 });
 ```
 
-`authorize` runs inside every `query()`, `export()` and `exportForSubject()` (operation
-`subject_export`), with the reader's context, so no read can skip it. Without it, every read is allowed, personal data is decrypted, and `sensitive()`
+`authorize` runs inside every `query()`, `export()`, `exportForSubject()` (operation
+`subject_export`), `evidence()` and `evidenceExport()` (operation `evidence`), with the reader's
+context, so no read can skip it. Without it, every read is allowed, personal data is decrypted, and `sensitive()`
 values are masked. Your own routes still decide who can reach them.
 
 - A masked value reads as `{ $redacted: 'pii' }` or `{ $redacted: 'sensitive' }`, never as
@@ -106,7 +107,7 @@ values are masked. Your own routes still decide who can reach them.
 
 `query()` writes an `audit_log.viewed` entry with the filter and the number of entries returned:
 one per reader and filter every 10 minutes, so paging does not flood the log. `export()` writes
-`audit_log.exported`. These are normal entries: `action:audit_log.*` finds them.
+`audit_log.exported`, and `evidence()` and `evidenceExport()` write `audit_log.evidence_generated`. These are normal entries: `action:audit_log.*` finds them.
 
 ## Speed
 

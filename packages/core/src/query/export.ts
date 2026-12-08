@@ -68,14 +68,16 @@ export async function* exportLines(
   } while (cursor !== null);
 }
 
-function readerName(read: PreparedRead): string {
+export function readerName(read: PreparedRead): string {
   const actor = read.reader?.actor;
 
   if (actor === undefined) return 'unknown';
 
-  return 'user' in actor && actor.user !== undefined
-    ? actor.user.id
-    : (actor as { type: string }).type;
+  if ('user' in actor && actor.user !== undefined) return actor.user.id;
+
+  const named = actor as { type: string; name?: string };
+
+  return named.name === undefined ? named.type : `${named.type} ${named.name}`;
 }
 
 function csvRow(view: AuditEntryView): string {

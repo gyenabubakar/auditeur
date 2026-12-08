@@ -1,6 +1,12 @@
 import type { Json } from '~/canonicalize.ts';
 import type { Prepared } from './types.ts';
 
+/** A prepared entry, or an entry as read back: its event and its plain values. */
+export type UnmarkedInput = Pick<Prepared, 'event'> & {
+  changes: { before?: unknown; after?: unknown } | null;
+  metadata: unknown;
+};
+
 const LOOKS_LIKE: Array<[string, RegExp]> = [
   ['an email', /^[^\s@]+@[^\s@]+\.[^\s@]+$/],
   ['an IP address', /^(\d{1,3}\.){3}\d{1,3}$|^[0-9a-f]{0,4}(:[0-9a-f]{0,4}){2,7}$/i],
@@ -15,7 +21,7 @@ const LOOKS_LIKE: Array<[string, RegExp]> = [
  * secret, with no privacy marker: stored in clear, where erasure cannot reach it. A guess, so
  * only a dev-mode warning.
  */
-export function unmarkedFields(prepared: Prepared): string[] {
+export function unmarkedFields(prepared: UnmarkedInput): string[] {
   const { privacy } = prepared.event.options;
   const found: string[] = [];
 
@@ -43,7 +49,7 @@ export function unmarkedFields(prepared: Prepared): string[] {
     for (const [key, value] of Object.entries(side ?? {})) walk(value as Json, ['changes', key]);
   }
 
-  walk(prepared.metadata, ['metadata']);
+  walk(prepared.metadata as Json, ['metadata']);
 
   return [...new Set(found)];
 }

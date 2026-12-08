@@ -13,6 +13,13 @@ Where to look:
 - `drizzle/`: the migrations. `*_auditeur-triggers` was written by
   `auditeur generate --orm drizzle`.
 - `compose.yaml`: the `sealer` service runs `auditeur seal --watch` with the signing key.
+- `src/lib/server/jobs/reset-editors.ts`: a nightly job that changes members with no audit
+  entry, on purpose. On the dev server, `dev.auditedTables` in `audit.ts` warns about changes
+  like it. `pnpm check:unaudited` (with the database up) runs the job with the check in `throw`
+  mode, and shows it caught and rolled back.
+- `accessPack` in `src/lib/server/audit/events.ts`: the app's own compliance pack.
+  `pnpm check:coverage` fails until a role change and a refused one have been logged in the last
+  90 days, and fails again if someone removes either `log()` call.
 
 ## Run it
 

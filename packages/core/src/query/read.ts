@@ -10,7 +10,7 @@ import type { FilterAst, FilterInput } from './filter.ts';
 import type { AuditEntryView, Description } from './view.ts';
 
 /** `subject_export`: everything about one person, for their access request. */
-export type ReadOperation = 'query' | 'export' | 'subject_export';
+export type ReadOperation = 'query' | 'export' | 'subject_export' | 'evidence';
 
 export interface AuthorizeRequest {
   /** The reader's context, from `audit.context.run()` or `audit.bind()`, if any. */

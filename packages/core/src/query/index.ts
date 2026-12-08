@@ -1,5 +1,5 @@
 export { d, isRedacted, toText } from './describe.ts';
-export { exportLines } from './export.ts';
+export { exportLines, readerName } from './export.ts';
 export type { ExportOptions } from './export.ts';
 export { filter, FilterBuilder, formatFilter, normalizeFilter, parseFilter } from './filter.ts';
 export type { FilterAst, FilterInput, TimeRange } from './filter.ts';

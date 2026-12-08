@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { createInstance } from '~/auditeur.ts';
+import { normalizeFilter } from '~/query/filter.ts';
 import { prepareRead, readPage } from '~/query/read.ts';
 import type { KeyStore } from '~/adapter.ts';
 import type { ReadDeps } from '~/query/read.ts';
@@ -89,6 +90,31 @@ export function describeQueries<Tx>(
 
       expect(answers).toEqual(expected);
       expect(await f.readAll('')).toHaveLength(FIXTURE_SIZE);
+    }));
+
+  it('counts what query returns, lists recent actions, and knows when logging started', () =>
+    withHarness(async (h) => {
+      const before = new Date(Date.now() - 60_000).toISOString();
+
+      await fixture(h, () => keyStoreOf(h.adapter));
+
+      // Questions that name a person by email need the directory first: count takes ids.
+      for (const question of QUESTIONS.filter((q) => !q.filter.includes('@'))) {
+        expect([
+          question.question,
+          await h.adapter.count(FIXTURE_TENANT, normalizeFilter(question.filter)),
+        ]).toEqual([question.question, question.count]);
+      }
+
+      expect((await h.adapter.actionsSince(before)).sort()).toEqual(
+        [...new Set(FIXTURE_EVENTS.map((event) => event.action))].sort(),
+      );
+      expect(await h.adapter.actionsSince('2999-01-01T00:00:00.000Z')).toEqual([]);
+
+      const started = await h.adapter.loggingStartedAt();
+
+      expect(started).not.toBeNull();
+      expect(started! <= new Date().toISOString()).toBe(true);
     }));
 
   it('orders newest first by when it happened, and keeps tenants apart', () =>

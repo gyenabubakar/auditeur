@@ -53,6 +53,62 @@
     "./cli": {
       "types": "./dist/cli/index.d.ts",
       "import": "./dist/cli-api.js"
+    },
+    "./events/auth": {
+      "types": "./dist/catalog/auth.d.ts",
+      "import": "./dist/events/auth.js"
+    },
+    "./events/members": {
+      "types": "./dist/catalog/members.d.ts",
+      "import": "./dist/events/members.js"
+    },
+    "./events/api-keys": {
+      "types": "./dist/catalog/api-keys.d.ts",
+      "import": "./dist/events/api-keys.js"
+    },
+    "./events/impersonation": {
+      "types": "./dist/catalog/impersonation.d.ts",
+      "import": "./dist/events/impersonation.js"
+    },
+    "./events/workspace": {
+      "types": "./dist/catalog/workspace.d.ts",
+      "import": "./dist/events/workspace.js"
+    },
+    "./events/data": {
+      "types": "./dist/catalog/data.d.ts",
+      "import": "./dist/events/data.js"
+    },
+    "./events/incident": {
+      "types": "./dist/catalog/incident.d.ts",
+      "import": "./dist/events/incident.js"
+    },
+    "./integrations/better-auth": {
+      "types": "./dist/integrations/better-auth.d.ts",
+      "import": "./dist/integrations/better-auth.js"
+    },
+    "./integrations/stripe": {
+      "types": "./dist/integrations/stripe.d.ts",
+      "import": "./dist/integrations/stripe.js"
+    },
+    "./integrations/agents": {
+      "types": "./dist/integrations/agents.d.ts",
+      "import": "./dist/integrations/agents.js"
+    },
+    "./packs/soc2": {
+      "types": "./dist/packs/soc2.d.ts",
+      "import": "./dist/packs/soc2.js"
+    },
+    "./packs/iso27001": {
+      "types": "./dist/packs/iso27001.d.ts",
+      "import": "./dist/packs/iso27001.js"
+    },
+    "./packs/hipaa": {
+      "types": "./dist/packs/hipaa.d.ts",
+      "import": "./dist/packs/hipaa.js"
+    },
+    "./packs/gdpr": {
+      "types": "./dist/packs/gdpr.d.ts",
+      "import": "./dist/packs/gdpr.js"
     }
   },
   "bin": {
@@ -88,6 +144,7 @@
     "@cloudflare/vitest-plugin": "~1.10.3",
     "@types/pg": "^8.23.1",
     "arktype": "^3.0.4",
+    "better-auth": "^1.7.30",
     "drizzle-orm": "1.0.0-rc.6",
     "fast-check": "^4.11.0",
     "valibot": "^1.6.0",

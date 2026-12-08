@@ -3,6 +3,7 @@ import { AuditConfigError } from '~/errors.ts';
 import { generateSigningKey, importSigningKey } from '~/integrity/signing.ts';
 import { verifyBundle } from '~/integrity/verify-bundle.ts';
 import type { Jwks } from '~/integrity/signing.ts';
+import { complianceCommands } from './compliance-commands.ts';
 
 /** Parsed options, as commander gives them to a command. */
 export type CommandOptions = Record<string, unknown>;
@@ -34,6 +35,10 @@ export interface CliIo {
   database(): Promise<DatabaseCli | null>;
   /** Today, for the default key id. */
   now(): Date;
+  /** Imports the module at this path, relative to where the command runs. */
+  loadModule(path: string): Promise<unknown>;
+  /** Writes a file, making its folder if needed. */
+  writeFile(path: string, content: AsyncIterable<string>): Promise<void>;
 }
 
 /** The exit code a command sets, when it is not 0. */
@@ -144,6 +149,7 @@ function program(io: CliIo, exit: Exit): Command {
     });
 
   lifecycleCommands(cli, io, exit);
+  complianceCommands(cli, io, exit);
 
   return cli;
 }

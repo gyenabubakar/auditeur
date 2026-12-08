@@ -97,7 +97,10 @@ export interface EventOptions<
 
 const ACTION_PATTERN = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
 
-const RESERVED_CATEGORIES = ['audit_log', 'data'];
+const RESERVED_CATEGORIES = ['audit_log'];
+
+/** `data.*` is shared: apps define `data.exported`, auditeur writes these two. */
+const RESERVED_ACTIONS = ['data.erased', 'data.redacted'];
 
 const PRESENT_TENSE = new Set([
   'add',
@@ -115,8 +118,9 @@ const PRESENT_TENSE = new Set([
 ]);
 
 /**
- * One of auditeur's own events (`audit_log.*`, `data.*`), which apps cannot define. Only an
- * instance writes them, through its own write path, so `Event.log()` is refused.
+ * One of auditeur's own events (`audit_log.*`, `data.erased`, `data.redacted`), which apps
+ * cannot define. Only an instance writes them, through its own write path, so `Event.log()` is
+ * refused.
  */
 export function defineInternalEvent(
   action: string,
@@ -197,6 +201,10 @@ function checkAction(action: string): void {
 
   if (RESERVED_CATEGORIES.includes(category)) {
     throw new AuditConfigError(`The "${category}.*" actions are reserved for auditeur itself`);
+  }
+
+  if (RESERVED_ACTIONS.includes(action)) {
+    throw new AuditConfigError(`The "${action}" action is reserved for auditeur itself`);
   }
 
   const lastWord = action.split(/[._]/).at(-1) ?? '';

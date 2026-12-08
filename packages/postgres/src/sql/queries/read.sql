@@ -73,6 +73,21 @@ where e.tenant_id = $1{{where}}
 order by {{order}}
 limit $2::int
 
+-- name: count
+-- How many entries match a filter. $1: tenant; $2 is the limit slot of `query`, unused here.
+-- `where` is built as for `query`.
+select count(*)::text as count
+from {{events}} e
+left join {{seals}} s on s.tenant_id = e.tenant_id and s.event_id = e.id
+where e.tenant_id = $1 and $2::int > 0{{where}}
+
+-- name: actions_since
+-- Every action written by any tenant since $1.
+select distinct action from {{events}} where recorded_at >= $1::timestamptz
+
+-- name: logging_started_at
+select value from {{meta}} where key = 'logging_started_at'
+
 -- name: subjects_by_email
 -- $1: tenant, $2: the email HMACs as a JSON list of hex strings.
 select distinct subject_id from {{subjects}}

@@ -9,7 +9,7 @@ import * as v from './schema.ts';
  */
 const EXTERNAL = { source: 'external', standalone: true } as const;
 
-const RoleChanged = defineEvent('member.role_changed', {
+const RoleChanged = defineEvent('member.role_updated', {
   ...EXTERNAL,
   target: 'member',
   targetIsPerson: true,
@@ -23,12 +23,12 @@ const MemberRemoved = defineEvent('member.removed', {
   affectedUser: 'required',
 });
 const KeyRevoked = defineEvent('api_key.revoked', { ...EXTERNAL, target: 'api_key' });
-const ReportExported = defineEvent('report.exported', { ...EXTERNAL, target: 'report' });
+const ReportExported = defineEvent('data.exported', { ...EXTERNAL, target: 'report' });
 const LoginFailed = defineEvent('auth.login_failed', {
   ...EXTERNAL,
   affectedUser: 'required',
 });
-const SettingsUpdated = defineEvent('settings.updated', {
+const SettingsUpdated = defineEvent('workspace.settings_updated', {
   ...EXTERNAL,
   target: 'workspace',
   changes: v.object({ plan: v.string(), seats: v.number() }),
@@ -274,7 +274,7 @@ export const QUESTIONS: readonly Question[] = [
   { question: 'Every change to members', filter: 'action:member.*', count: 5 },
   {
     question: 'Role changes someone was refused',
-    filter: 'action:member.role_changed outcome:denied',
+    filter: 'action:member.role_updated outcome:denied',
     count: 1,
   },
   { question: 'Everything refused', filter: 'outcome:denied', count: 5 },
@@ -298,7 +298,7 @@ export const QUESTIONS: readonly Question[] = [
   { question: 'April', filter: 'created:2026-04', count: 3 },
   {
     question: 'Exports and key revocations',
-    filter: 'action:report.* action:api_key.*',
+    filter: 'action:data.* action:api_key.*',
     count: 5,
   },
   {

@@ -1,4 +1,12 @@
 import { canonicalize } from './canonicalize.ts';
+import {
+  AuditLogEvidenceGenerated,
+  checkPacks,
+  collectEvidence,
+  COMPLIANCE_EVENTS,
+  coverage,
+  evidenceFiles,
+} from './compliance/index.ts';
 import { currentStore, newStore, runInContext } from './context.ts';
 import { decryptValue, encryptValue, hmacHex, importKek } from './crypto.ts';
 import { decodeEntry } from './decode.ts';
@@ -53,6 +61,7 @@ import {
   loggedFilter,
   normalizeFilter,
   prepareRead,
+  readerName,
   readPage,
 } from './query/index.ts';
 import { sha256Hex } from './seal-hash.ts';
@@ -71,6 +80,17 @@ import type {
   StreamLag,
 } from './adapter.ts';
 import type { Json, JsonObject } from './canonicalize.ts';
+import type {
+  CompliancePack,
+  Coverage,
+  CoverageOptions,
+  Evidence,
+  EvidenceFile,
+  EvidenceOptions,
+  EvidenceRun,
+  PackCheck,
+  PackProblem,
+} from './compliance/index.ts';
 import type { ContextStore } from './context.ts';
 import type {
   AlertRule,
@@ -142,6 +162,17 @@ export interface KekOptions {
   kekId?: string;
 }
 
+export interface DevOptions {
+  /**
+   * Tables whose changes must come with an audit entry in the same transaction. A
+   * transaction that changes one and commits with no entry warns, or throws, naming the table.
+   * Needs an adapter that can see the app's queries, such as `@auditeur/postgres`.
+   */
+  auditedTables?: readonly string[];
+  /** What a change with no entry does. Defaults to `warn`. */
+  onMissing?: 'warn' | 'throw';
+}
+
 export interface AuditeurOptions<Tx> extends Resolvers {
   database: DatabaseAdapter<Tx>;
   /** Every event this instance writes (ADR 002). */
@@ -181,14 +212,21 @@ export interface AuditeurOptions<Tx> extends Resolvers {
   retention?: RetentionOptions;
   /**
    * Development checks, such as a warning when a field that looks like an email, an IP or a
-   * token is stored with no privacy marker. Off unless you pass `true`; nothing reads NODE_ENV.
+   * token is stored with no privacy marker. Off unless you pass `true` or an object; nothing
+   * reads NODE_ENV. Never on in production.
    */
-  dev?: boolean;
+  dev?: boolean | DevOptions;
   /**
    * Rules that send matching entries somewhere as they are sealed, run by `deliver()`. In code,
    * not the database: what is alerted on should go through review.
    */
   alerts?: readonly AlertRule[];
+  /**
+   * Compliance packs, such as `soc2` from `auditeur/packs/soc2`: which events and questions
+   * are evidence for each control. Checked at startup: every event they name must be
+   * registered, and every alert they name configured. Used by `evidence()` and `coverage()`.
+   */
+  packs?: readonly CompliancePack[];
   /**
    * Destination types of your own, for streams: a stream stores `{ type, config }`, and the
    * worker builds the destination again with `destinations[type](config)`. The built-in types
@@ -355,6 +393,19 @@ export interface Auditeur<Tx> extends AuditWriter<Tx> {
   /** With split storage: copies the outbox to the remote store, once. */
   forward(options?: { limit?: number }): Promise<ForwardRun>;
   startForwarder(options?: { limit?: number } & LoopOptions): Sealer;
+  /**
+   * Evidence for one control of a pack over a period: each of its questions answered with an
+   * exact count and the newest entries. Passes through `authorize` (operation `evidence`) and
+   * is logged as `audit_log.evidence_generated`.
+   */
+  evidence(options: EvidenceOptions): Promise<Evidence>;
+  /**
+   * The same evidence as a folder for an auditor: a README, one CSV per question with every
+   * entry, and a bundle to check them. Write each file where you like.
+   */
+  evidenceExport(options: EvidenceOptions): AsyncIterable<EvidenceFile>;
+  /** How complete and how safe the setup is, for a person or for CI. */
+  coverage(options?: CoverageOptions): Promise<Coverage>;
 }
 
 export interface Streams {
@@ -380,6 +431,21 @@ interface ReadRecord {
   metadata: JsonObject;
   idempotencyKey?: string;
 }
+
+interface EvidenceRecord {
+  exported: boolean;
+  complete: boolean;
+}
+
+/** How many of a tenant's newest entries `coverage({ tenantId })` reads. */
+const COVERAGE_SAMPLE = 200;
+
+/** Actions Auditeur writes itself, never from an app's call site. */
+const BUILT_IN_ACTIONS: ReadonlySet<string> = new Set(
+  [...INTERNAL_EVENTS, ...LIFECYCLE_EVENTS, ...DELIVERY_EVENTS, ...COMPLIANCE_EVENTS].map(
+    (event) => event.action,
+  ),
+);
 
 interface CoalesceRequest {
   tx: unknown;
@@ -416,11 +482,20 @@ export function createInstance<Tx>(
     ...INTERNAL_EVENTS,
     ...LIFECYCLE_EVENTS,
     ...DELIVERY_EVENTS,
+    ...COMPLIANCE_EVENTS,
   ]);
   const alerts = options.alerts ?? [];
 
   checkAlerts(alerts);
   const byAction = new Map([...events].map((event) => [event.action, event]));
+  const packCheck: PackCheck = {
+    packs: options.packs ?? [],
+    events: byAction,
+    alertIds: new Set(alerts.map((alert) => alert.id)),
+    retention: options.retention,
+  };
+
+  reportPacks(packCheck);
   const capabilities = database.capabilities;
   const sealing = options.sealing ?? 'deferred';
 
@@ -456,6 +531,7 @@ export function createInstance<Tx>(
   const db = remote ?? (database as DatabaseAdapter<unknown>);
 
   checkStorage(options, sealing);
+  watchMutations(options);
 
   function checkEvent(event: EventHandle): void {
     if (!events.has(event)) {
@@ -470,7 +546,7 @@ export function createInstance<Tx>(
 
     const prepared = await prepare({ ...request, defaultTenant: options.tenant?.default });
 
-    if (options.dev === true) {
+    if (options.dev !== undefined && options.dev !== false) {
       for (const field of unmarkedFields(prepared)) {
         const warning = `auditeur: ${request.event.action}: ${field} and has no privacy marker, so it is stored in clear. Mark it pii(), sensitive() or secret().`;
 
@@ -905,6 +981,43 @@ export function createInstance<Tx>(
     async *exportBundle(bundleOptions) {
       yield* exportBundle(db, (await keyring()).verifiers, bundleOptions);
     },
+    async evidence(evidenceOptions) {
+      const run = await evidenceRun(evidenceOptions);
+      const evidence = await collectEvidence(run);
+
+      await recordEvidence(run, evidence, { exported: false, complete: true });
+
+      return evidence;
+    },
+    async *evidenceExport(evidenceOptions) {
+      const run = await evidenceRun({ ...evidenceOptions, sample: 0 });
+      const evidence = await collectEvidence(run);
+      let complete = false;
+
+      try {
+        yield* evidenceFiles({
+          deps: readDeps,
+          read: run.read,
+          control: run.control,
+          evidence,
+          keys: (await keyring()).verifiers,
+        });
+        complete = true;
+      } finally {
+        await recordEvidence(run, evidence, { exported: true, complete });
+      }
+    },
+    coverage: (coverageOptions = {}) =>
+      coverage(
+        {
+          packs: packCheck,
+          builtIn: BUILT_IN_ACTIONS,
+          db,
+          health: () => instance.health(),
+          sample: async (tenantId) => (await query({ tenantId, limit: COVERAGE_SAMPLE })).entries,
+        },
+        coverageOptions,
+      ),
     async publicKeys() {
       return (await keyring()).jwks;
     },
@@ -1067,6 +1180,63 @@ export function createInstance<Tx>(
     return page;
   }
 
+  /** Finds the pack and the control, and asks `authorize` before anything is read. */
+  async function evidenceRun(evidenceOptions: EvidenceOptions): Promise<EvidenceRun> {
+    const packs = options.packs ?? [];
+    const pack = packs.find((candidate) => candidate.id === evidenceOptions.pack);
+
+    if (pack === undefined) {
+      throw new AuditValidationError(
+        `No pack ${evidenceOptions.pack} in the packs option (it has: ${packs.map((p) => p.id).join(', ') || 'none'})`,
+      );
+    }
+
+    const control = pack.controls.find((candidate) => candidate.id === evidenceOptions.control);
+
+    if (control === undefined) {
+      throw new AuditValidationError(
+        `The ${pack.id} pack has no control ${evidenceOptions.control}`,
+      );
+    }
+
+    const read = await prepareRead(
+      readDeps,
+      {
+        ...(evidenceOptions.tenantId === undefined ? {} : { tenantId: evidenceOptions.tenantId }),
+        reader: currentStore()?.context,
+      },
+      'evidence',
+    );
+
+    return {
+      deps: readDeps,
+      read,
+      pack,
+      control,
+      options: evidenceOptions,
+      generatedAt: await db.now(),
+      generatedBy: readerName(read),
+    };
+  }
+
+  async function recordEvidence(
+    run: EvidenceRun,
+    evidence: Evidence,
+    how: EvidenceRecord,
+  ): Promise<void> {
+    await recordRead(run.read, AuditLogEvidenceGenerated, {
+      metadata: {
+        pack: run.pack.id,
+        packVersion: run.pack.version,
+        control: run.control.id,
+        period: evidence.period.text,
+        counts: evidence.results.map((result) => result.count),
+        exported: how.exported,
+        complete: how.complete,
+      },
+    });
+  }
+
   /** Writes an `audit_log.*` entry as the reader, in the tenant read. */
   async function recordRead(
     read: PreparedRead,
@@ -1128,6 +1298,41 @@ function checkKeys<Tx>(options: AuditeurOptions<Tx>): void {
 /** The database whose key store `keys: { kek }` uses: the remote store, with split storage. */
 function keyHome<Tx>(options: AuditeurOptions<Tx>): DatabaseAdapter<unknown> {
   return (options.storage?.remote ?? options.database) as DatabaseAdapter<unknown>;
+}
+
+/** A pack that points at what the log cannot show is a setup error; a short retention, a warning. */
+function reportPacks(check: PackCheck): void {
+  const problems = checkPacks(check);
+  const errors = problems.filter((problem) => problem.level === 'error');
+
+  function line(problem: PackProblem): string {
+    return `${problem.pack}${problem.control === undefined ? '' : ` ${problem.control}`}: ${problem.message}`;
+  }
+
+  if (errors.length > 0) {
+    throw new AuditConfigError(
+      `The compliance packs do not fit this setup:\n- ${errors.map(line).join('\n- ')}`,
+    );
+  }
+
+  for (const problem of problems) console.warn(`auditeur: ${line(problem)}`);
+}
+
+function watchMutations<Tx>(options: AuditeurOptions<Tx>): void {
+  const dev = options.dev;
+
+  if (typeof dev !== 'object' || dev.auditedTables === undefined) return;
+
+  if (options.database.watchMutations === undefined) {
+    throw new AuditConfigError(
+      'dev.auditedTables needs an adapter that sees the app’s queries, such as @auditeur/postgres',
+    );
+  }
+
+  options.database.watchMutations({
+    auditedTables: dev.auditedTables,
+    onMissing: dev.onMissing ?? 'warn',
+  });
 }
 
 function checkStorage<Tx>(options: AuditeurOptions<Tx>, sealing: SealingMode): void {

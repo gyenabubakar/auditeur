@@ -1,3 +1,5 @@
+import type { MutationWatcher } from '~/watch/watcher.ts';
+
 /** A result row. Auditeur's SQL casts every column it reads to text, so drivers agree. */
 export type Row = Record<string, string | null>;
 
@@ -17,4 +19,9 @@ export interface PostgresDriver<Tx> {
   inTransaction(tx: Tx): SqlExecutor;
   /** Runs `fn` in a new transaction: commits when it resolves, rolls back when it throws. */
   transaction<T>(fn: (executor: SqlExecutor) => Promise<T>): Promise<T>;
+  /**
+   * Dev only: shows the watcher every statement the app runs on this driver's pool, in and out
+   * of transactions, Auditeur's own included. A driver that cannot leaves it out.
+   */
+  watchMutations?(watcher: MutationWatcher): void;
 }

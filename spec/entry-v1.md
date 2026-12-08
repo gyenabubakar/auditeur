@@ -248,9 +248,10 @@ Postgres, the column default is `date_trunc('milliseconds', clock_timestamp())`.
 
 - `action` MUST match `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`, and SHOULD be in the past tense,
   such as `member.role_updated`.
-- These categories are reserved for entries auditeur writes itself:
+- These actions are reserved for entries auditeur writes itself:
   - `audit_log.*`: reads, exports, holds and purges of the log
-  - `data.*`: erasures and redactions
+  - `data.erased` and `data.redacted`: erasures and redactions. Other `data.*` actions, such as
+    `data.exported`, are the app's own.
 - Each change to what the log keeps writes one entry, in the same transaction as the change:
   - `audit_log.hold_placed` (`metadata`: `holdId`, `subjectId`, `filter`, and `reason`
     encrypted with the entry's own key) and `audit_log.hold_released` (`holdId`).

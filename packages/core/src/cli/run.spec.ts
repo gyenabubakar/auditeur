@@ -1,16 +1,34 @@
 import { describe, expect, it } from 'vitest';
 import { row } from '~/adapter-tests/rows.ts';
+import { createInstance } from '~/auditeur.ts';
+import { definePack } from '~/compliance/check.ts';
+import { defineEvent } from '~/events/index.ts';
 import { exportBundle } from '~/integrity/bundle.ts';
 import { checkpointTenant, DEFAULT_CHECKPOINTS } from '~/integrity/checkpointer.ts';
 import { generateSigningKey, importSigningKey } from '~/integrity/signing.ts';
 import { memoryAdapter } from '~/memory/adapter.ts';
+import { TEST_KEK } from '~/testing/index.ts';
 import { runCli } from './run.ts';
 import type { CliIo, CommandOptions, DatabaseCli } from './run.ts';
 
-function io(files: Record<string, string> = {}, database: CliIo['database'] = async () => null) {
+function io(
+  files: Record<string, string> = {},
+  database: CliIo['database'] = async () => null,
+  modules: Record<string, unknown> = {},
+) {
   let out = '';
   let err = '';
-  const cli: CliIo & { stdout(): string; stderr(): string } = {
+  const written = new Map<string, string>();
+  const cli: CliIo & { stdout(): string; stderr(): string; written: Map<string, string> } = {
+    written,
+    loadModule: async (path) => modules[path],
+    async writeFile(path, content) {
+      let text = '';
+
+      for await (const chunk of content) text += chunk;
+
+      written.set(path, text);
+    },
     out: (text) => {
       out += text;
     },
@@ -131,5 +149,75 @@ describe('the auditeur command', () => {
     expect(wrong.stderr()).toContain("unknown option '--nope'");
     expect(await runCli(['seal', '--limit', '0'], wrong)).toBe(1);
     expect(wrong.stderr()).toContain('Not a whole number');
+  });
+});
+
+describe('coverage and evidence', () => {
+  const Pinged = defineEvent('probe.pinged', { standalone: true });
+  const pack = definePack({
+    id: 'probe',
+    name: 'Probe',
+    version: '1.0.0',
+    source: { title: 'Ours', note: 'Ours.' },
+    controls: [
+      {
+        id: 'P.1',
+        title: 'Pings',
+        asks: 'Pings are logged.',
+        events: ['probe.pinged'],
+        evidence: [{ question: 'Every ping', filter: 'action:probe.pinged' }],
+        limits: ['Only pings.'],
+      },
+    ],
+  });
+
+  function app() {
+    return createInstance(
+      { database: memoryAdapter(), events: [Pinged], keys: { kek: TEST_KEK }, packs: [pack] },
+      true,
+    );
+  }
+
+  it('fails --ci while a pack event is never written, and passes once it is', async () => {
+    const audit = app();
+    const before = io({}, undefined, { './audit.js': { audit } });
+
+    expect(await runCli(['coverage', '--config', './audit.js', '--ci'], before)).toBe(1);
+    expect(before.stdout()).toContain('probe.pinged is defined but has no entries in 90 days');
+
+    await audit.context.run({ tenantId: 't', actor: { type: 'system', name: 'x' } }, () =>
+      Pinged.log({}),
+    );
+
+    const after = io({}, undefined, { './audit.js': { default: audit } });
+
+    expect(await runCli(['coverage', '--config', './audit.js', '--ci'], after)).toBe(0);
+    expect(after.stdout()).toContain('No errors.');
+  });
+
+  it('writes an evidence folder, and refuses a module with no instance', async () => {
+    const audit = app();
+
+    await audit.context.run({ tenantId: 't', actor: { type: 'system', name: 'x' } }, () =>
+      Pinged.log({}),
+    );
+
+    const cli = io({}, undefined, { './audit.js': { audit } });
+    const args = ['--tenant', 't', '--pack', 'probe', '--control', 'P.1', '--period', '2000..2999'];
+
+    expect(
+      await runCli(
+        ['evidence', '--config', './audit.js', ...args, '--by', 'sam', '--out', 'ev'],
+        cli,
+      ),
+    ).toBe(0);
+    expect([...cli.written.keys()]).toEqual(['ev/README.md', 'ev/01-every-ping.csv']);
+    expect(cli.written.get('ev/README.md')).toContain('Every ping: **1** entries');
+
+    const empty = io({}, undefined, { './audit.js': {} });
+
+    await expect(runCli(['coverage', '--config', './audit.js'], empty)).rejects.toThrow(
+      /must export your auditeur instance/,
+    );
   });
 });

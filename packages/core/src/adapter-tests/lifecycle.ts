@@ -213,7 +213,7 @@ export function describeLifecycle<Tx>(
 
       await audit.seal();
 
-      const [victim] = await read('action:report.exported');
+      const [victim] = await read('action:data.exported');
 
       await h.tamper.deleteEntry(FIXTURE_TENANT, victim!.id);
 

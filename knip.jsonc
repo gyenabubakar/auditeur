@@ -20,7 +20,7 @@
     },
     "examples/sveltekit": {
       // SvelteKit reads src/env.ts itself.
-      "entry": ["src/env.ts"],
+      "entry": ["src/env.ts", "scripts/*.ts"],
     },
     "packages/postgres": {
       // The build names its entries itself (dist/pg.js is src/pg/index.ts), so list them.

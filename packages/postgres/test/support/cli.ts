@@ -13,5 +13,11 @@ export function run(argv: string[], io: Io): Promise<number> {
     },
     database: async () => databaseCommands(io),
     now: () => new Date(),
+    loadModule: async () => {
+      throw new Error('These tests load no module');
+    },
+    writeFile: async () => {
+      throw new Error('These tests write no file');
+    },
   });
 }

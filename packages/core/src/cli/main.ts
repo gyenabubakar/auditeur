@@ -72,6 +72,27 @@ try {
     },
     database: async () => (await postgresCli())?.databaseCommands() ?? null,
     now: () => new Date(),
+    loadModule: async (path) => {
+      // oxlint-disable-next-line import/no-nodejs-modules -- the command line runs on Node
+      const { pathToFileURL } = await import('node:url');
+
+      return import(new URL(path, pathToFileURL(`${process.cwd()}/`)).href);
+    },
+    writeFile: async (path, content) => {
+      // oxlint-disable-next-line import/no-nodejs-modules -- the command line runs on Node
+      const { mkdir, open } = await import('node:fs/promises');
+      const folder = path.slice(0, path.lastIndexOf('/'));
+
+      if (folder !== '') await mkdir(folder, { recursive: true });
+
+      const file = await open(path, 'w');
+
+      try {
+        for await (const chunk of content) await file.write(chunk);
+      } finally {
+        await file.close();
+      }
+    },
   });
 } catch (error) {
   // An error Auditeur raised on purpose is shown without a stack trace.
@@ -81,3 +102,10 @@ try {
   process.stderr.write(`auditeur: ${message}\n`);
   process.exitCode = 1;
 }
+
+// A command is done when runCli returns (seal --watch waits for its stop signal first). A
+// connection the app's own module opened, for coverage or evidence, would keep Node running:
+// exit once what was written has reached stdout and stderr.
+process.stdout.write('', () => {
+  process.stderr.write('', () => process.exit(process.exitCode ?? 0));
+});

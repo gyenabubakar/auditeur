@@ -3,6 +3,7 @@ import type { ClientBase, Pool } from 'pg';
 import { postgresAdapter } from '~/adapter/postgres-adapter.ts';
 import type { PostgresAdapter, PostgresAdapterOptions } from '~/adapter/postgres-adapter.ts';
 import type { PostgresDriver, Row, SqlExecutor } from '~/executor.ts';
+import { watchPool } from './watch.ts';
 
 export interface PgAdapterOptions extends PostgresAdapterOptions {
   /**
@@ -72,6 +73,8 @@ export function pgDriver(pool: Pool, options: PgDriverOptions = {}): PostgresDri
 
   return {
     pool: executorOf(pool),
+
+    watchMutations: (watcher) => watchPool(pool, watcher),
 
     inTransaction(tx) {
       if (typeof (tx as { query?: unknown } | null)?.query !== 'function') {

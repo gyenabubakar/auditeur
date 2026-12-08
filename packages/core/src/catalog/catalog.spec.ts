@@ -1,0 +1,484 @@
+import { describe, expect, it } from 'vitest';
+import { createInstance } from '~/auditeur.ts';
+import { defaultAlerts } from '~/delivery/alerts.ts';
+import { diff } from '~/diff.ts';
+import { AuditConfigError } from '~/errors.ts';
+import { defineEvent } from '~/events/index.ts';
+import * as lifecycle from '~/lifecycle/events.ts';
+import { memoryAdapter } from '~/memory/adapter.ts';
+import { toText } from '~/query/describe.ts';
+import { TEST_KEK } from '~/testing/index.ts';
+import type { DeliveryBatch } from '~/delivery/types.ts';
+import type { ActorInput } from '~/events/index.ts';
+import type { MemoryTx } from '~/memory/tx.ts';
+import type { AuditEntryView } from '~/query/view.ts';
+import * as apiKeys from './api-keys.ts';
+import * as auth from './auth.ts';
+import * as data from './data.ts';
+import * as impersonation from './impersonation.ts';
+import * as incident from './incident.ts';
+import * as members from './members.ts';
+import * as workspace from './workspace.ts';
+
+const TENANT = 'tenant_acme';
+const ZOE = { id: 'usr_zoe', email: 'zoe@example.com', name: 'Zoë' };
+const ADA = { id: 'usr_ada', email: 'ada@example.com', name: 'Ada' };
+const MASKED_READER = { id: 'usr_masked', email: 'masked@example.com', name: 'Masked' };
+const ZOE_ACTOR: ActorInput = { type: 'user', user: ZOE };
+const ORIGIN = { ip: '203.0.113.9' };
+const MEMBER = { id: ADA.id, name: ADA.name };
+const WORKSPACE = { id: 'ws_1', name: 'Acme' };
+const KEY = { id: 'key_1', name: 'CI' };
+
+const EVENTS = [
+  ...Object.values(auth),
+  ...Object.values(members),
+  ...Object.values(apiKeys),
+  ...Object.values(impersonation),
+  ...Object.values(workspace),
+  ...Object.values(data),
+  ...Object.values(incident),
+];
+
+interface Case {
+  actor?: ActorInput;
+  write: (tx: MemoryTx) => Promise<unknown>;
+  en: string;
+  de: string;
+  fr: string;
+}
+
+const CASES: Record<string, Case> = {
+  'auth.login_succeeded': {
+    write: (tx) => auth.AuthLoginSucceeded.log({ tx, metadata: { method: 'password' } }),
+    en: 'Zoë logged in',
+    de: 'Zoë hat sich angemeldet',
+    fr: 'Connexion de Zoë',
+  },
+  'auth.login_failed': {
+    actor: { type: 'anonymous' },
+    write: () =>
+      auth.AuthLoginFailed.log({
+        affectedUser: ADA,
+        metadata: { identifier: ADA.email, reason: 'invalid_credentials' },
+      }),
+    en: 'A login as ada@example.com failed',
+    de: 'Anmeldung als ada@example.com fehlgeschlagen',
+    fr: 'Échec de la connexion en tant que ada@example.com',
+  },
+  'auth.login_blocked': {
+    actor: { type: 'anonymous' },
+    write: () =>
+      auth.AuthLoginBlocked.log({
+        affectedUser: ADA,
+        metadata: { identifier: ADA.email, reason: 'too_many_attempts' },
+      }),
+    en: 'A login as ada@example.com was blocked',
+    de: 'Anmeldung als ada@example.com wurde blockiert',
+    fr: 'Connexion en tant que ada@example.com bloquée',
+  },
+  'auth.logout': {
+    write: () => auth.AuthLogout.log({}),
+    en: 'Zoë logged out',
+    de: 'Zoë hat sich abgemeldet',
+    fr: 'Déconnexion de Zoë',
+  },
+  'auth.mfa_enabled': {
+    write: (tx) => auth.AuthMfaEnabled.log({ tx, affectedUser: ADA, metadata: { method: 'totp' } }),
+    en: 'Zoë turned on two-factor authentication for Ada',
+    de: 'Zoë hat die Zwei-Faktor-Authentifizierung für Ada aktiviert',
+    fr: "Zoë a activé l'authentification à deux facteurs pour Ada",
+  },
+  'auth.mfa_disabled': {
+    write: (tx) =>
+      auth.AuthMfaDisabled.log({ tx, affectedUser: ADA, metadata: { method: 'totp' } }),
+    en: 'Zoë turned off two-factor authentication for Ada',
+    de: 'Zoë hat die Zwei-Faktor-Authentifizierung für Ada deaktiviert',
+    fr: "Zoë a désactivé l'authentification à deux facteurs pour Ada",
+  },
+  'auth.password_changed': {
+    write: (tx) =>
+      auth.AuthPasswordChanged.log({ tx, affectedUser: ADA, metadata: { reset: false } }),
+    en: 'Zoë changed the password of Ada',
+    de: 'Zoë hat das Passwort von Ada geändert',
+    fr: 'Zoë a modifié le mot de passe de Ada',
+  },
+  'auth.sessions_revoked': {
+    write: () =>
+      auth.AuthSessionsRevoked.log({ affectedUser: ADA, metadata: { count: 3, reason: 'admin' } }),
+    en: 'Zoë ended the sessions of Ada',
+    de: 'Zoë hat die Sitzungen von Ada beendet',
+    fr: 'Zoë a fermé les sessions de Ada',
+  },
+  'auth.sso_enabled': {
+    write: (tx) =>
+      auth.AuthSsoEnabled.log({
+        tx,
+        target: { id: 'sso_1', name: 'Okta' },
+        metadata: { protocol: 'saml', domains: ['acme.com'] },
+      }),
+    en: 'Zoë turned on single sign-on with Okta',
+    de: 'Zoë hat Single Sign-on über Okta aktiviert',
+    fr: "Zoë a activé l'authentification unique via Okta",
+  },
+  'member.invited': {
+    write: (tx) =>
+      members.MemberInvited.log({
+        tx,
+        target: { id: 'inv_1' },
+        metadata: { email: 'new@example.com', role: 'editor' },
+      }),
+    en: 'Zoë invited new@example.com as editor',
+    de: 'Zoë hat new@example.com als editor eingeladen',
+    fr: 'Zoë a invité new@example.com en tant que editor',
+  },
+  'member.joined': {
+    actor: { type: 'user', user: ADA },
+    write: (tx) =>
+      members.MemberJoined.log({
+        tx,
+        target: MEMBER,
+        affectedUser: ADA,
+        metadata: { role: 'editor', invitationId: 'inv_1' },
+      }),
+    en: 'Ada joined the workspace as editor',
+    de: 'Ada ist dem Workspace als editor beigetreten',
+    fr: "Ada a rejoint l'espace de travail en tant que editor",
+  },
+  'member.role_updated': {
+    write: (tx) =>
+      members.MemberRoleUpdated.log({
+        tx,
+        target: MEMBER,
+        affectedUser: ADA,
+        changes: diff({ role: 'editor' }, { role: 'admin' }),
+      }),
+    en: 'Zoë changed the role of Ada to admin',
+    de: 'Zoë hat die Rolle von Ada auf admin geändert',
+    fr: 'Zoë a changé le rôle de Ada en admin',
+  },
+  'member.removed': {
+    write: (tx) =>
+      members.MemberRemoved.log({
+        tx,
+        target: MEMBER,
+        affectedUser: ADA,
+        metadata: { reason: 'left' },
+      }),
+    en: 'Zoë removed Ada',
+    de: 'Zoë hat Ada entfernt',
+    fr: 'Zoë a retiré Ada',
+  },
+  'member.support_note_added': {
+    write: (tx) =>
+      members.MemberSupportNoteAdded.log({
+        tx,
+        target: MEMBER,
+        affectedUser: ADA,
+        metadata: { note: 'Asked for a refund' },
+      }),
+    en: 'Zoë added a support note about Ada',
+    de: 'Zoë hat eine Support-Notiz zu Ada hinzugefügt',
+    fr: 'Zoë a ajouté une note de support sur Ada',
+  },
+  'api_key.created': {
+    write: (tx) =>
+      apiKeys.ApiKeyCreated.log({
+        tx,
+        target: KEY,
+        changes: { before: null, after: { name: 'CI', scopes: ['read'], expiresAt: null } },
+        metadata: { token: 'sk_live_0123456789abcdef' },
+      }),
+    en: 'Zoë created the API key CI',
+    de: 'Zoë hat den API-Schlüssel CI erstellt',
+    fr: "Zoë a créé la clé d'API CI",
+  },
+  'api_key.scopes_updated': {
+    write: (tx) =>
+      apiKeys.ApiKeyScopesUpdated.log({
+        tx,
+        target: KEY,
+        changes: diff({ scopes: ['read'] }, { scopes: ['read', 'write'] }),
+      }),
+    en: 'Zoë changed the scopes of the API key CI',
+    de: 'Zoë hat die Berechtigungen des API-Schlüssels CI geändert',
+    fr: "Zoë a modifié les autorisations de la clé d'API CI",
+  },
+  'api_key.revoked': {
+    write: (tx) => apiKeys.ApiKeyRevoked.log({ tx, target: KEY, metadata: {} }),
+    en: 'Zoë revoked the API key CI',
+    de: 'Zoë hat den API-Schlüssel CI widerrufen',
+    fr: "Zoë a révoqué la clé d'API CI",
+  },
+  'api_key.used_denied': {
+    actor: { type: 'api_key', key: KEY, issuedBy: ZOE },
+    write: () =>
+      apiKeys.ApiKeyUsedDenied.log({ metadata: { scope: 'billing:write', resource: 'invoices' } }),
+    en: 'API key CI was refused: it lacks the scope billing:write',
+    de: 'Zugriff für API key CI verweigert: Die Berechtigung billing:write fehlt',
+    fr: "Accès refusé à API key CI : l'autorisation billing:write manque",
+  },
+  'impersonation.started': {
+    actor: { type: 'impersonation', operator: ZOE, subject: ADA },
+    write: () =>
+      impersonation.ImpersonationStarted.log({
+        affectedUser: ADA,
+        metadata: { reason: 'Ada asked for help', ticket: 'SUP-1' },
+      }),
+    en: 'Zoë started acting as Ada',
+    de: 'Zoë hat begonnen, als Ada zu handeln',
+    fr: 'Zoë a commencé à agir en tant que Ada',
+  },
+  'impersonation.ended': {
+    actor: { type: 'impersonation', operator: ZOE, subject: ADA },
+    write: () => impersonation.ImpersonationEnded.log({ affectedUser: ADA }),
+    en: 'Zoë stopped acting as Ada',
+    de: 'Zoë hat aufgehört, als Ada zu handeln',
+    fr: "Zoë a cessé d'agir en tant que Ada",
+  },
+  'workspace.created': {
+    write: (tx) => workspace.WorkspaceCreated.log({ tx, target: WORKSPACE }),
+    en: 'Zoë created the workspace Acme',
+    de: 'Zoë hat den Workspace Acme erstellt',
+    fr: "Zoë a créé l'espace de travail Acme",
+  },
+  'workspace.renamed': {
+    write: (tx) =>
+      workspace.WorkspaceRenamed.log({
+        tx,
+        target: WORKSPACE,
+        changes: diff({ name: 'Acme Ltd' }, { name: 'Acme' }),
+      }),
+    en: 'Zoë renamed the workspace to Acme',
+    de: 'Zoë hat den Workspace in Acme umbenannt',
+    fr: "Zoë a renommé l'espace de travail en Acme",
+  },
+  'workspace.owner_transferred': {
+    write: (tx) =>
+      workspace.WorkspaceOwnerTransferred.log({
+        tx,
+        target: WORKSPACE,
+        affectedUser: ADA,
+        changes: diff({ ownerId: ZOE.id }, { ownerId: ADA.id }),
+      }),
+    en: 'Zoë transferred the workspace Acme to Ada',
+    de: 'Zoë hat den Workspace Acme an Ada übertragen',
+    fr: "Zoë a transféré l'espace de travail Acme à Ada",
+  },
+  'workspace.settings_updated': {
+    write: (tx) =>
+      workspace.WorkspaceSettingsUpdated.log({
+        tx,
+        target: WORKSPACE,
+        changes: diff({ locale: 'en' }, { locale: 'de' }),
+      }),
+    en: 'Zoë changed the settings of the workspace Acme',
+    de: 'Zoë hat die Einstellungen des Workspaces Acme geändert',
+    fr: "Zoë a modifié les paramètres de l'espace de travail Acme",
+  },
+  'workspace.deleted': {
+    write: (tx) => workspace.WorkspaceDeleted.log({ tx, target: WORKSPACE, metadata: {} }),
+    en: 'Zoë deleted the workspace Acme',
+    de: 'Zoë hat den Workspace Acme gelöscht',
+    fr: "Zoë a supprimé l'espace de travail Acme",
+  },
+  'data.exported': {
+    write: () =>
+      data.DataExported.log({ metadata: { resource: 'invoices', format: 'csv', count: 12 } }),
+    en: 'Zoë exported invoices as csv',
+    de: 'Zoë hat invoices als csv exportiert',
+    fr: 'Zoë a exporté invoices au format csv',
+  },
+  'data.imported': {
+    write: () => data.DataImported.log({ metadata: { resource: 'contacts', count: 40 } }),
+    en: 'Zoë imported contacts',
+    de: 'Zoë hat contacts importiert',
+    fr: 'Zoë a importé contacts',
+  },
+  'incident.acknowledged': {
+    write: () =>
+      incident.IncidentAcknowledged.log({
+        target: { id: 'inc_1', name: 'INC-1' },
+        metadata: { severity: 'sev2' },
+      }),
+    en: 'Zoë acknowledged the incident INC-1',
+    de: 'Zoë hat den Vorfall INC-1 bestätigt',
+    fr: "Zoë a pris en charge l'incident INC-1",
+  },
+  'incident.resolved': {
+    write: () =>
+      incident.IncidentResolved.log({
+        target: { id: 'inc_1', name: 'INC-1' },
+        metadata: { note: 'Rolled back the deploy' },
+      }),
+    en: 'Zoë resolved the incident INC-1',
+    de: 'Zoë hat den Vorfall INC-1 behoben',
+    fr: "Zoë a résolu l'incident INC-1",
+  },
+};
+
+function setup() {
+  const database = memoryAdapter();
+  const batches: DeliveryBatch[] = [];
+  const audit = createInstance(
+    {
+      database,
+      events: EVENTS,
+      keys: { kek: TEST_KEK },
+      alerts: defaultAlerts({
+        destination: {
+          type: 'recorder',
+          send: async (batch) => {
+            batches.push(batch);
+          },
+        },
+      }),
+      authorize: ({ reader }) => {
+        const masked =
+          reader?.actor?.type === 'user' &&
+          'user' in reader.actor &&
+          reader.actor.user.id === MASKED_READER.id;
+
+        return masked
+          ? { allow: true, pii: 'mask', sensitive: 'mask' }
+          : { allow: true, pii: 'decrypt', sensitive: 'decrypt' };
+      },
+    },
+    true,
+  );
+
+  function as<T>(actor: ActorInput, fn: () => Promise<T>): Promise<T> {
+    return audit.context.run({ tenantId: TENANT, actor, origin: ORIGIN }, fn);
+  }
+
+  async function writeAll(): Promise<void> {
+    for (const item of Object.values(CASES)) {
+      await as(item.actor ?? ZOE_ACTOR, () => database.transaction((tx) => item.write(tx)));
+    }
+  }
+
+  async function read(reader: typeof ZOE, locale = 'en'): Promise<Map<string, AuditEntryView>> {
+    const page = await as({ type: 'user', user: reader }, () =>
+      audit.query({ locale, limit: 100 }),
+    );
+
+    return new Map(page.entries.map((entry) => [entry.action, entry]));
+  }
+
+  return { audit, database, batches, as, read, writeAll };
+}
+
+describe('the event catalog', () => {
+  it('has a case for every event, and re-exports the built-in data events', () => {
+    expect(EVENTS.map((event) => event.action).sort()).toEqual(
+      [...Object.keys(CASES), 'data.erased', 'data.redacted'].sort(),
+    );
+    expect(data.DataErased).toBe(lifecycle.DataErased);
+    expect(data.DataRedacted).toBe(lifecycle.DataRedacted);
+    expect(() => defineEvent('data.erased', {})).toThrow(AuditConfigError);
+  });
+
+  it('writes every event and describes it in English, German and French', async () => {
+    const t = setup();
+
+    await t.writeAll();
+
+    for (const locale of ['en', 'de', 'fr'] as const) {
+      const entries = await t.read(ZOE, locale);
+
+      for (const [action, item] of Object.entries(CASES)) {
+        expect(toText(entries.get(action)!.description), `${action} in ${locale}`).toBe(
+          item[locale],
+        );
+      }
+    }
+  });
+
+  it('masks personal data, and never stores the API key', async () => {
+    const t = setup();
+
+    await t.writeAll();
+
+    const masked = await t.read(MASKED_READER);
+    const full = await t.read(ZOE);
+
+    expect(masked.get('auth.login_failed')!.metadata.identifier).toEqual({ $redacted: 'pii' });
+    expect(masked.get('auth.login_blocked')!.metadata.identifier).toEqual({ $redacted: 'pii' });
+    // No affectedUser: the email is under the entry's own key, like a sensitive() value.
+    expect(masked.get('member.invited')!.metadata.email).toEqual({ $redacted: 'sensitive' });
+    expect(masked.get('member.role_updated')!.affectedUser!.email).toEqual({ $redacted: 'pii' });
+    expect(masked.get('member.support_note_added')!.metadata.note).toEqual({
+      $redacted: 'sensitive',
+    });
+    expect(toText(masked.get('auth.login_failed')!.description)).toBe('A login as hidden failed');
+    expect(full.get('member.support_note_added')!.metadata.note).toBe('Asked for a refund');
+
+    const token = full.get('api_key.created')!.metadata.token;
+
+    expect(token).toMatchObject({ $secret: { mask: 'fingerprint' } });
+    expect(JSON.stringify([...full.values()])).not.toContain('sk_live_0123456789abcdef');
+  });
+
+  it('keeps every distinct failed login, and only counts repeats past five', async () => {
+    const t = setup();
+    const anonymous: ActorInput = { type: 'anonymous' };
+
+    for (let index = 0; index < 8; index++) {
+      await t.as(anonymous, () =>
+        auth.AuthLoginFailed.log({ metadata: { identifier: 'ada@example.com', reason: 'x' } }),
+      );
+    }
+
+    await t.as(anonymous, () =>
+      auth.AuthLoginFailed.log({ metadata: { identifier: 'bob@example.com', reason: 'x' } }),
+    );
+
+    const page = await t.as(ZOE_ACTOR, () =>
+      t.audit.query({ filter: 'action:auth.login_failed', limit: 100 }),
+    );
+
+    expect(page.entries.map((entry) => entry.metadata.identifier).sort()).toEqual([
+      ...Array.from({ length: 5 }, () => 'ada@example.com'),
+      'bob@example.com',
+    ]);
+  });
+
+  it('fits the default alert rules', async () => {
+    const t = setup();
+
+    // The first run only marks where each rule starts.
+    await t.audit.deliver();
+    await t.writeAll();
+    // A role change that is not to admin, and scopes that shrink, alert on nothing.
+    await t.as(ZOE_ACTOR, () =>
+      t.database.transaction(async (tx) => {
+        await members.MemberRoleUpdated.log({
+          tx,
+          target: MEMBER,
+          affectedUser: ADA,
+          changes: diff({ role: 'admin' }, { role: 'viewer' }),
+        });
+        await apiKeys.ApiKeyScopesUpdated.log({
+          tx,
+          target: KEY,
+          changes: diff({ scopes: ['read', 'write'] }, { scopes: ['read'] }),
+        });
+      }),
+    );
+    await t.audit.seal();
+    // A tenant new to a rule starts on the next run.
+    await t.audit.deliver();
+    await t.audit.deliver();
+
+    const fired = Object.fromEntries(
+      t.batches.map((batch) => [batch.streamId, batch.entries.map((entry) => entry.action)]),
+    );
+
+    expect(fired).toEqual({
+      'alert:admin-granted': ['member.role_updated'],
+      'alert:mfa-disabled': ['auth.mfa_disabled'],
+      'alert:api-key-scope-widened': ['api_key.scopes_updated'],
+      'alert:impersonation-used': ['impersonation.started', 'impersonation.ended'],
+    });
+  });
+});

@@ -12,13 +12,14 @@
     "typecheck": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "sealer": "node --env-file=.env node_modules/auditeur/dist/cli.js seal --watch"
+    "sealer": "node --env-file=.env node_modules/auditeur/dist/cli.js seal --watch",
+    "check:unaudited": "node --env-file=.env scripts/check-unaudited.ts",
+    "check:coverage": "node --env-file=.env scripts/check-coverage.ts"
   },
   "dependencies": {
     "@auditeur/postgres": "workspace:*",
     "auditeur": "workspace:*",
-    "drizzle-orm": "1.0.0-rc.6",
-    "zod": "^4.6.7"
+    "drizzle-orm": "1.0.0-rc.6"
   },
   "devDependencies": {
     "@sveltejs/adapter-node": "6.0.6",

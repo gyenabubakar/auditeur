@@ -1,15 +1,17 @@
 import { AuditConfigError } from 'auditeur';
-import type { DatabaseAdapter, KeyStore } from 'auditeur';
+import type { DatabaseAdapter, KeyStore, MutationWatch } from 'auditeur';
 import { namesFor } from '~/sql/names.ts';
+import { mutationWatcher } from '~/watch/watcher.ts';
 import type { PostgresDriver, SqlExecutor } from '~/executor.ts';
 import type { Names } from '~/sql/names.ts';
+import type { MutationWatcher } from '~/watch/watcher.ts';
 import * as delivery from './delivery.ts';
 import { healthOf, schemaProblems } from './health.ts';
 import { insertEntries, insertForwarded } from './insert.ts';
 import * as integrity from './integrity.ts';
 import { sqlKeyStore } from './key-store.ts';
 import * as lifecycle from './lifecycle.ts';
-import { query, subjectsByEmail } from './query.ts';
+import { actionsSince, count, loggingStartedAt, query, subjectsByEmail } from './query.ts';
 import { getById, pendingTenants, scan } from './read.ts';
 import { sealPending } from './seal.ts';
 import type { SqlKeyStoreOptions } from './key-store.ts';
@@ -28,6 +30,11 @@ export interface PostgresAdapterOptions {
 export interface PostgresAdapter<Tx> extends DatabaseAdapter<Tx> {
   readonly names: Names;
   keyStore(kek: Parameters<NonNullable<DatabaseAdapter<Tx>['keyStore']>>[0]): KeyStore<Tx>;
+  /**
+   * For tests, with `dev.auditedTables` set: throws, listing each change to an audited table
+   * that had no audit entry in its transaction since the last call, with its stack.
+   */
+  expectEveryMutationAudited(): void;
 }
 
 /**
@@ -40,6 +47,7 @@ export function postgresAdapter<Tx>(
 ): PostgresAdapter<Tx> {
   const n = namesFor(options.schema ?? null);
   let checked: Promise<void> | undefined;
+  let watcher: MutationWatcher | undefined;
 
   function ctx(exec: SqlExecutor): Ctx {
     return { exec, n };
@@ -91,6 +99,9 @@ export function postgresAdapter<Tx>(
     scan: (tenantId, scanOptions) => scan(ctx(driver.pool), tenantId, scanOptions),
 
     query: async (tenantId, adapterQuery) => query(await checkedPool(), tenantId, adapterQuery),
+    count: async (tenantId, filter) => count(await checkedPool(), tenantId, filter),
+    actionsSince: async (since) => actionsSince(await checkedPool(), since),
+    loggingStartedAt: async () => loggingStartedAt(await checkedPool()),
 
     subjectsByEmail: async (tenantId, emailHmacs) =>
       subjectsByEmail(await checkedPool(), tenantId, emailHmacs),
@@ -179,6 +190,25 @@ export function postgresAdapter<Tx>(
     intake: async (intakeOptions) => delivery.intake(await checkedPool(), intakeOptions.limit),
     deleteIntake: async (keys) => delivery.deleteIntake(await checkedPool(), keys),
     insertForwarded: (rows) => inTransaction((c) => insertForwarded(c, rows)),
+
+    ...(driver.watchMutations === undefined
+      ? {}
+      : {
+          watchMutations(watch: MutationWatch) {
+            watcher = mutationWatcher(watch);
+            driver.watchMutations!(watcher);
+          },
+        }),
+
+    expectEveryMutationAudited() {
+      if (watcher === undefined) {
+        throw new AuditConfigError(
+          'expectEveryMutationAudited() needs auditeur() with dev.auditedTables on this adapter',
+        );
+      }
+
+      watcher.expectEveryMutationAudited();
+    },
 
     keyStore: (kek) =>
       sqlKeyStore(

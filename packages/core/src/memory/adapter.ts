@@ -21,7 +21,7 @@ import type {
 import { memoryDelivery } from './delivery.ts';
 import { memoryKeyStore } from './key-store.ts';
 import { memoryLifecycle } from './lifecycle.ts';
-import { page } from './query.ts';
+import { matches, page } from './query.ts';
 import { MemoryTx, refuseDeadlock, waitFor } from './tx.ts';
 import type { MemoryKeyStore } from './key-store.ts';
 
@@ -67,9 +67,11 @@ interface DueTenant {
  */
 export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter {
   const clock = options.clock ?? (() => new Date());
+  const startedAt = msIso(clock());
   const committed = new Map<string, StoredEntry>();
   const byIdempotencyKey = new Map<string, StoredEntry>();
   const reservations = new Map<string, Reservation>();
+
   const heads = new Map<string, ChainHead>();
   /** Each tenant's seals, by sequence. */
   const chains = new Map<string, Map<number, Link>>();
@@ -487,6 +489,26 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
         [...committed.values()].filter((entry) => entry.tenantId === tenantId),
         query,
       ).map(copy);
+    },
+
+    async count(tenantId, filter) {
+      return [...committed.values()].filter(
+        (entry) => entry.tenantId === tenantId && matches(entry, filter),
+      ).length;
+    },
+
+    async actionsSince(since) {
+      return [
+        ...new Set(
+          [...committed.values()]
+            .filter((entry) => entry.recordedAt >= since)
+            .map((entry) => entry.index.action),
+        ),
+      ];
+    },
+
+    async loggingStartedAt() {
+      return startedAt;
     },
 
     async subjectsByEmail(tenantId, emailHmacs) {
