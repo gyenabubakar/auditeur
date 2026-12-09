@@ -6,7 +6,7 @@ import { AuditConfigError } from '~/errors.ts';
 import { memoryAdapter } from '~/memory/adapter.ts';
 import { TEST_KEK } from '~/testing/index.ts';
 import type { Checkpoint } from '~/adapter.ts';
-import type { AuditeurOptions } from '~/auditeur.ts';
+import type { AuditeurOptions } from '~/auditeur-types.ts';
 import type { MemoryTx } from '~/memory/tx.ts';
 import { generateSigningKey } from './signing.ts';
 import { verifyBundle } from './verify-bundle.ts';

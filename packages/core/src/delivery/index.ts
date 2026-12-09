@@ -1,6 +1,7 @@
 export { checkAlerts, defaultAlerts } from './alerts.ts';
 export type { AlertRule, DefaultAlertsOptions } from './alerts.ts';
-export { AuditLogCoalesced, DELIVERY_EVENTS } from './events.ts';
+export { closeCoalesceWindows } from './coalesce.ts';
+export { DELIVERY_EVENTS } from './events.ts';
 export { forward } from './forward.ts';
 export type { ForwardOptions, ForwardRun } from './forward.ts';
 export { startLoop } from './loop.ts';

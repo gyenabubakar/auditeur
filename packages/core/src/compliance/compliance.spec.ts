@@ -11,7 +11,7 @@ import { iso27001 } from '~/packs/iso27001.ts';
 import { soc2 } from '~/packs/soc2.ts';
 import { ANY_METADATA } from '~/query/internal-events.ts';
 import { TEST_KEK } from '~/testing/index.ts';
-import type { AuditeurOptions } from '~/auditeur.ts';
+import type { AuditeurOptions } from '~/auditeur-types.ts';
 import type { EventHandle } from '~/events/types.ts';
 import { definePack } from './check.ts';
 import type { CompliancePack } from './types.ts';

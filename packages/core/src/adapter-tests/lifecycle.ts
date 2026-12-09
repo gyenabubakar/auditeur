@@ -4,7 +4,7 @@ import { AuditHoldError } from '~/errors.ts';
 import { certificateSignatureValid, signPurge } from '~/integrity/records.ts';
 import { generateSigningKey, importSigningKey, importVerifyingKey } from '~/integrity/signing.ts';
 import type { KeyStore } from '~/adapter.ts';
-import type { Auditeur } from '~/auditeur.ts';
+import type { Auditeur } from '~/auditeur-types.ts';
 import type { AuditEntryView } from '~/query/view.ts';
 import { FIXTURE_EVENTS, FIXTURE_SIZE, FIXTURE_TENANT, writeFixture } from './fixture.ts';
 import type { ConformanceHarness } from './conformance.ts';

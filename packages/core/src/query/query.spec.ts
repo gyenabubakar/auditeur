@@ -7,7 +7,7 @@ import { AuditPermissionError } from '~/errors.ts';
 import { defineEvent, sensitive } from '~/events/index.ts';
 import { memoryAdapter } from '~/memory/adapter.ts';
 import { TEST_KEK } from '~/testing/index.ts';
-import type { AuditeurOptions } from '~/auditeur.ts';
+import type { AuditeurOptions } from '~/auditeur-types.ts';
 import type { MemoryTx } from '~/memory/tx.ts';
 import { d, toText } from './describe.ts';
 

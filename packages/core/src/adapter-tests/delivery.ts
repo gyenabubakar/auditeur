@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { createInstance } from '~/auditeur.ts';
 import { defineEvent } from '~/events/index.ts';
 import type { KeyStore } from '~/adapter.ts';
-import type { Auditeur, AuditeurOptions } from '~/auditeur.ts';
+import type { Auditeur, AuditeurOptions } from '~/auditeur-types.ts';
 import type { DeliveryBatch, Destination, StorableDestination } from '~/delivery/index.ts';
 import type { AuditEntryView } from '~/query/view.ts';
 import type { ConformanceHarness } from './conformance.ts';

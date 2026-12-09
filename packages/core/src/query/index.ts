@@ -1,5 +1,4 @@
 export { d, isRedacted, toText } from './describe.ts';
-export { exportLines, readerName, toStream } from './export.ts';
 export type { ExportOptions } from './export.ts';
 export { toDTO, toDTOPage } from './dto.ts';
 export type { AuditEntryDTO, AuditPageDTO } from './dto.ts';
@@ -13,8 +12,8 @@ export {
   parseFilter,
 } from './filter.ts';
 export type { FilterAst, FilterInput, StringKey, TimeRange } from './filter.ts';
-export { AuditLogExported, AuditLogViewed, INTERNAL_EVENTS } from './internal-events.ts';
-export { loggedFilter, prepareRead, readPage, resolveEmails, viewOf } from './read.ts';
+export { INTERNAL_EVENTS } from './internal-events.ts';
+export { prepareRead, resolveEmails, viewOf } from './read.ts';
 export type {
   Authorize,
   AuthorizeRequest,

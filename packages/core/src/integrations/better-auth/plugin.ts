@@ -1,6 +1,6 @@
 import type { BetterAuthPlugin } from 'better-auth';
 import { AuditConfigError } from '~/errors.ts';
-import type { AuditWriter } from '~/auditeur.ts';
+import type { AuditWriter } from '~/auditeur-types.ts';
 import { adminHooks, adminUpdate } from './admin.ts';
 import { coreDatabaseHooks, coreHooks } from './core.ts';
 import { betterAuthEvents, groupsOf } from './events.ts';

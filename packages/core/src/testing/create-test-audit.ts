@@ -6,7 +6,7 @@ import { AuditError } from '~/errors.ts';
 import { memoryAdapter } from '~/memory/adapter.ts';
 import { memoryKeyStore } from '~/memory/key-store.ts';
 import type { KeyStore } from '~/adapter.ts';
-import type { Auditeur, AuditeurOptions } from '~/auditeur.ts';
+import type { Auditeur, AuditeurOptions } from '~/auditeur-types.ts';
 import type { AuditContext, EventHandle } from '~/events/index.ts';
 import type { MemoryAdapter } from '~/memory/adapter.ts';
 import type { MemoryTx } from '~/memory/tx.ts';

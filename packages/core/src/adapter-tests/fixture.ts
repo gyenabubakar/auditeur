@@ -1,6 +1,6 @@
 import * as v from 'valibot';
 import { defineEvent } from '~/events/index.ts';
-import type { AuditWriter } from '~/auditeur.ts';
+import type { AuditWriter } from '~/auditeur-types.ts';
 import type { ActorInput } from '~/events/index.ts';
 
 /**

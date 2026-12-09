@@ -1,10 +1,15 @@
+import { currentStore } from '~/context.ts';
 import { AuditValidationError } from '~/errors.ts';
+import { readerName } from '~/query/export.ts';
 import { formatFilter, parseFilter } from '~/query/filter.ts';
-import { readPage, resolveEmails } from '~/query/read.ts';
+import { prepareRead, readPage, resolveEmails } from '~/query/read.ts';
+import { recordRead } from '~/query/reader.ts';
 import type { Checkpoint } from '~/adapter.ts';
 import type { FilterAst, TimeRange } from '~/query/filter.ts';
 import type { PreparedRead, ReadDeps } from '~/query/read.ts';
+import type { ReaderDeps } from '~/query/reader.ts';
 import type { AuditEntryView } from '~/query/view.ts';
+import { AuditLogEvidenceGenerated } from './events.ts';
 import type { CompliancePack, ControlMapping } from './types.ts';
 
 export interface EvidenceOptions {
@@ -83,6 +88,76 @@ function periodOf(text: string): Required<TimeRange> {
   }
 
   return { gte: range.gte, lt: range.lt };
+}
+
+/**
+ * Finds the pack and the control, and asks `authorize`, for the current context's reader, before
+ * anything is read.
+ */
+export async function evidenceRun(
+  deps: ReaderDeps,
+  packs: readonly CompliancePack[],
+  options: EvidenceOptions,
+): Promise<EvidenceRun> {
+  const reader = currentStore()?.context;
+  const pack = packs.find((candidate) => candidate.id === options.pack);
+
+  if (pack === undefined) {
+    throw new AuditValidationError(
+      `No pack ${options.pack} in the packs option (it has: ${packs.map((p) => p.id).join(', ') || 'none'})`,
+    );
+  }
+
+  const control = pack.controls.find((candidate) => candidate.id === options.control);
+
+  if (control === undefined) {
+    throw new AuditValidationError(`The ${pack.id} pack has no control ${options.control}`);
+  }
+
+  const read = await prepareRead(
+    deps.read,
+    { ...(options.tenantId === undefined ? {} : { tenantId: options.tenantId }), reader },
+    'evidence',
+  );
+
+  return {
+    deps: deps.read,
+    read,
+    pack,
+    control,
+    options,
+    generatedAt: await deps.read.db.now(),
+    generatedBy: readerName(read),
+  };
+}
+
+export interface EvidenceRecord {
+  evidence: Evidence;
+  exported: boolean;
+  /** `false` when an export stopped early or failed. */
+  complete: boolean;
+}
+
+/** Logs the evidence as `audit_log.evidence_generated`, as the reader. */
+export async function recordEvidence(
+  deps: ReaderDeps,
+  run: EvidenceRun,
+  how: EvidenceRecord,
+): Promise<void> {
+  const evidence = how.evidence;
+
+  await recordRead(deps, run.read, {
+    event: AuditLogEvidenceGenerated,
+    metadata: {
+      pack: run.pack.id,
+      packVersion: run.pack.version,
+      control: run.control.id,
+      period: evidence.period.text,
+      counts: evidence.results.map((result) => result.count),
+      exported: how.exported,
+      complete: how.complete,
+    },
+  });
 }
 
 /** Runs each question of the control over the period, through the normal read path. */

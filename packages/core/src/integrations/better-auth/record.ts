@@ -1,6 +1,6 @@
 import { createAuthMiddleware, getIP, getSessionFromCtx } from 'better-auth/api';
 import type { GenericEndpointContext, HookEndpointContext } from 'better-auth';
-import type { AuditWriter } from '~/auditeur.ts';
+import type { AuditWriter } from '~/auditeur-types.ts';
 import type { ActorInput, OriginInput, TargetRef, UserRef } from '~/events/inputs.ts';
 import type { EventHandle } from '~/events/types.ts';
 

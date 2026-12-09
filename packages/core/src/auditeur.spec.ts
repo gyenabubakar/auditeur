@@ -27,7 +27,7 @@ import { memoryAdapter } from './memory/adapter.ts';
 import { memoryKeyStore } from './memory/key-store.ts';
 import { sha256Hex } from './seal-hash.ts';
 import type { NewEntry } from './adapter.ts';
-import type { AuditeurOptions } from './auditeur.ts';
+import type { AuditeurOptions } from './auditeur-types.ts';
 import type { MemoryTx } from './memory/tx.ts';
 
 const TENANT = 'tenant_acme';

@@ -32,7 +32,7 @@ export type {
   SealingMode,
   Streams,
   TenantOptions,
-} from './auditeur.ts';
+} from './auditeur-types.ts';
 export { defaultAlerts } from './delivery/index.ts';
 export type {
   AlertRule,

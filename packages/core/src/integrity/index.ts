@@ -1,7 +1,7 @@
 export type { Anchor } from './anchor.ts';
 export { exportBundle } from './bundle.ts';
 export type { BundleLine, ExportBundleOptions } from './bundle.ts';
-export { checkpointTenant, DEFAULT_CHECKPOINTS, publishToAnchors } from './checkpointer.ts';
+export { checkpointTenant, DEFAULT_CHECKPOINTS } from './checkpointer.ts';
 export type { CheckpointPolicy, Signer } from './checkpointer.ts';
 export { checkSigningOptions, keyringOf } from './keyring.ts';
 export { certificateSignatureValid, certifyErasures } from './records.ts';

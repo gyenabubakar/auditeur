@@ -1,7 +1,7 @@
 import { InvalidArgumentError } from 'commander';
 import type { Command } from 'commander';
 import { AuditConfigError } from '~/errors.ts';
-import type { Auditeur } from '~/auditeur.ts';
+import type { Auditeur } from '~/auditeur-types.ts';
 import type { CliIo, CommandOptions } from './run.ts';
 
 /** The exit code a command sets, when it is not 0. */

@@ -1,6 +1,6 @@
 import { unmarkedFields } from '~/pipeline/unmarked.ts';
 import type { DatabaseAdapter } from '~/adapter.ts';
-import type { Health } from '~/auditeur.ts';
+import type { Health } from '~/auditeur-types.ts';
 import type { EventHandle } from '~/events/types.ts';
 import type { AuditEntryView } from '~/query/view.ts';
 import { checkPacks } from './check.ts';
