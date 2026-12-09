@@ -336,6 +336,8 @@ export interface AuditWriter<Tx> {
   logLinked(input: LinkedInput<Tx>): Promise<AuditEntry[]>;
   /** Writes entries in one insert, all or none, with a shared `batchId`. */
   logBatch(input: BatchInput<Tx>): Promise<AuditEntry[]>;
+  /** Whether this instance writes the event: it was in `events`, or is built in. */
+  has(event: EventHandle): boolean;
 }
 
 /**
@@ -727,6 +729,7 @@ export function createInstance<Tx>(
     }
 
     return {
+      has: (event) => events.has(event),
       async log(event, input) {
         const prepared = await prepareFor({ event, input, mode: 'log', store: store() });
         const tx = (input as { tx?: unknown }).tx;

@@ -126,10 +126,11 @@ export function loginSucceededInput(
   ctx: BetterAuthHookContext,
   options: LoginSucceededOptions = {},
 ): LoginSucceededInput | null {
-  if (!ctx.context.newSession || ctx.context.session) return null;
+  const path = ctx.path ?? '';
+
+  if (!ctx.context.newSession || ctx.context.session || NOT_SIGN_INS.has(path)) return null;
 
   const context = fromBetterAuthSession(ctx, { ip: options.ip });
-  const path = ctx.path ?? '';
 
   if (context === null) return null;
 
@@ -142,18 +143,18 @@ export function loginSucceededInput(
 
 /**
  * The input for a failed sign-in, for an `after` hook. Returns `null` unless the request was
- * a sign-in (`/sign-in/...`) that better-auth answered with an error. Only the email or
- * username is read from the body, never the password. Add `affectedUser` when you know whose
- * account it is: the identifier is then encrypted under that person's key.
+ * a sign-in that better-auth refused: `/sign-in/...` or one-tap answered with an error, or an
+ * OAuth or magic link callback that redirected with `?error=`. Only the email or username is
+ * read from the body, never the password. Add `affectedUser` when you know whose account it
+ * is: the identifier is then encrypted under that person's key.
  */
 export function loginFailedInput(
   ctx: BetterAuthHookContext,
   options: Pick<FromBetterAuthOptions, 'ip'> = {},
 ): LoginFailedInput | null {
-  const path = ctx.path ?? '';
-  const error = ctx.context.returned;
+  const reason = failureOf(ctx);
 
-  if (!path.startsWith('/sign-in/') || !isApiError(error)) return null;
+  if (reason === null) return null;
 
   const body = isObject(ctx.body) ? ctx.body : {};
   const identifier = [body.email, body.username].find(
@@ -163,8 +164,43 @@ export function loginFailedInput(
   return {
     actor: { type: 'anonymous' },
     origin: { ip: options.ip ?? null, userAgent: userAgentOf(ctx) },
-    metadata: { identifier: identifier ?? UNKNOWN_IDENTIFIER, reason: reasonOf(error) },
+    metadata: { identifier: identifier ?? UNKNOWN_IDENTIFIER, reason },
   };
+}
+
+/** Callbacks that end a sign-in with a redirect, on success and on failure alike. */
+const REDIRECTING_SIGN_INS = new Set(['/callback/:id', '/magic-link/verify']);
+
+function failureOf(ctx: BetterAuthHookContext): string | null {
+  const path = ctx.path ?? '';
+  const returned = ctx.context.returned;
+
+  if (!isApiError(returned)) return null;
+
+  if (REDIRECTING_SIGN_INS.has(path)) {
+    const error = redirectError(returned);
+
+    return error === null ? null : error.toLowerCase();
+  }
+
+  if (!path.startsWith('/sign-in/') && path !== '/one-tap/callback') return null;
+
+  if (returned.statusCode < 400) return null;
+
+  return reasonOf(returned);
+}
+
+/** The `error` of a redirect's location, as better-auth sends a refused sign-in back. */
+function redirectError(error: ApiErrorLike): string | null {
+  const location = error.headers instanceof Headers ? error.headers.get('location') : null;
+
+  if (location === null) return null;
+
+  try {
+    return new URL(location, 'http://localhost').searchParams.get('error');
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -194,11 +230,26 @@ const LOGIN_METHODS: Record<string, string> = {
   '/one-tap/callback': 'oauth',
   '/magic-link/verify': 'magic_link',
   '/sign-in/email-otp': 'email_otp',
+  '/email-otp/verify-email': 'email_otp',
+  '/phone-number/verify': 'phone_otp',
+  '/verify-email': 'email_link',
   '/sign-in/anonymous': 'anonymous',
+  '/siwe/verify': 'siwe',
+  '/one-time-token/verify': 'one_time_token',
 };
 
-/** The second step of a two-factor sign-in follows a password sign-in. */
-function loginMethodOf(path: string): string {
+/** Requests that set a session the user already had, or one for someone else. */
+const NOT_SIGN_INS = new Set([
+  '/multi-session/set-active',
+  '/admin/impersonate-user',
+  '/admin/stop-impersonating',
+]);
+
+/**
+ * How a sign-in or sign-up was made, from its path. The second step of a two-factor sign-in
+ * follows a password sign-in.
+ */
+export function loginMethodOf(path: string): string {
   if (path.startsWith('/two-factor/')) return 'password';
 
   return LOGIN_METHODS[path] ?? path.replace(/^\//, '');
@@ -208,11 +259,15 @@ interface ApiErrorLike {
   statusCode: number;
   status?: unknown;
   body?: unknown;
+  headers?: unknown;
 }
 
-/** better-auth's `APIError`, found by its shape so this module does not import it. */
+/**
+ * better-auth's `APIError`, found by its shape so this module does not import it. It is also
+ * how better-auth answers with a redirect (status 302).
+ */
 function isApiError(value: unknown): value is ApiErrorLike {
-  return isObject(value) && typeof value.statusCode === 'number' && value.statusCode >= 400;
+  return isObject(value) && typeof value.statusCode === 'number' && value.statusCode >= 300;
 }
 
 const CREDENTIAL_ERRORS = new Set(['INVALID_EMAIL_OR_PASSWORD', 'INVALID_USERNAME_OR_PASSWORD']);

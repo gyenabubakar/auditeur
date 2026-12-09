@@ -1,5 +1,5 @@
-// Sign-in with better-auth. The `auditeur()` plugin writes sign-ins, failed sign-ins, sign-outs
-// and password changes to the audit log.
+// Sign-in with better-auth. The `auditeur()` plugin writes sign-ups, sign-ins, failed sign-ins,
+// sign-outs, password changes and ended sessions to the audit log.
 import { auditeur } from 'auditeur/integrations/better-auth';
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';

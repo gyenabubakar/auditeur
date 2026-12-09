@@ -1,225 +1,43 @@
-import { betterAuth } from 'better-auth';
-import { memoryAdapter as betterAuthMemory } from 'better-auth/adapters/memory';
 import { createAuthMiddleware } from 'better-auth/api';
-import { twoFactor } from 'better-auth/plugins';
+import { genericOAuth, multiSession, twoFactor } from 'better-auth/plugins';
 import { sveltekitCookies } from 'better-auth/svelte-kit';
 import { describe, expect, it } from 'vitest';
 import type { BetterAuthPlugin } from 'better-auth';
-import { createInstance } from '~/auditeur.ts';
 import { AuditConfigError } from '~/errors.ts';
-import { memoryAdapter } from '~/memory/adapter.ts';
-import { TEST_KEK } from '~/testing/index.ts';
-import type { AuditEntry } from '~/types.ts';
+import { cookiesOf, HEADERS, ORIGIN, setup, withCookies } from './_test/setup.ts';
 import {
-  auditeur,
-  BETTER_AUTH_EVENTS,
+  betterAuthEvents,
   fromBetterAuthSession,
   loginFailedInput,
   loginSucceededInput,
   passwordChangedInput,
   UNKNOWN_IDENTIFIER,
 } from './index.ts';
-import type { BetterAuthHookContext, TenantRequest } from './index.ts';
+import type { BetterAuthHookContext } from './index.ts';
 
-const TENANT = 'tenant_acme';
-const ORIGIN = 'http://localhost:3000';
-const HEADERS = { 'user-agent': 'Firefox/140', 'x-forwarded-for': '203.0.113.9', origin: ORIGIN };
+const ORIGIN_SEEN = { ip: '203.0.113.9', userAgent: 'Firefox/140', country: null };
 
-/** The `auditeur()` plugin writing to a memory instance, after `twoFactor`, as the docs show. */
-function setup(extra: { tenants?: TenantRequest[]; plugins?: BetterAuthPlugin[] } = {}) {
-  const database = memoryAdapter();
-  const instance = createInstance(
-    { database, events: [...BETTER_AUTH_EVENTS], keys: { kek: TEST_KEK } },
-    true,
-  );
-  const written: AuditEntry[] = [];
-  const contexts: BetterAuthHookContext[] = [];
-  const tenants = extra.tenants;
-  // Keeps every entry the plugin writes, as `log()` returns it.
-  const audit = {
-    ...instance,
-    log: (async (event, input) => {
-      const entry = await instance.log(event, input);
-
-      written.push(entry);
-
-      return entry;
-    }) as typeof instance.log,
-  };
-
-  // Listed before the plugin, so it does not change the order the plugin checks.
-  const spy = {
-    id: 'spy',
-    hooks: {
-      after: [
-        {
-          matcher: () => true,
-          handler: createAuthMiddleware(async (ctx) => {
-            contexts.push(ctx);
-          }),
-        },
-      ],
-    },
-  } satisfies BetterAuthPlugin;
-
-  const auth = betterAuth({
-    database: betterAuthMemory({
-      user: [],
-      session: [],
-      account: [],
-      verification: [],
-      twoFactor: [],
-    }),
-    secret: 'a-test-secret-that-is-long-enough-1234',
-    baseURL: ORIGIN,
-    emailAndPassword: { enabled: true },
-    plugins: extra.plugins ?? [
-      twoFactor({ skipVerificationOnEnable: true }),
-      spy,
-      auditeur({
-        audit,
-        tenantId:
-          tenants === undefined
-            ? TENANT
-            : (request) => {
-                tenants.push(request);
-
-                return TENANT;
-              },
-        transaction: (write) => database.transaction(write),
-      }),
-    ],
-  });
-
-  return { auth, written, contexts };
-}
-
-function cookiesOf(headers: Headers): string {
-  return headers
-    .getSetCookie()
-    .map((cookie) => cookie.split(';')[0]!)
-    .join('; ');
-}
-
-/** RFC 6238 with better-auth's defaults: SHA-1, 6 digits, 30 seconds. */
-async function totp(uri: string): Promise<string> {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  const bits = [...new URL(uri).searchParams.get('secret')!]
-    .map((char) => alphabet.indexOf(char).toString(2).padStart(5, '0'))
-    .join('');
-  const secret = new Uint8Array(bits.match(/.{8}/g)!.map((byte) => parseInt(byte, 2)));
-  const counter = new DataView(new ArrayBuffer(8));
-
-  counter.setBigUint64(0, BigInt(Math.floor(Date.now() / 30_000)));
-
-  const key = await crypto.subtle.importKey('raw', secret, { name: 'HMAC', hash: 'SHA-1' }, false, [
-    'sign',
-  ]);
-  const hash = new DataView(await crypto.subtle.sign('HMAC', key, counter));
-  const offset = hash.getUint8(hash.byteLength - 1) & 15;
-
-  return String((hash.getUint32(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
+function actions(entries: { action: string }[]): string[] {
+  return entries.map((entry) => entry.action);
 }
 
 describe('better-auth helpers, called from better-auth hooks', () => {
-  it('records sign-up, a failed sign-in, a password change and a sign-out', async () => {
-    const { auth, written } = setup();
-    const signUp = await auth.api.signUpEmail({
-      body: { email: 'ada@example.com', password: 'correct-horse-1', name: 'Ada' },
-      headers: new Headers(HEADERS),
-      returnHeaders: true,
-    });
-    const signedIn = new Headers({ ...HEADERS, cookie: cookiesOf(signUp.headers) });
-
-    // Through the HTTP handler, as a browser would send it.
-    const response = await auth.handler(
-      new Request(`${ORIGIN}/api/auth/sign-in/email`, {
-        method: 'POST',
-        headers: { ...HEADERS, 'content-type': 'application/json' },
-        body: JSON.stringify({ email: 'ada@example.com', password: 'wrong-password' }),
-      }),
-    );
-
-    expect(response.status).toBe(401);
-
-    await auth.api.changePassword({
-      body: { currentPassword: 'correct-horse-1', newPassword: 'correct-horse-2' },
-      headers: signedIn,
-    });
-    await auth.api.signOut({ headers: signedIn });
-
-    const user = { id: signUp.response.user.id, email: 'ada@example.com', name: 'Ada' };
-    const origin = { ip: '203.0.113.9', userAgent: 'Firefox/140', country: null };
-
-    expect(written.map((entry) => entry.action)).toEqual([
-      'auth.login_succeeded',
-      'auth.login_failed',
-      'auth.password_changed',
-      'auth.logout',
-    ]);
-
-    expect(written[0]).toMatchObject({
-      actor: { type: 'user', user },
-      origin,
-      metadata: { method: 'password' },
-    });
-    // The plugin finds whose account the email is: the identifier is encrypted under their key.
-    expect(written[1]).toMatchObject({
-      actor: { type: 'anonymous' },
-      affectedUser: user,
-      origin,
-      metadata: { identifier: 'ada@example.com', reason: 'invalid_credentials' },
-    });
-    expect(JSON.stringify(written[1])).not.toContain('wrong-password');
-    expect(written[2]).toMatchObject({
-      actor: { type: 'user', user },
-      affectedUser: user,
-      origin,
-      metadata: { reset: false },
-    });
-    expect(written[3]).toMatchObject({ actor: { type: 'user', user }, origin });
-  });
-
-  it('with two-factor, records one login: when the code is verified', async () => {
-    const { auth, written } = setup();
-    const signUp = await auth.api.signUpEmail({
-      body: { email: 'ada@example.com', password: 'correct-horse-1', name: 'Ada' },
-      headers: new Headers(HEADERS),
-      returnHeaders: true,
-    });
-    const signedIn = new Headers({ ...HEADERS, cookie: cookiesOf(signUp.headers) });
-    // Replaces the session: not a login.
-    const enabled = await auth.api.enableTwoFactor({
-      body: { password: 'correct-horse-1' },
-      headers: signedIn,
-    });
-    const challenge = await auth.api.signInEmail({
-      body: { email: 'ada@example.com', password: 'correct-horse-1' },
-      headers: new Headers(HEADERS),
-      returnHeaders: true,
-    });
-
-    expect(challenge.response).toMatchObject({ twoFactorRedirect: true });
-    expect(written.map((entry) => entry.action)).toEqual(['auth.login_succeeded']);
-
-    await auth.api.verifyTOTP({
-      body: { code: await totp('totpURI' in enabled ? enabled.totpURI : '') },
-      headers: new Headers({ ...HEADERS, cookie: cookiesOf(challenge.headers) }),
-    });
-
-    expect(written.map((entry) => entry.action)).toEqual([
-      'auth.login_succeeded',
-      'auth.login_succeeded',
-    ]);
-    expect(written[1]).toMatchObject({
-      actor: { type: 'user', user: { id: signUp.response.user.id } },
-      origin: { ip: '203.0.113.9', userAgent: 'Firefox/140' },
-      metadata: { method: 'password', mfa: true },
-    });
-  });
-
   it('returns null where there is nothing to record', async () => {
-    const { auth, contexts } = setup();
+    const contexts: BetterAuthHookContext[] = [];
+    const spy = {
+      id: 'spy',
+      hooks: {
+        after: [
+          {
+            matcher: () => true,
+            handler: createAuthMiddleware(async (ctx) => {
+              contexts.push(ctx);
+            }),
+          },
+        ],
+      },
+    } satisfies BetterAuthPlugin;
+    const { auth } = setup({ plugins: [spy] });
 
     await auth.api
       .signInEmail({ body: { email: 'nobody@example.com', password: 'x1234567' } })
@@ -257,6 +75,24 @@ describe('better-auth helpers, called from better-auth hooks', () => {
     });
   });
 
+  it('reads a refused OAuth sign-in from the redirect, and ignores a redirect that worked', () => {
+    function callback(location: string) {
+      return loginFailedInput({
+        path: '/callback/:id',
+        context: {
+          returned: {
+            statusCode: 302,
+            status: 'FOUND',
+            headers: new Headers({ location }),
+          },
+        },
+      });
+    }
+
+    expect(callback(`${ORIGIN}/login?error=ACCESS_DENIED`)?.metadata.reason).toBe('access_denied');
+    expect(callback(`${ORIGIN}/dashboard`)).toBeNull();
+  });
+
   it('keeps a session IP only when this request created the session', () => {
     const session = {
       session: { ipAddress: '198.51.100.7' },
@@ -273,60 +109,434 @@ describe('better-auth helpers, called from better-auth hooks', () => {
   });
 });
 
-describe('the auditeur() plugin', () => {
-  function plugin() {
-    const database = memoryAdapter();
+describe('the auditeur() plugin: accounts and sign-ins', () => {
+  it('records sign-up, a failed sign-in, a password change and a sign-out', async () => {
+    const t = setup();
+    const ada = await t.signUp('Ada');
 
-    return auditeur({
-      audit: createInstance(
-        { database, events: [...BETTER_AUTH_EVENTS], keys: { kek: TEST_KEK } },
-        true,
-      ),
-      tenantId: TENANT,
-      transaction: (write) => database.transaction(write),
+    // Through the HTTP handler, as a browser would send it.
+    const response = await t.auth.handler(
+      new Request(`${ORIGIN}/api/auth/sign-in/email`, {
+        method: 'POST',
+        headers: { ...HEADERS, 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'ADA@example.com', password: 'wrong-password' }),
+      }),
+    );
+
+    expect(response.status).toBe(401);
+
+    await t.auth.api.changePassword({
+      body: { currentPassword: 'correct-horse-1', newPassword: 'correct-horse-2' },
+      headers: ada.headers,
     });
-  }
+    await t.auth.api.signOut({ headers: ada.headers });
+
+    const user = ada.user;
+
+    expect(actions(t.written)).toEqual([
+      'auth.user_created',
+      'auth.login_succeeded',
+      'auth.login_failed',
+      'auth.password_changed',
+      'auth.logout',
+    ]);
+    expect(t.written[0]).toMatchObject({
+      actor: { type: 'user', user },
+      affectedUser: user,
+      metadata: { method: 'password' },
+    });
+    expect(t.written[1]).toMatchObject({
+      actor: { type: 'user', user },
+      origin: ORIGIN_SEEN,
+      metadata: { method: 'password' },
+    });
+    // The plugin finds whose account the email is: the identifier is encrypted under their key.
+    expect(t.written[2]).toMatchObject({
+      actor: { type: 'anonymous' },
+      affectedUser: user,
+      origin: ORIGIN_SEEN,
+      metadata: { identifier: 'ADA@example.com', reason: 'invalid_credentials' },
+    });
+    expect(JSON.stringify(t.written)).not.toContain('wrong-password');
+    expect(t.written[3]).toMatchObject({
+      actor: { type: 'user', user },
+      affectedUser: user,
+      origin: ORIGIN_SEEN,
+      metadata: { reset: false },
+    });
+    expect(t.written[4]).toMatchObject({ actor: { type: 'user', user }, origin: ORIGIN_SEEN });
+  });
+
+  it('records a reset by email link, and the sessions it ends', async () => {
+    let link = '';
+    const t = setup({
+      options: {
+        emailAndPassword: {
+          enabled: true,
+          revokeSessionsOnPasswordReset: true,
+          sendResetPassword: async (data) => {
+            link = data.url;
+          },
+        },
+      },
+    });
+    const ada = await t.signUp('Ada');
+
+    t.take();
+    await t.auth.api.requestPasswordReset({ body: { email: ada.user.email } });
+
+    const token = new URL(link).pathname.split('/').at(-1)!;
+
+    await t.auth.api.resetPassword({
+      body: { newPassword: 'correct-horse-9', token },
+      headers: new Headers(HEADERS),
+    });
+
+    const written = t.take();
+
+    expect(actions(written)).toEqual(['auth.password_changed', 'auth.sessions_revoked']);
+    expect(written[0]).toMatchObject({
+      actor: { type: 'user', user: ada.user },
+      affectedUser: ada.user,
+      metadata: { reset: true },
+    });
+    expect(written[1]).toMatchObject({ metadata: { reason: 'password_reset' } });
+
+    // A user with no password yet: better-auth adds one on reset. Still one entry.
+    const context = await t.auth.$context;
+    const grace = await context.internalAdapter.createUser(
+      { email: 'grace@example.com', name: 'Grace', emailVerified: true },
+      { method: 'magic-link' },
+    );
+
+    t.take();
+    await t.auth.api.requestPasswordReset({ body: { email: grace.email } });
+    await t.auth.api.resetPassword({
+      body: { newPassword: 'correct-horse-9', token: new URL(link).pathname.split('/').at(-1)! },
+      headers: new Headers(HEADERS),
+    });
+
+    expect(t.take().map((entry) => [entry.action, entry.metadata])).toEqual([
+      ['auth.password_changed', { reset: true }],
+      ['auth.sessions_revoked', { reason: 'password_reset' }],
+    ]);
+  });
+
+  it('records sessions ended, but not a token that belongs to someone else', async () => {
+    const t = setup();
+    const ada = await t.signUp('Ada');
+    const bob = await t.signUp('Bob');
+    const bobSession = await t.auth.api.getSession({ headers: bob.headers });
+
+    t.take();
+    // better-auth answers success here, and removes nothing.
+    await t.auth.api.revokeSession({
+      body: { token: bobSession!.session.token },
+      headers: ada.headers,
+    });
+
+    expect(t.take()).toEqual([]);
+
+    const other = await t.auth.api.signInEmail({
+      body: { email: ada.user.email, password: 'correct-horse-1' },
+      returnHeaders: true,
+    });
+    const otherToken = other.response.token;
+
+    t.take();
+    await t.auth.api.revokeSession({ body: { token: otherToken }, headers: ada.headers });
+    await t.auth.api.revokeOtherSessions({ headers: ada.headers });
+    await t.auth.api.changePassword({
+      body: {
+        currentPassword: 'correct-horse-1',
+        newPassword: 'correct-horse-2',
+        revokeOtherSessions: true,
+      },
+      headers: ada.headers,
+    });
+
+    expect(t.take().map((entry) => [entry.action, entry.metadata])).toEqual([
+      ['auth.sessions_revoked', { count: 1, reason: 'user' }],
+      ['auth.sessions_revoked', { reason: 'user' }],
+      ['auth.password_changed', { reset: false }],
+      ['auth.sessions_revoked', { reason: 'password_changed' }],
+    ]);
+  });
+
+  it('records an email change, with the old and the new address', async () => {
+    let link = '';
+    const t = setup({
+      options: {
+        user: { changeEmail: { enabled: true, updateEmailWithoutVerification: true } },
+        emailVerification: {
+          sendVerificationEmail: async (data) => {
+            link = data.url;
+          },
+        },
+      },
+    });
+    const ada = await t.signUp('Ada');
+
+    t.take();
+    // Unverified: better-auth changes it at once.
+    await t.auth.api.changeEmail({ body: { newEmail: 'ada@new.example' }, headers: ada.headers });
+
+    const written = t.take();
+
+    expect(actions(written)).toEqual(['auth.email_changed']);
+    expect(written[0]).toMatchObject({
+      actor: { type: 'user', user: { id: ada.user.id } },
+      affectedUser: { id: ada.user.id, email: 'ada@new.example' },
+      changes: { before: { email: 'ada@example.com' }, after: { email: 'ada@new.example' } },
+    });
+
+    // Verified: the change waits for the link, which may be opened with no session.
+    const context = await t.auth.$context;
+
+    await context.internalAdapter.updateUser(ada.user.id, { emailVerified: true });
+    await t.auth.api.changeEmail({ body: { newEmail: 'ada@third.example' }, headers: ada.headers });
+
+    expect(t.take()).toEqual([]);
+
+    const token = new URL(link).searchParams.get('token')!;
+
+    await t.auth.handler(
+      new Request(`${ORIGIN}/api/auth/verify-email?token=${token}`, { headers: HEADERS }),
+    );
+
+    const linked = t.take();
+
+    expect(actions(linked)).toEqual(['auth.email_changed']);
+    expect(linked[0]).toMatchObject({
+      actor: { type: 'user', user: { id: ada.user.id } },
+      changes: { before: { email: 'ada@new.example' }, after: { email: 'ada@third.example' } },
+    });
+  });
+
+  it('records an account deleted by its owner', async () => {
+    const t = setup({ options: { user: { deleteUser: { enabled: true } } } });
+    const ada = await t.signUp('Ada');
+
+    t.take();
+    await t.auth.api.deleteUser({ body: { password: 'correct-horse-1' }, headers: ada.headers });
+
+    const written = t.take();
+
+    expect(actions(written)).toEqual(['auth.user_deleted']);
+    expect(written[0]).toMatchObject({
+      actor: { type: 'user', user: { id: ada.user.id } },
+      affectedUser: { id: ada.user.id },
+    });
+  });
+
+  it('records OAuth: a sign-up, a refused sign-in, a link and an unlink', async () => {
+    const profile = {
+      id: 'acme-1',
+      email: 'grace@example.com',
+      name: 'Grace',
+      emailVerified: true,
+    };
+
+    const acme = genericOAuth({
+      config: [
+        {
+          providerId: 'acme',
+          clientId: 'client',
+          clientSecret: 'secret',
+          authorizationUrl: 'https://acme.example/authorize',
+          getToken: async () => ({ accessToken: 'access', tokenType: 'Bearer' }),
+          getUserInfo: async () => profile,
+        },
+      ],
+    });
+    const t = setup({ plugins: [acme] });
+
+    async function oauth(
+      start: Promise<{ headers: Headers; response: { url?: string | undefined } }>,
+      query: string,
+      headers = new Headers(HEADERS),
+    ) {
+      const started = await start;
+      const state = new URL(started.response.url!).searchParams.get('state')!;
+
+      return t.auth.handler(
+        new Request(`${ORIGIN}/api/auth/callback/acme?state=${state}&${query}`, {
+          headers: withCookies(headers, started.headers),
+        }),
+      );
+    }
+
+    function signIn() {
+      return t.auth.api.signInSocial({
+        body: { provider: 'acme', callbackURL: '/' },
+        headers: new Headers(HEADERS),
+        returnHeaders: true,
+      });
+    }
+
+    const grace = await oauth(signIn(), 'code=ok');
+
+    expect(actions(t.take())).toEqual(['auth.user_created', 'auth.login_succeeded']);
+
+    // Server-only in better-auth: the app calls it for a signed-in user with no password yet.
+    await t.call('setPassword', {
+      body: { newPassword: 'correct-horse-1' },
+      headers: withCookies(new Headers(HEADERS), grace.headers),
+    });
+    expect(t.take()).toMatchObject([
+      {
+        action: 'auth.password_changed',
+        affectedUser: { name: 'Grace' },
+        metadata: { reset: false },
+      },
+    ]);
+
+    await oauth(signIn(), 'error=access_denied');
+
+    const refused = t.take();
+
+    expect(actions(refused)).toEqual(['auth.login_failed']);
+    expect(refused[0]).toMatchObject({
+      metadata: { identifier: UNKNOWN_IDENTIFIER, reason: 'access_denied' },
+    });
+
+    // Ada links the same provider account email to her own account.
+    const ada = await t.signUp('Ada', profile.email.replace('grace', 'ada'));
+
+    profile.id = 'acme-2';
+    profile.email = ada.user.email;
+    t.take();
+    await oauth(
+      t.auth.api.linkSocialAccount({
+        body: { provider: 'acme', callbackURL: '/' },
+        headers: ada.headers,
+        returnHeaders: true,
+      }) as never,
+      'code=ok',
+      ada.headers,
+    );
+
+    const linked = t.take();
+
+    expect(actions(linked)).toEqual(['auth.account_linked']);
+    expect(linked[0]).toMatchObject({
+      affectedUser: { id: ada.user.id },
+      metadata: { provider: 'acme' },
+    });
+
+    const accounts = await t.auth.api.listUserAccounts({ headers: ada.headers });
+    const linkedId = accounts.find((account) => account.providerId === 'acme')!.id;
+
+    await t.auth.api.unlinkAccount({ body: { accountId: linkedId }, headers: ada.headers });
+    expect(t.take()).toMatchObject([
+      { action: 'auth.account_unlinked', metadata: { provider: 'acme' } },
+    ]);
+  });
+
+  it('does not count switching between signed-in accounts as a sign-in', async () => {
+    const t = setup({ plugins: [multiSession()] });
+    const ada = await t.signUp('Ada');
+    const bob = await t.auth.api.signUpEmail({
+      body: { email: 'bob@example.com', password: 'correct-horse-1', name: 'Bob' },
+      headers: ada.headers,
+      returnHeaders: true,
+    });
+    const both = withCookies(ada.headers, bob.headers);
+    const sessions = await t.call<{ session: { token: string }; user: { id: string } }[]>(
+      'listDeviceSessions',
+      { headers: both },
+    );
+
+    const adaToken = sessions.find((entry) => entry.user.id === ada.user.id)!.session.token;
+
+    t.take();
+    await t.call('setActiveSession', { body: { sessionToken: adaToken }, headers: both });
+
+    expect(t.take()).toEqual([]);
+  });
+
+  it('asks for the tenant with the user, and leaves an unknown identifier without one', async () => {
+    const t = setup();
+
+    await t.auth.api
+      .signInEmail({ body: { email: 'Nobody@Example.com', password: 'x1234567' } })
+      .catch(() => undefined);
+    await t.signUp('Ada');
+
+    expect(t.written.map((entry) => [entry.action, entry.affectedUser?.id ?? null])).toEqual([
+      ['auth.login_failed', null],
+      ['auth.user_created', expect.any(String)],
+      ['auth.login_succeeded', null],
+    ]);
+    expect(t.tenants.map((request) => request.user?.email ?? null)).toEqual([
+      null,
+      'ada@example.com',
+      'ada@example.com',
+    ]);
+    expect(t.tenants[0]!.ctx?.path).toBe('/sign-in/email');
+    expect(t.tenants.every((request) => request.organizationId === null)).toBe(true);
+  });
+});
+
+describe('the auditeur() plugin: starting', () => {
+  it('lists the events for the plugins in use', () => {
+    const base = betterAuthEvents().map((event) => event.action);
+    const all = betterAuthEvents([
+      { id: 'two-factor' },
+      { id: 'admin' },
+      {
+        id: 'organization',
+        options: { teams: { enabled: true }, dynamicAccessControl: { enabled: true } },
+      },
+    ]).map((event) => event.action);
+
+    expect(base).toHaveLength(10);
+    expect(base).toContain('auth.login_succeeded');
+    expect(base).not.toContain('auth.mfa_enabled');
+    expect(all).toHaveLength(37);
+    expect(new Set(all).size).toBe(37);
+
+    expect(betterAuthEvents([{ id: 'organization' }])).toHaveLength(20);
+  });
+
+  it('refuses to start when the Auditeur instance lacks an event it writes', async () => {
+    const t = setup({ plugins: [twoFactor()], events: betterAuthEvents() });
+
+    await expect(t.auth.$context).rejects.toThrow(AuditConfigError);
+    await expect(t.auth.$context).rejects.toThrow(/auth\.mfa_enabled.*betterAuthEvents\(plugins\)/);
+  });
 
   it('refuses to start when a plugin that can change the session comes after it', async () => {
-    const { auth } = setup({
-      plugins: [plugin(), twoFactor({ skipVerificationOnEnable: true })],
+    const t = setup({
+      events: betterAuthEvents([{ id: 'two-factor' }]),
+      order: (plugin) => [plugin, twoFactor({ skipVerificationOnEnable: true })],
     });
 
-    await expect(auth.$context).rejects.toThrow(AuditConfigError);
-    await expect(auth.$context).rejects.toThrow(/after two-factor/);
+    await expect(t.auth.$context).rejects.toThrow(AuditConfigError);
+    await expect(t.auth.$context).rejects.toThrow(/after two-factor/);
   });
 
   it('lets a cookie plugin come last, as better-auth asks', async () => {
-    const { auth } = setup({
-      plugins: [
+    const t = setup({
+      events: betterAuthEvents([{ id: 'two-factor' }]),
+      order: (plugin) => [
         twoFactor({ skipVerificationOnEnable: true }),
-        plugin(),
+        plugin,
         sveltekitCookies(() => undefined as never),
       ],
     });
 
-    await expect(auth.$context).resolves.toBeDefined();
+    await expect(t.auth.$context).resolves.toBeDefined();
   });
 
-  it('asks for the tenant with the user, and leaves an unknown identifier without one', async () => {
-    const tenants: TenantRequest[] = [];
-    const { auth, written } = setup({ tenants });
-
-    await auth.api
-      .signInEmail({ body: { email: 'Nobody@Example.com', password: 'x1234567' } })
-      .catch(() => undefined);
-    await auth.api.signUpEmail({
-      body: { email: 'ada@example.com', password: 'correct-horse-1', name: 'Ada' },
-    });
-
-    expect(written.map((entry) => [entry.action, entry.affectedUser])).toEqual([
-      ['auth.login_failed', null],
-      ['auth.login_succeeded', null],
-    ]);
-    expect(tenants.map((request) => request.user?.email ?? null)).toEqual([
-      null,
-      'ada@example.com',
-    ]);
-    expect(tenants[0]!.ctx.path).toBe('/sign-in/email');
+  it('keeps the cookies helper honest', () => {
+    expect(
+      cookiesOf(
+        new Headers([
+          ['set-cookie', 'a=1; Path=/'],
+          ['set-cookie', 'b=; Max-Age=0'],
+        ]),
+      ),
+    ).toBe('a=1');
   });
 });

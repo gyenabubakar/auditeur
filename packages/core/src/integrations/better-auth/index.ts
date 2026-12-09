@@ -19,5 +19,7 @@ export type {
   LoginSucceededOptions,
   PasswordChangedInput,
 } from './helpers.ts';
-export { auditeur, BETTER_AUTH_EVENTS } from './plugin.ts';
-export type { AuditeurPluginOptions, TenantRequest } from './plugin.ts';
+export { betterAuthEvents } from './events.ts';
+export type { PluginLike } from './events.ts';
+export { auditeur } from './plugin.ts';
+export type { AuditeurPluginOptions, TenantRequest } from './record.ts';
