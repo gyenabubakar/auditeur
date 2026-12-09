@@ -28,7 +28,7 @@ storage, retention and review time.
   belongs in your monitoring, not here.
 - **Money and contract changes made by people**, such as a refund or a plan change by staff.
   Payments made by a provider are better taken from its events (see
-  [Stripe](../integrations/stripe.md)).
+  [Stripe](../integrations/stripe.md) and [Polar](../integrations/polar.md)).
 - **Actions an AI agent took for a person**, with that person as `onBehalfOf` (see
   [agents](../integrations/ai-agents.md)).
 

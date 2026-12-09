@@ -110,6 +110,10 @@
       "types": "./dist/integrations/stripe.d.ts",
       "import": "./dist/integrations/stripe.js"
     },
+    "./integrations/polar": {
+      "types": "./dist/integrations/polar.d.ts",
+      "import": "./dist/integrations/polar.js"
+    },
     "./integrations/agents": {
       "types": "./dist/integrations/agents.d.ts",
       "import": "./dist/integrations/agents.js"

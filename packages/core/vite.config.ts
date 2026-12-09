@@ -45,6 +45,7 @@ export default defineConfig({
           'src/integrations/better-auth/index.ts',
         ),
         'integrations/stripe': resolve(import.meta.dirname, 'src/integrations/stripe.ts'),
+        'integrations/polar': resolve(import.meta.dirname, 'src/integrations/polar.ts'),
         'integrations/agents': resolve(import.meta.dirname, 'src/integrations/agents.ts'),
         'packs/soc2': resolve(import.meta.dirname, 'src/packs/soc2.ts'),
         'packs/iso27001': resolve(import.meta.dirname, 'src/packs/iso27001.ts'),
