@@ -9,6 +9,7 @@ blocks writing or sealing: it is retried on the next run, and `health().anchors`
 each anchor is behind.
 
 ```ts
+import { auditeur } from 'auditeur';
 import { s3Anchor, webhookAnchor } from 'auditeur/anchors';
 
 auditeur({ ..., anchors: [s3Anchor({ … }), webhookAnchor({ … })] });

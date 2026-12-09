@@ -1,11 +1,11 @@
 # The event catalog
 
-Auditeur ships ready-made events for what most SaaS apps log: sign-ins, members, API keys,
-impersonation, workspaces, bulk data and incident response. Each one is a plain `defineEvent()`
+Auditeur ships ready-made events for what most SaaS apps log: sign-ins and accounts, members,
+teams and roles, API keys, impersonation, workspaces, bulk data and incident response. Each one is a plain `defineEvent()`
 with a schema, privacy markers and a description in English, German and French.
 
 ```ts
-import { auditeur } from 'auditeur';
+import { auditeur, diff } from 'auditeur';
 import { AuthLoginFailed, AuthMfaDisabled } from 'auditeur/events/auth';
 import { MemberRoleUpdated } from 'auditeur/events/members';
 
@@ -26,27 +26,39 @@ await MemberRoleUpdated.log({
 ## Use it or copy it
 
 The events are just files. Use them as they are, or copy one into your app and change it: swap
-the schema for zod or valibot, add fields, add a `tier`, rename it. A copy is your own event;
+the schema for zod or arktype, add fields, add a `tier`, rename it. A copy is your own event;
 keep its action name if you want the default alerts and compliance packs to find it.
 
 The catalog sets no retention `tier`. A tier must be listed in your `retention.tiers`, or
 startup fails, so the catalog cannot choose names for you. To put an event in a tier, copy it
 and add `tier: 'critical'` (or your own name). See [retention](privacy/retention.md).
 
-The schemas use a small built-in helper, since core has no schema library. It keeps only the
-fields it declares, so a column passed by mistake is never stored.
+The schemas use [valibot](https://valibot.dev), which core depends on. `v.object()` keeps only
+the fields it declares, so a column passed by mistake is never stored.
+
+Any library that implements [Standard Schema](https://standardschema.dev) works for your own
+events. To log only the fields that changed (`before: { seats: 10 }, after: { seats: 12 }`
+against a schema with more fields), Auditeur must know which fields the schema declares. It
+reads them from the schema's
+[Standard JSON Schema](https://standardschema.dev/json-schema), which zod and arktype provide
+themselves; for valibot, wrap the schema with `toStandardJsonSchema()` from
+`@valibot/to-json-schema`. Or make the schema partial (`v.partial()`, `.partial()`), or pass
+whole records. Otherwise a side that leaves fields out is refused.
 
 ## The modules
 
-| Import                          | Events                                                                                                                                                                         |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `auditeur/events/auth`          | `AuthLoginSucceeded`, `AuthLoginFailed`, `AuthLoginBlocked`, `AuthLogout`, `AuthMfaEnabled`, `AuthMfaDisabled`, `AuthPasswordChanged`, `AuthSessionsRevoked`, `AuthSsoEnabled` |
-| `auditeur/events/members`       | `MemberInvited`, `MemberJoined`, `MemberRoleUpdated`, `MemberRemoved`, `MemberSupportNoteAdded`                                                                                |
-| `auditeur/events/api-keys`      | `ApiKeyCreated`, `ApiKeyScopesUpdated`, `ApiKeyRevoked`, `ApiKeyUsedDenied`                                                                                                    |
-| `auditeur/events/impersonation` | `ImpersonationStarted`, `ImpersonationEnded`                                                                                                                                   |
-| `auditeur/events/workspace`     | `WorkspaceCreated`, `WorkspaceRenamed`, `WorkspaceOwnerTransferred`, `WorkspaceSettingsUpdated`, `WorkspaceDeleted`                                                            |
-| `auditeur/events/data`          | `DataExported`, `DataImported`, and the built-in `DataErased`, `DataRedacted`                                                                                                  |
-| `auditeur/events/incident`      | `IncidentAcknowledged`, `IncidentResolved`                                                                                                                                     |
+| Import                          | Events                                                                                                                                                                                                                                                                                                                |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auditeur/events/auth`          | `AuthLoginSucceeded`, `AuthLoginFailed`, `AuthLoginBlocked`, `AuthLogout`, `AuthMfaEnabled`, `AuthMfaDisabled`, `AuthMfaBackupCodesRegenerated`, `AuthPasswordChanged`, `AuthSessionsRevoked`, `AuthEmailChanged`, `AuthAccountLinked`, `AuthAccountUnlinked`, `AuthUserCreated`, `AuthUserDeleted`, `AuthSsoEnabled` |
+| `auditeur/events/users`         | `UserRoleUpdated`, `UserBanned`, `UserUnbanned`                                                                                                                                                                                                                                                                       |
+| `auditeur/events/members`       | `MemberInvited`, `MemberInvitationRejected`, `MemberInvitationCanceled`, `MemberJoined`, `MemberRoleUpdated`, `MemberRemoved`, `MemberSupportNoteAdded`                                                                                                                                                               |
+| `auditeur/events/teams`         | `TeamCreated`, `TeamUpdated`, `TeamDeleted`, `TeamMemberAdded`, `TeamMemberRemoved`                                                                                                                                                                                                                                   |
+| `auditeur/events/roles`         | `RoleCreated`, `RoleUpdated`, `RoleDeleted`                                                                                                                                                                                                                                                                           |
+| `auditeur/events/api-keys`      | `ApiKeyCreated`, `ApiKeyScopesUpdated`, `ApiKeyRevoked`, `ApiKeyUsedDenied`                                                                                                                                                                                                                                           |
+| `auditeur/events/impersonation` | `ImpersonationStarted`, `ImpersonationEnded`                                                                                                                                                                                                                                                                          |
+| `auditeur/events/workspace`     | `WorkspaceCreated`, `WorkspaceRenamed`, `WorkspaceOwnerTransferred`, `WorkspaceSettingsUpdated`, `WorkspaceDeleted`                                                                                                                                                                                                   |
+| `auditeur/events/data`          | `DataExported`, `DataImported`, and the built-in `DataErased`, `DataRedacted`                                                                                                                                                                                                                                         |
+| `auditeur/events/incident`      | `IncidentAcknowledged`, `IncidentResolved`                                                                                                                                                                                                                                                                            |
 
 The action name is the export name in snake case: `AuthLoginFailed` is `auth.login_failed`,
 `ApiKeyUsedDenied` is `api_key.used_denied`.
@@ -64,12 +76,23 @@ The action name is the export name in snake case: `AuthLoginFailed` is `auth.log
   event without `coalesce` to keep every try.
 - `password_changed` never holds the password. `metadata.reset` says if a reset link was used.
 - `sso_enabled`: the target is the SSO connection, named after its provider (`Okta`).
+- `user_created`, `user_deleted`, `email_changed`, `account_linked`, `account_unlinked` and
+  `mfa_backup_codes_regenerated` are changes to an account: they need `tx`. Both emails of
+  `email_changed` are `pii`. `account_linked` names the provider (`github`), never its tokens.
+
+### users
+
+An app-wide account, changed by an administrator. `user.role_updated` is the account's own role,
+not its role in one workspace (that is `member.role_updated`), and feeds the `admin-granted`
+alert the same way. `user.banned` keeps its free-text reason as `sensitive()`, and `expiresAt`
+when the ban ends.
 
 ### members
 
 The member is the target (`targetIsPerson`) and the affected user, so their name and email are
 under their own key. `role` is a plain string: every app has its own roles.
-`member.invited` targets the invitation; the invitee's email is `pii`.
+`member.invited` and `member.invitation_canceled` target the invitation; the invitee's email is
+`pii`. `member.invitation_rejected` is logged with the invitee as the actor.
 `member.support_note_added` keeps the note as `sensitive()`: masked for most readers, and it
 can be redacted entry by entry.
 
@@ -85,13 +108,16 @@ nothing more with each try.
 
 Log both events with the impersonation actor,
 `{ type: 'impersonation', operator, subject }`, like everything done during the session. The
-affected user is the subject. The reason is `sensitive()`.
+affected user is the subject. The reason is optional, since not every tool asks for one, and
+`sensitive()`.
 
-### workspace
+### workspace, teams and roles
 
-The target is the workspace. `workspace.settings_updated` takes any object, since every app has
-its own settings, and marks nothing: copy it and declare your settings, with a marker on any
-that hold personal data or secrets.
+The target is the workspace, the team or the role. `workspace.settings_updated` and
+`team.updated` take any object, since every app has its own fields, and mark nothing: copy them
+and declare your fields, with a marker on any that hold personal data or secrets.
+`role.created` and `role.updated` are for roles a workspace defines itself; `permission` maps a
+resource to the actions the role allows, such as `{ project: ['read', 'update'] }`.
 
 ### data
 
@@ -110,12 +136,12 @@ closed it (`resolved`). Both are `standalone`, for incident-tool webhooks. The n
 
 [`defaultAlerts()`](delivery/alerts.md) is written for these events:
 
-| Rule                    | Fires on                                                                                  |
-| ----------------------- | ----------------------------------------------------------------------------------------- |
-| `admin-granted`         | `member.role_updated` when `changes.after.role` is `admin` or `owner`                     |
-| `mfa-disabled`          | `auth.mfa_disabled`                                                                       |
-| `api-key-scope-widened` | `api_key.scopes_updated` when `after.scopes` has a scope `before` lacks                   |
-| `impersonation-used`    | any entry with an impersonation actor, so `impersonation.started` and everything after it |
-| `audit-log-exported`    | `audit_log.exported` (written by auditeur)                                                |
+| Rule                    | Fires on                                                                                     |
+| ----------------------- | -------------------------------------------------------------------------------------------- |
+| `admin-granted`         | `member.role_updated` or `user.role_updated` when `changes.after.role` is `admin` or `owner` |
+| `mfa-disabled`          | `auth.mfa_disabled`                                                                          |
+| `api-key-scope-widened` | `api_key.scopes_updated` when `after.scopes` has a scope `before` lacks                      |
+| `impersonation-used`    | any entry with an impersonation actor, so `impersonation.started` and everything after it    |
+| `audit-log-exported`    | `audit_log.exported` (written by auditeur)                                                   |
 
 If you copy one of these events, keep its action name and field names, or write your own rule.

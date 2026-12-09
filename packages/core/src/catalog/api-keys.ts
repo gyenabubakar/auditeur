@@ -8,15 +8,19 @@
  * A script that keeps calling something it may not call says nothing more with each try. A key
  * that tries many scopes, as a stolen key might, keeps one entry per scope.
  */
+import * as v from 'valibot';
 import { defineEvent, secret, sensitive } from '~/events/index.ts';
 import { d } from '~/query/describe.ts';
-import { array, nullable, object, optional, string } from './schema.ts';
 
 /** `expiresAt` is an ISO date, or `null` for a key that never expires. */
 export const ApiKeyCreated = defineEvent('api_key.created', {
   target: 'api_key',
-  changes: object({ name: string(), scopes: array(string()), expiresAt: nullable(string()) }),
-  metadata: object({ token: optional(string()) }),
+  changes: v.object({
+    name: v.string(),
+    scopes: v.array(v.string()),
+    expiresAt: v.nullable(v.string()),
+  }),
+  metadata: v.object({ token: v.optional(v.string()) }),
   privacy: { 'metadata.token': secret({ mask: 'fingerprint' }) },
   describe: {
     en: (e) => d`${e.actor} created the API key ${e.target}`,
@@ -28,7 +32,7 @@ export const ApiKeyCreated = defineEvent('api_key.created', {
 /** The `api-key-scope-widened` default alert fires when `after` has a scope `before` lacks. */
 export const ApiKeyScopesUpdated = defineEvent('api_key.scopes_updated', {
   target: 'api_key',
-  changes: object({ scopes: array(string()) }),
+  changes: v.object({ scopes: v.array(v.string()) }),
   describe: {
     en: (e) => d`${e.actor} changed the scopes of the API key ${e.target}`,
     de: (e) => d`${e.actor} hat die Berechtigungen des API-Schlüssels ${e.target} geändert`,
@@ -39,7 +43,7 @@ export const ApiKeyScopesUpdated = defineEvent('api_key.scopes_updated', {
 /** A free-text reason can name people, so it is encrypted with the entry's own key. */
 export const ApiKeyRevoked = defineEvent('api_key.revoked', {
   target: 'api_key',
-  metadata: object({ reason: optional(string()) }),
+  metadata: v.object({ reason: v.optional(v.string()) }),
   privacy: { 'metadata.reason': sensitive() },
   describe: {
     en: (e) => d`${e.actor} revoked the API key ${e.target}`,
@@ -51,7 +55,7 @@ export const ApiKeyRevoked = defineEvent('api_key.revoked', {
 /** Log it with the key as the actor. `scope` is the one it lacked. */
 export const ApiKeyUsedDenied = defineEvent('api_key.used_denied', {
   standalone: true,
-  metadata: object({ scope: string(), resource: optional(string()) }),
+  metadata: v.object({ scope: v.string(), resource: v.optional(v.string()) }),
   coalesce: {
     key: (e) => [e.actor.type === 'api_key' ? e.actor.key.id : null, e.metadata.scope ?? null],
     after: 3,

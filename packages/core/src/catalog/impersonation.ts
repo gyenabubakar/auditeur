@@ -6,21 +6,24 @@
  * (`actor_type:impersonation`) then fires as soon as it starts. The affected user is the
  * subject. Both are `standalone`, since a session often starts inside an auth library.
  */
+import * as v from 'valibot';
 import { defineEvent, sensitive } from '~/events/index.ts';
 import { d } from '~/query/describe.ts';
 import type { ActorView, UserView } from '~/query/view.ts';
-import { object, optional, string } from './schema.ts';
 
 /** The staff member, also when the app logs them as a plain `user` actor. */
 function operatorOf(actor: ActorView): ActorView | UserView {
   return actor.type === 'impersonation' ? actor.operator : actor;
 }
 
-/** Why staff needed it, such as a ticket. Free text can name people, so it is `sensitive()`. */
+/**
+ * `reason`: why staff needed it, when the tool asks for one. Free text can name people, so it
+ * is `sensitive()`.
+ */
 export const ImpersonationStarted = defineEvent('impersonation.started', {
   standalone: true,
   affectedUser: 'required',
-  metadata: object({ reason: string(), ticket: optional(string()) }),
+  metadata: v.object({ reason: v.optional(v.string()), ticket: v.optional(v.string()) }),
   privacy: { 'metadata.reason': sensitive() },
   describe: {
     en: (e) => d`${operatorOf(e.actor)} started acting as ${e.affectedUser}`,

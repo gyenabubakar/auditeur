@@ -20,6 +20,8 @@ So:
 Each instance keeps unwrapped keys in memory for reading, for 60 seconds by default:
 
 ```ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+
 drizzleAdapter(db, { keyStore: { cacheTtlMs: 60_000 } });
 ```
 

@@ -12,9 +12,10 @@ A change that breaks one of these is not merged, whatever else it adds.
 4. **Personal data is always encrypted at rest**, under a key that can be destroyed.
 5. **Every read of the log is itself logged.**
 6. **No reads without a tenant**, unless the caller holds an explicit cross-tenant permission.
-7. **Core's library code has no runtime dependencies** and uses only Web-standard APIs, plus
-   `AsyncLocalStorage`, which Cloudflare Workers provide with the `nodejs_compat` flag. There are
-   two exceptions, which importing core never loads: the command line uses `commander` (see
+7. **Core's library code has one runtime dependency, `valibot`,** for its schemas, and uses
+   only Web-standard APIs, plus `AsyncLocalStorage`, which Cloudflare Workers provide with the
+   `nodejs_compat` flag. Two more libraries are loaded only where they are needed, never by
+   importing core: the command line uses `commander` (see
    [ADR 006](./spec/adr/006-esm-only-web-apis.md)), and an integration subpath, such as
    `auditeur/integrations/better-auth`, imports the library it plugs into, an optional peer
    dependency.

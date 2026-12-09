@@ -8,6 +8,7 @@ import { soc2 } from '~/packs/soc2.ts';
 import { d } from '~/query/describe.ts';
 import { toDTO, toDTOPage } from '~/query/dto.ts';
 import { FILTER_KEYS, FILTER_VALUES, parseFilter } from '~/query/filter.ts';
+import { issueKeys } from '~/schema.ts';
 import {
   CreateStreamInput,
   ExportInput,
@@ -99,10 +100,11 @@ describe('filter autocomplete lists', () => {
 });
 
 function validate(schema: StandardSchemaV1, value: unknown) {
-  return schema['~standard'].validate(value) as {
-    value?: unknown;
-    issues?: { path?: unknown[] }[];
-  };
+  const result = schema['~standard'].validate(value) as StandardSchemaV1.Result<unknown>;
+
+  return result.issues
+    ? { issues: result.issues.map((issue) => ({ path: issueKeys(issue) })) }
+    : { value: result.value };
 }
 
 describe('source schemas', () => {
@@ -118,7 +120,7 @@ describe('source schemas', () => {
   it('reports bad and unknown fields by path', () => {
     const result = validate(QueryInput, { filter: 'nope', limit: 5000, extra: 1 });
 
-    expect(result.issues?.map((issue) => issue.path)).toEqual([['extra'], ['limit'], ['filter']]);
+    expect(result.issues?.map((issue) => issue.path)).toEqual([['filter'], ['limit'], ['extra']]);
     expect(validate(QueryInput, 'x').issues).toHaveLength(1);
   });
 

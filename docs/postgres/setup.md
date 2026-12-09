@@ -64,6 +64,8 @@ To keep the tables in a Postgres schema of their own, export what `auditeurTable
 `auditeurSchema` included, and give the adapter the same name:
 
 ```ts
+import { auditeurTables } from '@auditeur/postgres/drizzle/schema';
+
 export const { auditeurSchema, auditeurEvents, ...rest } = auditeurTables({ schema: 'audit' });
 ```
 

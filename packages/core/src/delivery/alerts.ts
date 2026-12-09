@@ -98,7 +98,8 @@ export function defaultAlerts(options: DefaultAlertsOptions): AlertRule[] {
   return [
     {
       id: 'admin-granted',
-      filter: 'action:member.role_updated action:member.role_changed changed:role',
+      filter:
+        'action:member.role_updated action:member.role_changed action:user.role_updated changed:role',
       when: grantsAdmin,
       throttle,
       destination,

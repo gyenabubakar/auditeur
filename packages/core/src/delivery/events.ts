@@ -1,10 +1,5 @@
-import type { StandardSchemaV1 } from '@standard-schema/spec';
 import { defineInternalEvent, sensitive } from '~/events/index.ts';
-
-/** Accepts any metadata: auditeur builds it itself. */
-const ANY_METADATA: StandardSchemaV1 = {
-  '~standard': { version: 1, vendor: 'auditeur', validate: (value) => ({ value }) },
-};
+import { ANY_METADATA } from '~/query/internal-events.ts';
 
 /**
  * A stream is a way for entries to leave the system, so each change to one is logged. The

@@ -50,6 +50,8 @@ time a write adds. Behind a pooler in transaction mode that does not support pre
 (PgBouncer before 1.21, or without `max_prepared_statements`), turn them off:
 
 ```ts
+import { pgAdapter } from '@auditeur/postgres/pg';
+
 pgAdapter(pool, { prepare: false });
 ```
 

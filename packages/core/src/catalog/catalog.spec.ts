@@ -18,6 +18,9 @@ import * as data from './data.ts';
 import * as impersonation from './impersonation.ts';
 import * as incident from './incident.ts';
 import * as members from './members.ts';
+import * as roles from './roles.ts';
+import * as teams from './teams.ts';
+import * as users from './users.ts';
 import * as workspace from './workspace.ts';
 
 const TENANT = 'tenant_acme';
@@ -29,6 +32,8 @@ const ORIGIN = { ip: '203.0.113.9' };
 const MEMBER = { id: ADA.id, name: ADA.name };
 const WORKSPACE = { id: 'ws_1', name: 'Acme' };
 const KEY = { id: 'key_1', name: 'CI' };
+const TEAM = { id: 'team_1', name: 'Support' };
+const ROLE = { id: 'role_1', name: 'auditor' };
 
 const EVENTS = [
   ...Object.values(auth),
@@ -38,6 +43,9 @@ const EVENTS = [
   ...Object.values(workspace),
   ...Object.values(data),
   ...Object.values(incident),
+  ...Object.values(users),
+  ...Object.values(teams),
+  ...Object.values(roles),
 ];
 
 interface Case {
@@ -282,6 +290,163 @@ const CASES: Record<string, Case> = {
     de: 'Zoë hat den Workspace Acme gelöscht',
     fr: "Zoë a supprimé l'espace de travail Acme",
   },
+  'auth.user_created': {
+    actor: { type: 'user', user: ADA },
+    write: (tx) =>
+      auth.AuthUserCreated.log({ tx, affectedUser: ADA, metadata: { method: 'password' } }),
+    en: 'An account was created for Ada',
+    de: 'Für Ada wurde ein Konto erstellt',
+    fr: 'Un compte a été créé pour Ada',
+  },
+  'auth.user_deleted': {
+    write: (tx) => auth.AuthUserDeleted.log({ tx, affectedUser: ADA }),
+    en: 'Zoë deleted the account of Ada',
+    de: 'Zoë hat das Konto von Ada gelöscht',
+    fr: 'Zoë a supprimé le compte de Ada',
+  },
+  'auth.email_changed': {
+    write: (tx) =>
+      auth.AuthEmailChanged.log({
+        tx,
+        affectedUser: ADA,
+        changes: diff({ email: 'ada@old.example' }, { email: ADA.email }),
+      }),
+    en: 'Zoë changed the email of Ada',
+    de: 'Zoë hat die E-Mail-Adresse von Ada geändert',
+    fr: "Zoë a modifié l'adresse e-mail de Ada",
+  },
+  'auth.account_linked': {
+    write: (tx) =>
+      auth.AuthAccountLinked.log({ tx, affectedUser: ADA, metadata: { provider: 'github' } }),
+    en: 'Zoë linked github to the account of Ada',
+    de: 'Zoë hat github mit dem Konto von Ada verknüpft',
+    fr: 'Zoë a lié github au compte de Ada',
+  },
+  'auth.account_unlinked': {
+    write: (tx) =>
+      auth.AuthAccountUnlinked.log({ tx, affectedUser: ADA, metadata: { provider: 'github' } }),
+    en: 'Zoë unlinked github from the account of Ada',
+    de: 'Zoë hat github vom Konto von Ada getrennt',
+    fr: 'Zoë a délié github du compte de Ada',
+  },
+  'auth.mfa_backup_codes_regenerated': {
+    write: (tx) => auth.AuthMfaBackupCodesRegenerated.log({ tx, affectedUser: ADA }),
+    en: 'Zoë made new backup codes for Ada',
+    de: 'Zoë hat neue Backup-Codes für Ada erstellt',
+    fr: 'Zoë a généré de nouveaux codes de secours pour Ada',
+  },
+  'member.invitation_rejected': {
+    actor: { type: 'user', user: ADA },
+    write: (tx) => members.MemberInvitationRejected.log({ tx, target: { id: 'inv_1' } }),
+    en: 'Ada declined an invitation',
+    de: 'Ada hat eine Einladung abgelehnt',
+    fr: 'Ada a refusé une invitation',
+  },
+  'member.invitation_canceled': {
+    write: (tx) =>
+      members.MemberInvitationCanceled.log({
+        tx,
+        target: { id: 'inv_2' },
+        metadata: { email: 'new@example.com' },
+      }),
+    en: 'Zoë canceled the invitation of new@example.com',
+    de: 'Zoë hat die Einladung von new@example.com zurückgezogen',
+    fr: "Zoë a annulé l'invitation de new@example.com",
+  },
+  'user.role_updated': {
+    write: (tx) =>
+      users.UserRoleUpdated.log({
+        tx,
+        affectedUser: ADA,
+        changes: diff({ role: 'user' }, { role: 'admin' }),
+      }),
+    en: 'Zoë changed the role of Ada to admin',
+    de: 'Zoë hat die Rolle von Ada auf admin geändert',
+    fr: 'Zoë a changé le rôle de Ada en admin',
+  },
+  'user.banned': {
+    write: (tx) =>
+      users.UserBanned.log({
+        tx,
+        affectedUser: ADA,
+        metadata: { reason: 'Spam', expiresAt: '2027-01-01T00:00:00.000Z' },
+      }),
+    en: 'Zoë banned Ada',
+    de: 'Zoë hat Ada gesperrt',
+    fr: 'Zoë a banni Ada',
+  },
+  'user.unbanned': {
+    write: (tx) => users.UserUnbanned.log({ tx, affectedUser: ADA }),
+    en: 'Zoë lifted the ban on Ada',
+    de: 'Zoë hat die Sperre von Ada aufgehoben',
+    fr: 'Zoë a levé le bannissement de Ada',
+  },
+  'team.created': {
+    write: (tx) => teams.TeamCreated.log({ tx, target: TEAM }),
+    en: 'Zoë created the team Support',
+    de: 'Zoë hat das Team Support erstellt',
+    fr: "Zoë a créé l'équipe Support",
+  },
+  'team.updated': {
+    write: (tx) =>
+      teams.TeamUpdated.log({
+        tx,
+        target: TEAM,
+        changes: diff({ name: 'Help' }, { name: 'Support' }),
+      }),
+    en: 'Zoë changed the team Support',
+    de: 'Zoë hat das Team Support geändert',
+    fr: "Zoë a modifié l'équipe Support",
+  },
+  'team.deleted': {
+    write: (tx) => teams.TeamDeleted.log({ tx, target: TEAM }),
+    en: 'Zoë deleted the team Support',
+    de: 'Zoë hat das Team Support gelöscht',
+    fr: "Zoë a supprimé l'équipe Support",
+  },
+  'team.member_added': {
+    write: (tx) => teams.TeamMemberAdded.log({ tx, target: TEAM, affectedUser: ADA }),
+    en: 'Zoë added Ada to the team Support',
+    de: 'Zoë hat Ada zum Team Support hinzugefügt',
+    fr: "Zoë a ajouté Ada à l'équipe Support",
+  },
+  'team.member_removed': {
+    write: (tx) => teams.TeamMemberRemoved.log({ tx, target: TEAM, affectedUser: ADA }),
+    en: 'Zoë removed Ada from the team Support',
+    de: 'Zoë hat Ada aus dem Team Support entfernt',
+    fr: "Zoë a retiré Ada de l'équipe Support",
+  },
+  'role.created': {
+    write: (tx) =>
+      roles.RoleCreated.log({
+        tx,
+        target: ROLE,
+        metadata: { permission: { project: ['read'] } },
+      }),
+    en: 'Zoë created the role auditor',
+    de: 'Zoë hat die Rolle auditor erstellt',
+    fr: 'Zoë a créé le rôle auditor',
+  },
+  'role.updated': {
+    write: (tx) =>
+      roles.RoleUpdated.log({
+        tx,
+        target: ROLE,
+        changes: diff(
+          { permission: { project: ['read'] } },
+          { permission: { project: ['read', 'update'] } },
+        ),
+      }),
+    en: 'Zoë changed the role auditor',
+    de: 'Zoë hat die Rolle auditor geändert',
+    fr: 'Zoë a modifié le rôle auditor',
+  },
+  'role.deleted': {
+    write: (tx) => roles.RoleDeleted.log({ tx, target: ROLE }),
+    en: 'Zoë deleted the role auditor',
+    de: 'Zoë hat die Rolle auditor gelöscht',
+    fr: 'Zoë a supprimé le rôle auditor',
+  },
   'data.exported': {
     write: () =>
       data.DataExported.log({ metadata: { resource: 'invoices', format: 'csv', count: 12 } }),
@@ -410,6 +575,13 @@ describe('the event catalog', () => {
     expect(masked.get('member.support_note_added')!.metadata.note).toEqual({
       $redacted: 'sensitive',
     });
+    expect(masked.get('auth.email_changed')!.changes!.after!.email).toEqual({ $redacted: 'pii' });
+    expect(masked.get('member.invitation_canceled')!.metadata.email).toEqual({
+      $redacted: 'sensitive',
+    });
+
+    expect(masked.get('user.banned')!.metadata.reason).toEqual({ $redacted: 'sensitive' });
+    expect(full.get('auth.email_changed')!.changes!.before!.email).toBe('ada@old.example');
     expect(toText(masked.get('auth.login_failed')!.description)).toBe('A login as hidden failed');
     expect(full.get('member.support_note_added')!.metadata.note).toBe('Asked for a refund');
 
@@ -475,7 +647,7 @@ describe('the event catalog', () => {
     );
 
     expect(fired).toEqual({
-      'alert:admin-granted': ['member.role_updated'],
+      'alert:admin-granted': ['member.role_updated', 'user.role_updated'],
       'alert:mfa-disabled': ['auth.mfa_disabled'],
       'alert:api-key-scope-widened': ['api_key.scopes_updated'],
       'alert:impersonation-used': ['impersonation.started', 'impersonation.ended'],

@@ -73,14 +73,18 @@ the sealed entries in chain order, as an auditor reading the chain does.
 ## One event, typed
 
 ```ts
+import { MemberRoleUpdated } from 'auditeur/events/members';
+
 const page = await MemberRoleUpdated.query({ filter: 'created:2026-03' });
 
-page.entries[0]?.changes?.after?.role; // 'viewer' | 'editor' | 'admin' | undefined
+page.entries[0]?.changes?.after?.role; // string | undefined
 ```
 
 ## Who may read what
 
 ```ts
+import { auditeur } from 'auditeur';
+
 auditeur({
   ...,
   authorize: async ({ reader, tenantId, operation }) => ({

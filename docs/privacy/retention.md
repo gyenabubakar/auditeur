@@ -3,6 +3,8 @@
 ## Tiers
 
 ```ts
+import { auditeur, defineEvent } from 'auditeur';
+
 auditeur({
   retention: {
     tiers: { critical: '7y', standard: '1y', noisy: '90d' },

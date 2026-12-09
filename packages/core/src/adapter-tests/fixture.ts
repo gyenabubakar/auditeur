@@ -1,7 +1,7 @@
+import * as v from 'valibot';
 import { defineEvent } from '~/events/index.ts';
 import type { AuditWriter } from '~/auditeur.ts';
 import type { ActorInput } from '~/events/index.ts';
-import * as v from './schema.ts';
 
 /**
  * The query fixture: a small workspace's year of audit entries, written with fixed times
@@ -31,7 +31,8 @@ const LoginFailed = defineEvent('auth.login_failed', {
 const SettingsUpdated = defineEvent('workspace.settings_updated', {
   ...EXTERNAL,
   target: 'workspace',
-  changes: v.object({ plan: v.string(), seats: v.number() }),
+  // Partial: a side holds only the settings that changed.
+  changes: v.partial(v.object({ plan: v.string(), seats: v.number() })),
 });
 
 export const FIXTURE_EVENTS = [

@@ -6,9 +6,9 @@
  * own roles; the `admin-granted` default alert reads `changes.after.role` of
  * `member.role_updated`.
  */
+import * as v from 'valibot';
 import { defineEvent, pii, sensitive } from '~/events/index.ts';
 import { d } from '~/query/describe.ts';
-import { object, optional, string } from './schema.ts';
 
 /**
  * The target is the invitation. The person may have no account yet: pass `affectedUser` when
@@ -18,7 +18,7 @@ import { object, optional, string } from './schema.ts';
 export const MemberInvited = defineEvent('member.invited', {
   target: 'invitation',
   affectedUser: 'optional',
-  metadata: object({ email: string(), role: string() }),
+  metadata: v.object({ email: v.string(), role: v.string() }),
   privacy: { 'metadata.email': pii('affectedUser') },
   describe: {
     en: (e) => d`${e.actor} invited ${e.metadata.email} as ${e.metadata.role}`,
@@ -31,7 +31,7 @@ export const MemberJoined = defineEvent('member.joined', {
   target: 'member',
   targetIsPerson: true,
   affectedUser: 'required',
-  metadata: object({ role: string(), invitationId: optional(string()) }),
+  metadata: v.object({ role: v.string(), invitationId: v.optional(v.string()) }),
   describe: {
     en: (e) => d`${e.affectedUser} joined the workspace as ${e.metadata.role}`,
     de: (e) => d`${e.affectedUser} ist dem Workspace als ${e.metadata.role} beigetreten`,
@@ -43,7 +43,7 @@ export const MemberRoleUpdated = defineEvent('member.role_updated', {
   target: 'member',
   targetIsPerson: true,
   affectedUser: 'required',
-  changes: object({ role: string() }),
+  changes: v.object({ role: v.string() }),
   describe: {
     en: (e) => d`${e.actor} changed the role of ${e.affectedUser} to ${e.changes?.after?.role}`,
     de: (e) =>
@@ -57,12 +57,35 @@ export const MemberRemoved = defineEvent('member.removed', {
   target: 'member',
   targetIsPerson: true,
   affectedUser: 'required',
-  metadata: object({ reason: optional(string()) }),
+  metadata: v.object({ reason: v.optional(v.string()) }),
   privacy: { 'metadata.reason': sensitive() },
   describe: {
     en: (e) => d`${e.actor} removed ${e.affectedUser}`,
     de: (e) => d`${e.actor} hat ${e.affectedUser} entfernt`,
     fr: (e) => d`${e.actor} a retiré ${e.affectedUser}`,
+  },
+});
+
+/** The actor is the person who was invited. The target is the invitation. */
+export const MemberInvitationRejected = defineEvent('member.invitation_rejected', {
+  target: 'invitation',
+  describe: {
+    en: (e) => d`${e.actor} declined an invitation`,
+    de: (e) => d`${e.actor} hat eine Einladung abgelehnt`,
+    fr: (e) => d`${e.actor} a refusé une invitation`,
+  },
+});
+
+/** As for `member.invited`, pass `affectedUser` when the email belongs to an account. */
+export const MemberInvitationCanceled = defineEvent('member.invitation_canceled', {
+  target: 'invitation',
+  affectedUser: 'optional',
+  metadata: v.object({ email: v.string() }),
+  privacy: { 'metadata.email': pii('affectedUser') },
+  describe: {
+    en: (e) => d`${e.actor} canceled the invitation of ${e.metadata.email}`,
+    de: (e) => d`${e.actor} hat die Einladung von ${e.metadata.email} zurückgezogen`,
+    fr: (e) => d`${e.actor} a annulé l'invitation de ${e.metadata.email}`,
   },
 });
 
@@ -74,7 +97,7 @@ export const MemberSupportNoteAdded = defineEvent('member.support_note_added', {
   target: 'member',
   targetIsPerson: true,
   affectedUser: 'required',
-  metadata: object({ note: string() }),
+  metadata: v.object({ note: v.string() }),
   privacy: { 'metadata.note': sensitive() },
   describe: {
     en: (e) => d`${e.actor} added a support note about ${e.affectedUser}`,

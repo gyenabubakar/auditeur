@@ -10,6 +10,7 @@ In development, not usable yet.
 ```ts
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur } from 'auditeur';
+import { eq } from 'drizzle-orm';
 
 export const audit = auditeur({
   database: drizzleAdapter(db),

@@ -6,7 +6,7 @@ An alert rule sends matching entries somewhere as they are sealed, for every ten
 live in code, not the database, so a change to what is alerted on goes through review.
 
 ```ts
-import { defaultAlerts } from 'auditeur';
+import { auditeur, defaultAlerts } from 'auditeur';
 import { webhook } from 'auditeur/destinations';
 
 const security = webhook({ url: 'https://hooks.example.com/sec', secret: process.env.SEC! });
@@ -40,6 +40,8 @@ Coalescing writes the first few in full, counts the rest, and writes one summary
 exact count when the window ends.
 
 ```ts
+import { defineEvent } from 'auditeur';
+
 const LoginFailed = defineEvent('auth.login_failed', {
   standalone: true,
   coalesce: { key: (e) => [e.origin?.ip ?? null], after: 3, window: '10m' },

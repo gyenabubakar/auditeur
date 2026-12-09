@@ -81,6 +81,8 @@ through `authorize` (operation `subject_export`) and writes `audit_log.subject_e
 Reading someone's personal data can be worth logging. Mark such events `access`:
 
 ```ts
+import { defineEvent } from 'auditeur';
+
 const ProfileViewed = defineEvent('member.profile_viewed', {
   standalone: true,
   affectedUser: 'required',

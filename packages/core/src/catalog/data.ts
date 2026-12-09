@@ -10,9 +10,9 @@
  * Both are `standalone`: an export is a read, and a large import often runs in batches with
  * no single transaction.
  */
+import * as v from 'valibot';
 import { defineEvent } from '~/events/index.ts';
 import { d } from '~/query/describe.ts';
-import { number, object, optional, string } from './schema.ts';
 
 export { DataErased, DataRedacted } from '~/lifecycle/events.ts';
 
@@ -23,7 +23,11 @@ export { DataErased, DataRedacted } from '~/lifecycle/events.ts';
 export const DataExported = defineEvent('data.exported', {
   standalone: true,
   affectedUser: 'optional',
-  metadata: object({ resource: string(), format: string(), count: optional(number()) }),
+  metadata: v.object({
+    resource: v.string(),
+    format: v.string(),
+    count: v.optional(v.pipe(v.number(), v.finite())),
+  }),
   describe: {
     en: (e) => d`${e.actor} exported ${e.metadata.resource} as ${e.metadata.format}`,
     de: (e) => d`${e.actor} hat ${e.metadata.resource} als ${e.metadata.format} exportiert`,
@@ -33,7 +37,11 @@ export const DataExported = defineEvent('data.exported', {
 
 export const DataImported = defineEvent('data.imported', {
   standalone: true,
-  metadata: object({ resource: string(), format: optional(string()), count: optional(number()) }),
+  metadata: v.object({
+    resource: v.string(),
+    format: v.optional(v.string()),
+    count: v.optional(v.pipe(v.number(), v.finite())),
+  }),
   describe: {
     en: (e) => d`${e.actor} imported ${e.metadata.resource}`,
     de: (e) => d`${e.actor} hat ${e.metadata.resource} importiert`,

@@ -34,6 +34,9 @@ When an event's payload changes shape, bump its `version` and say how an older e
 new shape:
 
 ```ts
+import { defineEvent } from 'auditeur';
+import { z } from 'zod';
+
 defineEvent('workspace.renamed', {
   version: 2,
   changes: z.object({ title: z.string() }),

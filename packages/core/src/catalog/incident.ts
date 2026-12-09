@@ -5,14 +5,14 @@
  * Both are `standalone`: they are often logged from an incident tool's webhook, with no
  * transaction of yours. A free-text note can name people, so it is `sensitive()`.
  */
+import * as v from 'valibot';
 import { defineEvent, sensitive } from '~/events/index.ts';
 import { d } from '~/query/describe.ts';
-import { object, optional, string } from './schema.ts';
 
 export const IncidentAcknowledged = defineEvent('incident.acknowledged', {
   standalone: true,
   target: 'incident',
-  metadata: object({ severity: optional(string()), note: optional(string()) }),
+  metadata: v.object({ severity: v.optional(v.string()), note: v.optional(v.string()) }),
   privacy: { 'metadata.note': sensitive() },
   describe: {
     en: (e) => d`${e.actor} acknowledged the incident ${e.target}`,
@@ -24,7 +24,7 @@ export const IncidentAcknowledged = defineEvent('incident.acknowledged', {
 export const IncidentResolved = defineEvent('incident.resolved', {
   standalone: true,
   target: 'incident',
-  metadata: object({ severity: optional(string()), note: optional(string()) }),
+  metadata: v.object({ severity: v.optional(v.string()), note: v.optional(v.string()) }),
   privacy: { 'metadata.note': sensitive() },
   describe: {
     en: (e) => d`${e.actor} resolved the incident ${e.target}`,

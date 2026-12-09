@@ -106,6 +106,8 @@ A stream stores its destination as `{ type, config }` and builds it again on eac
 a type, give the instance a builder for it:
 
 ```ts
+import { auditeur } from 'auditeur';
+
 const audit = auditeur({
   /* … */
   destinations: { kafka: (config) => kafkaDestination(config) },

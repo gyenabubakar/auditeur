@@ -45,7 +45,7 @@ export default {
   async scheduled(_controller, env, ctx) {
     ctx.waitUntil(audit.seal().then(() => audit.deliver()));
   },
-};
+} satisfies ExportedHandler;
 ```
 
 A run sends at most one batch per stream (500 entries by default, `limit` to change). When

@@ -64,6 +64,8 @@ cannot keep up.
 ## Sealing inline
 
 ```ts
+import { auditeur } from 'auditeur';
+
 auditeur({ ..., sealing: 'inline' });
 ```
 

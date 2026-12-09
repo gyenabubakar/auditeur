@@ -90,6 +90,18 @@
       "types": "./dist/catalog/incident.d.ts",
       "import": "./dist/events/incident.js"
     },
+    "./events/users": {
+      "types": "./dist/catalog/users.d.ts",
+      "import": "./dist/events/users.js"
+    },
+    "./events/teams": {
+      "types": "./dist/catalog/teams.d.ts",
+      "import": "./dist/events/teams.js"
+    },
+    "./events/roles": {
+      "types": "./dist/catalog/roles.d.ts",
+      "import": "./dist/events/roles.js"
+    },
     "./integrations/better-auth": {
       "types": "./dist/integrations/better-auth/index.d.ts",
       "import": "./dist/integrations/better-auth.js"
@@ -138,7 +150,8 @@
   },
   "dependencies": {
     "@standard-schema/spec": "^1.1.0",
-    "commander": "^15.1.0"
+    "commander": "^15.1.0",
+    "valibot": "^1.6.0"
   },
   "peerDependencies": {
     "better-auth": "^1.7.0",
@@ -159,7 +172,6 @@
     "better-auth": "^1.7.30",
     "drizzle-orm": "1.0.0-rc.6",
     "fast-check": "^4.11.0",
-    "valibot": "^1.6.0",
     "vite": "^8.0.8",
     "vite-plugin-dts": "^4.5.4",
     "vitest": "^4.1.12",

@@ -8,6 +8,9 @@ Split storage is for when the log must live in another database, such as one run
 team or in another region. The app's database then holds only an outbox:
 
 ```ts
+import { postgresAdapter } from '@auditeur/postgres';
+import { auditeur } from 'auditeur';
+
 const audit = auditeur({
   database: postgresAdapter(appDb), // the outbox, written in the app's transaction
   storage: { remote: postgresAdapter(logDb) }, // where entries are sealed, read and verified

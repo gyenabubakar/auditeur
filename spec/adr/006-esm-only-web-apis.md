@@ -14,7 +14,10 @@ ways it can go wrong.
 - Core uses Web-standard APIs only (Web Crypto, `TextEncoder` and so on), plus
   `AsyncLocalStorage` from `node:async_hooks`, which every supported runtime provides
   (Cloudflare Workers with the `nodejs_compat` flag).
-- Core's library code has no runtime dependencies. `@standard-schema/spec` holds only
+- Core's library code has one runtime dependency: `valibot`, for the schemas of its catalog
+  events and its inputs. It is small, has no dependencies of its own, runs on every supported
+  runtime, and a bundler keeps only the functions core uses. Before it, core kept a schema
+  helper of its own; the owner chose valibot instead (2026-12-09). `@standard-schema/spec` holds only
   TypeScript types (its JavaScript is empty); it is a dependency because core's published types
   refer to it. `commander` parses the `auditeur` command line, and only the command line loads
   it: importing core never does. An integration subpath, such as

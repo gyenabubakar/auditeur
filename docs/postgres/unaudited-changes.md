@@ -4,6 +4,9 @@ The easiest way to lose audit coverage is new code: a cron job or an endpoint th
 data and never logs an event. Auditeur can watch for it while you develop and test.
 
 ```ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+
 auditeur({
   database: drizzleAdapter(db),
   events: EVENTS,
@@ -57,6 +60,9 @@ Only the pool given to the adapter is watched. A second pool, or a client made w
 the last call, in either mode:
 
 ```ts
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+
 const database = pgAdapter(pool);
 const audit = auditeur({ database, ..., dev: { auditedTables: ['members'] } });
 

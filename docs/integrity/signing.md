@@ -20,6 +20,8 @@ Put the private key in your secret manager. Only the sealer and the purge job ne
 The process that seals signs checkpoints when it has `signing.current`:
 
 ```ts
+import { auditeur } from 'auditeur';
+
 // the sealer's process, never the web app
 const audit = auditeur({
   database,

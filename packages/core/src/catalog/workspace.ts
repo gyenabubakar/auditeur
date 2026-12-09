@@ -6,9 +6,9 @@
  * stores every field it is given and marks none of them. Copy it and declare your settings,
  * with markers on any that hold personal data or secrets (a webhook URL with a token, say).
  */
+import * as v from 'valibot';
 import { defineEvent, sensitive } from '~/events/index.ts';
 import { d } from '~/query/describe.ts';
-import { object, optional, record, string } from './schema.ts';
 
 export const WorkspaceCreated = defineEvent('workspace.created', {
   target: 'workspace',
@@ -21,7 +21,7 @@ export const WorkspaceCreated = defineEvent('workspace.created', {
 
 export const WorkspaceRenamed = defineEvent('workspace.renamed', {
   target: 'workspace',
-  changes: object({ name: string() }),
+  changes: v.object({ name: v.string() }),
   describe: {
     en: (e) => d`${e.actor} renamed the workspace to ${e.changes?.after?.name}`,
     de: (e) => d`${e.actor} hat den Workspace in ${e.changes?.after?.name} umbenannt`,
@@ -33,7 +33,7 @@ export const WorkspaceRenamed = defineEvent('workspace.renamed', {
 export const WorkspaceOwnerTransferred = defineEvent('workspace.owner_transferred', {
   target: 'workspace',
   affectedUser: 'required',
-  changes: object({ ownerId: string() }),
+  changes: v.object({ ownerId: v.string() }),
   describe: {
     en: (e) => d`${e.actor} transferred the workspace ${e.target} to ${e.affectedUser}`,
     de: (e) => d`${e.actor} hat den Workspace ${e.target} an ${e.affectedUser} übertragen`,
@@ -43,7 +43,7 @@ export const WorkspaceOwnerTransferred = defineEvent('workspace.owner_transferre
 
 export const WorkspaceSettingsUpdated = defineEvent('workspace.settings_updated', {
   target: 'workspace',
-  changes: record(),
+  changes: v.record(v.string(), v.unknown()),
   describe: {
     en: (e) => d`${e.actor} changed the settings of the workspace ${e.target}`,
     de: (e) => d`${e.actor} hat die Einstellungen des Workspaces ${e.target} geändert`,
@@ -54,7 +54,7 @@ export const WorkspaceSettingsUpdated = defineEvent('workspace.settings_updated'
 /** A free-text reason can name people, so it is encrypted with the entry's own key. */
 export const WorkspaceDeleted = defineEvent('workspace.deleted', {
   target: 'workspace',
-  metadata: object({ reason: optional(string()) }),
+  metadata: v.object({ reason: v.optional(v.string()) }),
   privacy: { 'metadata.reason': sensitive() },
   describe: {
     en: (e) => d`${e.actor} deleted the workspace ${e.target}`,

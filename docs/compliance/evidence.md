@@ -32,6 +32,8 @@ the pack, control, period and counts.
 ## A folder for the auditor
 
 ```ts
+import { writeFile } from 'node:fs/promises';
+
 for await (const file of audit.evidenceExport({
   tenantId,
   pack: 'soc2',
