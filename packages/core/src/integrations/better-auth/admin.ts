@@ -134,14 +134,14 @@ export async function adminUpdate(write: Write, update: UserUpdate): Promise<voi
   }
 
   if ('banned' in patch && patch.banned === true) {
+    const expiresAt = user.banExpires ? new Date(user.banExpires as string).toISOString() : null;
+
     await write(ctx, UserBanned, {
       ...actor,
       affectedUser,
       metadata: {
         ...(typeof user.banReason === 'string' ? { reason: user.banReason } : {}),
-        ...(user.banExpires
-          ? { expiresAt: new Date(user.banExpires as string).toISOString() }
-          : {}),
+        ...(expiresAt === null ? {} : { expiresAt }),
       },
     });
   } else if (

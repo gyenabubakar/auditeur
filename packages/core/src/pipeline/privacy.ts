@@ -162,9 +162,9 @@ function actorTargets(actor: Actor): Target[] {
       return userTargets(['actor', 'issuedBy'], actor.issuedBy);
 
     case 'agent':
-      return actor.onBehalfOf === null
-        ? []
-        : userTargets(['actor', 'onBehalfOf'], actor.onBehalfOf);
+      if (actor.onBehalfOf === null) return [];
+
+      return userTargets(['actor', 'onBehalfOf'], actor.onBehalfOf);
 
     case 'impersonation':
       return [

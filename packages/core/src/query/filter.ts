@@ -397,11 +397,7 @@ function checkRange(range: TimeRange): TimeRange {
 
     if (value === undefined) continue;
 
-    // A date alone is midnight UTC; anything else must be RFC 3339 with a zone.
-    const time =
-      typeof value === 'string' && (DAY.test(value) || INSTANT.test(value))
-        ? Date.parse(DAY.test(value) ? `${value}T00:00:00.000Z` : value)
-        : Number.NaN;
+    const time = parseTime(value);
 
     if (Number.isNaN(time)) {
       throw new AuditValidationError(
@@ -417,6 +413,13 @@ function checkRange(range: TimeRange): TimeRange {
   }
 
   return out;
+}
+
+/** A date alone is midnight UTC; anything else must be RFC 3339 with a zone. NaN if neither. */
+function parseTime(value: unknown): number {
+  if (typeof value !== 'string' || !(DAY.test(value) || INSTANT.test(value))) return Number.NaN;
+
+  return Date.parse(DAY.test(value) ? `${value}T00:00:00.000Z` : value);
 }
 
 /**
@@ -468,9 +471,11 @@ function tokens(text: string): string[] {
 }
 
 function unquote(value: string): string {
-  return value.startsWith('"') && value.endsWith('"') && value.length >= 2
-    ? value.slice(1, -1).replaceAll('\\"', '"')
-    : value;
+  if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
+    return value.slice(1, -1).replaceAll('\\"', '"');
+  }
+
+  return value;
 }
 
 function quote(value: string): string {

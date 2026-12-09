@@ -18,15 +18,18 @@ export function toStoredEntry(row: Row): StoredEntry {
     bodyHash: row.body_hash!,
     index: JSON.parse(row.index!) as StoredEntry['index'],
     recordedAt: row.recorded_at!,
-    seal:
-      row.sequence === null || row.sequence === undefined
-        ? null
-        : {
-            sequence: Number(row.sequence),
-            prevHash: row.prev_hash ?? null,
-            hash: row.hash!,
-            sealedAt: row.sealed_at!,
-          },
+    seal: sealOf(row),
+  };
+}
+
+function sealOf(row: Row): StoredEntry['seal'] {
+  if (row.sequence === null || row.sequence === undefined) return null;
+
+  return {
+    sequence: Number(row.sequence),
+    prevHash: row.prev_hash ?? null,
+    hash: row.hash!,
+    sealedAt: row.sealed_at!,
   };
 }
 

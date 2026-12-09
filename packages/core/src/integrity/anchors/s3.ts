@@ -46,10 +46,12 @@ export function s3Anchor(options: S3AnchorOptions): Anchor {
 
   function url(key: string | null, query: Record<string, string> = {}): URL {
     const path = key === null ? '' : `/${key.split('/').map(s3Encode).join('/')}`;
-    const base =
-      options.endpoint === undefined
-        ? `https://${options.bucket}.s3.${options.region}.amazonaws.com${path || '/'}`
-        : `${options.endpoint.replace(/\/$/, '')}/${s3Encode(options.bucket)}${path}`;
+    let base = `https://${options.bucket}.s3.${options.region}.amazonaws.com${path || '/'}`;
+
+    if (options.endpoint !== undefined) {
+      base = `${options.endpoint.replace(/\/$/, '')}/${s3Encode(options.bucket)}${path}`;
+    }
+
     const result = new URL(base);
 
     for (const [name, value] of Object.entries(query)) result.searchParams.set(name, value);

@@ -361,9 +361,11 @@ function parseBody(bytes: Uint8Array): Record<string, Json> | null {
   try {
     const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
 
-    return typeof value === 'object' && value !== null && !Array.isArray(value)
-      ? (value as Record<string, Json>)
-      : null;
+    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+      return value as Record<string, Json>;
+    }
+
+    return null;
   } catch {
     return null;
   }

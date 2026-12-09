@@ -352,10 +352,8 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
 
     if (committed.has(id)) return false;
 
-    const claim =
-      entry.index.idempotencyKey === null
-        ? null
-        : entryKey(entry.tenantId, entry.index.idempotencyKey);
+    const key = entry.index.idempotencyKey;
+    const claim = key === null ? null : entryKey(entry.tenantId, key);
 
     // A repeated idempotency key: the first entry with it is already stored.
     if (claim !== null && byIdempotencyKey.has(claim)) return false;
@@ -468,9 +466,9 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
       await sealInline(tx, added);
 
       return results.map((result) => {
-        const row = result.inserted
-          ? added.find((entry) => entry.id === result.entry.id)
-          : undefined;
+        if (!result.inserted) return result;
+
+        const row = added.find((entry) => entry.id === result.entry.id);
 
         return row === undefined ? result : { ...result, entry: copy(row) };
       });

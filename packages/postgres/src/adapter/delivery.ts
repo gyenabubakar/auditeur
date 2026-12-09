@@ -187,14 +187,14 @@ export async function alertState(
 ): Promise<AlertState | null> {
   const [row] = await ctx.exec.query(DELIVERY(ctx.n, 'alert_state'), [tenantId, ruleId]);
 
-  return row === undefined
-    ? null
-    : {
-        tenantId: row.tenant_id!,
-        ruleId: row.rule_id!,
-        cursor: Number(row.cursor),
-        lastFiredAt: row.last_fired_at ?? null,
-      };
+  if (row === undefined) return null;
+
+  return {
+    tenantId: row.tenant_id!,
+    ruleId: row.rule_id!,
+    cursor: Number(row.cursor),
+    lastFiredAt: row.last_fired_at ?? null,
+  };
 }
 
 export async function setAlertState(ctx: Ctx, state: AlertState): Promise<void> {

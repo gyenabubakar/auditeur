@@ -111,17 +111,18 @@ async function streamFailed(run: Run, stream: Stream, error: unknown): Promise<v
   // Jitter, so streams that failed together do not all retry together.
   const delay = backoff * (0.5 + Math.random() * 0.5);
   const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
-  const recorded =
-    failures === FAILING_AFTER && stream.status !== 'failing'
-      ? await run.deps.record(
-          AuditLogStreamFailing,
-          {
-            target: { id: stream.streamId, name: stream.destinationType },
-            metadata: { failures, error: message },
-          },
-          stream.tenantId,
-        )
-      : null;
+  let recorded: Recorded | null = null;
+
+  if (failures === FAILING_AFTER && stream.status !== 'failing') {
+    recorded = await run.deps.record(
+      AuditLogStreamFailing,
+      {
+        target: { id: stream.streamId, name: stream.destinationType },
+        metadata: { failures, error: message },
+      },
+      stream.tenantId,
+    );
+  }
 
   await run.deps.db.streamFailed({
     tenantId: stream.tenantId,

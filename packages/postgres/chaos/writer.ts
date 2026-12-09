@@ -6,6 +6,13 @@ const sealing = process.argv[2] === 'inline' ? 'inline' : 'deferred';
 const { pool, audit } = app(env(), sealing);
 const people = ['usr_1', 'usr_2', 'usr_3', 'usr_4'];
 
+/** Now and then an idempotency key from a small set, so some entries repeat one. */
+function repeatedKey(): { idempotencyKey?: string } {
+  if (Math.random() >= 0.05) return {};
+
+  return { idempotencyKey: `key_${Math.floor(Math.random() * 20)}` };
+}
+
 async function once(): Promise<void> {
   const client = await pool.connect();
   const rollBack = Math.random() < 0.1;
@@ -29,9 +36,7 @@ async function once(): Promise<void> {
           tx: client,
           target: { id: `item_${Math.floor(Math.random() * 100)}` },
           affectedUser: { id: pick(people), email: null, name: null },
-          ...(Math.random() < 0.05
-            ? { idempotencyKey: `key_${Math.floor(Math.random() * 20)}` }
-            : {}),
+          ...repeatedKey(),
         }),
     );
     await client.query(rollBack ? 'rollback' : 'commit');

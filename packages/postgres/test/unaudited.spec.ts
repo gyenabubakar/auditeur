@@ -52,10 +52,11 @@ async function setup(
     db,
     database: adapter,
     audit,
-    run: (tx, text) =>
-      binding === 'pg'
-        ? (tx as pg.ClientBase).query(text)
-        : (tx as { execute(query: unknown): Promise<unknown> }).execute(sql.raw(text)),
+    run(tx, text) {
+      if (binding === 'pg') return (tx as pg.ClientBase).query(text);
+
+      return (tx as { execute(query: unknown): Promise<unknown> }).execute(sql.raw(text));
+    },
     async savepoint(tx, fn) {
       if (binding === 'drizzle') {
         await (tx as { transaction(body: () => Promise<void>): Promise<void> }).transaction(fn);

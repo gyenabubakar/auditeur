@@ -967,9 +967,9 @@ describe('sealing and health', () => {
     const broken = {
       ...t.database,
       seal(tenantId: string, options: { limit: number }) {
-        return tenantId === 'tenant_a'
-          ? Promise.reject(new Error('tenant_a is broken'))
-          : t.database.seal(tenantId, options);
+        if (tenantId === 'tenant_a') return Promise.reject(new Error('tenant_a is broken'));
+
+        return t.database.seal(tenantId, options);
       },
     };
 

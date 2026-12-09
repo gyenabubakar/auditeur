@@ -504,9 +504,9 @@ function setup() {
           'user' in reader.actor &&
           reader.actor.user.id === MASKED_READER.id;
 
-        return masked
-          ? { allow: true, pii: 'mask', sensitive: 'mask' }
-          : { allow: true, pii: 'decrypt', sensitive: 'decrypt' };
+        if (masked) return { allow: true, pii: 'mask', sensitive: 'mask' };
+
+        return { allow: true, pii: 'decrypt', sensitive: 'decrypt' };
       },
     },
     true,

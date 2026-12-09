@@ -22,10 +22,9 @@ export interface Keyring {
 }
 
 export async function keyringOf(options: SigningOptions | undefined): Promise<Keyring> {
+  const current = options?.current;
   const signer =
-    options?.current === undefined
-      ? null
-      : await importSigningKey(options.current.keyId, options.current.privateKey);
+    current === undefined ? null : await importSigningKey(current.keyId, current.privateKey);
   const verifiers = new Map<string, VerifyingKey>();
 
   for (const [keyId, key] of Object.entries(options?.publicKeys ?? {})) {

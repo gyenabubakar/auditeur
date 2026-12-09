@@ -102,9 +102,9 @@ describe('filter autocomplete lists', () => {
 function validate(schema: StandardSchemaV1, value: unknown) {
   const result = schema['~standard'].validate(value) as StandardSchemaV1.Result<unknown>;
 
-  return result.issues
-    ? { issues: result.issues.map((issue) => ({ path: issueKeys(issue) })) }
-    : { value: result.value };
+  if (result.issues) return { issues: result.issues.map((issue) => ({ path: issueKeys(issue) })) };
+
+  return { value: result.value };
 }
 
 describe('source schemas', () => {

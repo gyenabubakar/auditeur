@@ -114,9 +114,9 @@ function errorCode(ctx: Ctx): string | null {
     return null;
   }
 
-  return isObject(returned.body) && typeof returned.body.code === 'string'
-    ? returned.body.code
-    : String(returned.statusCode);
+  if (isObject(returned.body) && typeof returned.body.code === 'string') return returned.body.code;
+
+  return String(returned.statusCode);
 }
 
 /** The user of a sign-in waiting for its second factor, from better-auth's signed cookie. */

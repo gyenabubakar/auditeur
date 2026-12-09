@@ -36,16 +36,14 @@ export async function prepare(request: PrepareRequest): Promise<Prepared> {
     missing(`${where}: no actor in the input or the context`)) as ActorInput;
   const target = targetOf(event, input.target);
   const affectedUser = affectedUserOf(event, input.affectedUser);
+  let idempotencyKey = optionalString(input.idempotencyKey ?? null, 'idempotencyKey');
+
   // A refused look is always logged: only allowed views count as one per window.
-  const idempotencyKey =
-    optionalString(input.idempotencyKey ?? null, 'idempotencyKey') ??
-    (request.mode === 'deny'
-      ? null
-      : await accessKey(event, {
-          tenantId,
-          actor,
-          subject: affectedUser?.id ?? target?.id ?? null,
-        }));
+  if (request.mode !== 'deny') {
+    const subject = affectedUser?.id ?? target?.id ?? null;
+
+    idempotencyKey ??= await accessKey(event, { tenantId, actor, subject });
+  }
 
   return {
     event,

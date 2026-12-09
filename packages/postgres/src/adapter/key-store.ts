@@ -89,17 +89,16 @@ export function sqlKeyStore(
       ...request.subjects.map((subject) => ({ scope: 'subject' as const, subject })),
       ...request.tenant.map((scope) => ({ scope, subject: null })),
     ];
-    let found =
-      wanted.length === 0 && entry === null
-        ? []
-        : await exec.query(KEYS(n, 'for_entry', { wanted: '$4' }), [
-            tenantId,
-            kek.id,
-            JSON.stringify(
-              entry === null ? [] : [{ ...entry.row, event_id: request.entryId ?? null }],
-            ),
-            JSON.stringify(wanted),
-          ]);
+    let found: Row[] = [];
+
+    if (wanted.length > 0 || entry !== null) {
+      found = await exec.query(KEYS(n, 'for_entry', { wanted: '$4' }), [
+        tenantId,
+        kek.id,
+        JSON.stringify(entry === null ? [] : [{ ...entry.row, event_id: request.entryId ?? null }]),
+        JSON.stringify(wanted),
+      ]);
+    }
 
     const missing = wanted.filter((want) => !found.some((row) => matches(row, want)));
 

@@ -239,26 +239,30 @@ function toLink(header: Header, line: LinkLine): ChainLink | null {
     return null;
   }
 
-  return {
+  const link: ChainLink = {
     sequence: line.sequence,
     eventId: line.eventId,
     prevHash: line.prevHash,
     hash: line.hash,
     sealedAt: line.sealedAt,
-    entry:
-      line.entry === null || body === null
-        ? null
-        : {
-            tenantId: header.tenantId,
-            id: line.eventId,
-            format: 1,
-            body,
-            bodyHash: line.entry.bodyHash,
-            // Bundles carry no search columns: the walk does not compare them.
-            index: undefined as never,
-            recordedAt: line.entry.recordedAt,
-            seal: null,
-          },
+    entry: null,
+  };
+
+  if (line.entry === null || body === null) return link;
+
+  return {
+    ...link,
+    entry: {
+      tenantId: header.tenantId,
+      id: line.eventId,
+      format: 1,
+      body,
+      bodyHash: line.entry.bodyHash,
+      // Bundles carry no search columns: the walk does not compare them.
+      index: undefined as never,
+      recordedAt: line.entry.recordedAt,
+      seal: null,
+    },
   };
 }
 
@@ -283,10 +287,14 @@ async function trustedKeys(
 ): Promise<Map<string, VerifyingKey> | null> {
   if (given === undefined) return null;
 
-  const entries: [string, string | JsonWebKey][] =
-    'keys' in given && Array.isArray(given.keys)
-      ? (given as Jwks).keys.map((jwk) => [jwk.kid, jwk])
-      : Object.entries(given as Record<string, string | JsonWebKey>);
+  let entries: [string, string | JsonWebKey][];
+
+  if ('keys' in given && Array.isArray(given.keys)) {
+    entries = (given as Jwks).keys.map((jwk) => [jwk.kid, jwk]);
+  } else {
+    entries = Object.entries(given as Record<string, string | JsonWebKey>);
+  }
+
   const keys = new Map<string, VerifyingKey>();
 
   for (const entry of entries) keys.set(entry[0], await importVerifyingKey(entry[0], entry[1]));
@@ -330,16 +338,22 @@ function parseLine(text: string): BundleLine | null {
 
   switch (line.type) {
     case 'auditeur.bundle':
-      return typeof line.tenantId === 'string' &&
+      if (
+        typeof line.tenantId === 'string' &&
         Number.isSafeInteger(line.from) &&
         Number.isSafeInteger(line.to)
-        ? line
-        : null;
+      ) {
+        return line;
+      }
+
+      return null;
 
     case 'key':
-      return typeof line.jwk === 'object' && line.jwk !== null && typeof line.jwk.kid === 'string'
-        ? line
-        : null;
+      if (typeof line.jwk === 'object' && line.jwk !== null && typeof line.jwk.kid === 'string') {
+        return line;
+      }
+
+      return null;
 
     case 'link':
       return validLink(line) ? line : null;

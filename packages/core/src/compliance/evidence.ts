@@ -180,20 +180,18 @@ export async function collectEvidence(run: EvidenceRun): Promise<Evidence> {
       read.tenantId,
       await resolveEmails(deps.db, keyStore, question),
     );
-    const page =
-      sample === 0
-        ? { entries: [] }
-        : await readPage(deps, question, {
-            limit: sample,
-            ...(options.locale === undefined ? {} : { locale: options.locale }),
-          });
+    let entries: EvidenceResult['entries'] = [];
 
-    results.push({
-      question: evidence.question,
-      filter: formatFilter(filter),
-      count,
-      entries: page.entries,
-    });
+    if (sample !== 0) {
+      const page = await readPage(deps, question, {
+        limit: sample,
+        ...(options.locale === undefined ? {} : { locale: options.locale }),
+      });
+
+      entries = page.entries;
+    }
+
+    results.push({ question: evidence.question, filter: formatFilter(filter), count, entries });
   }
 
   const checkpoint = await deps.db.latestCheckpoint(read.tenantId);

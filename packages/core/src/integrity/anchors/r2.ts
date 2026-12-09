@@ -93,14 +93,12 @@ export function r2BindingAnchor(options: R2BindingAnchorOptions): Anchor {
     fetch: (tenantId, sequence) => read(keyOf(tenantId, sequence)),
 
     async *list(tenantId) {
+      const folder = `${prefix}${tenantId}/`;
       let cursor: string | undefined;
 
       do {
-        const page = await bucket.list(
-          cursor === undefined
-            ? { prefix: `${prefix}${tenantId}/` }
-            : { prefix: `${prefix}${tenantId}/`, cursor },
-        );
+        const query = cursor === undefined ? { prefix: folder } : { prefix: folder, cursor };
+        const page = await bucket.list(query);
 
         for (const object of page.objects) {
           const checkpoint = await read(object.key);

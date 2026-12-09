@@ -137,11 +137,13 @@ function readme(evidence: Evidence, bundled: boolean): string {
 
   lines.push('', '## Where the log stops', '', ...control.limits.map((limit) => `- ${limit}`));
   lines.push('', '## Checking the entries', '');
-  lines.push(
-    bundled
-      ? '`bundle.ndjson` holds the sealed entries from the first to the last one of the period, up to the next signed checkpoint, so it may hold a few entries from outside the period. Check it with `npx auditeur verify --bundle bundle.ndjson --keys keys.json`, using the public keys the organisation publishes.'
-      : 'No entry of the period is sealed yet, so there is no bundle.',
-  );
+  if (bundled) {
+    lines.push(
+      '`bundle.ndjson` holds the sealed entries from the first to the last one of the period, up to the next signed checkpoint, so it may hold a few entries from outside the period. Check it with `npx auditeur verify --bundle bundle.ndjson --keys keys.json`, using the public keys the organisation publishes.',
+    );
+  } else {
+    lines.push('No entry of the period is sealed yet, so there is no bundle.');
+  }
 
   if (evidence.checkpoint !== null) {
     lines.push(

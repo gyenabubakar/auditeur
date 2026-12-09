@@ -168,9 +168,12 @@ async function walkChain(run: Run, purged: PurgedSequences): Promise<ChainWalker
     const more = page.length >= PAGE && inRange.length === page.length;
 
     // The next page is read while this one is checked.
-    reading = more
-      ? db.chain(tenantId, { fromSequence: page.at(-1)!.sequence + 1, limit: PAGE })
-      : null;
+    if (more) {
+      reading = db.chain(tenantId, { fromSequence: page.at(-1)!.sequence + 1, limit: PAGE });
+    } else {
+      reading = null;
+    }
+
     await walker.walkAll(inRange, true);
   }
 

@@ -11,6 +11,7 @@ import {
   AuthUserCreated,
   AuthUserDeleted,
 } from '~/catalog/auth.ts';
+import type { ActorInput } from '~/events/inputs.ts';
 import { loginFailedInput, loginMethodOf, loginSucceededInput } from './helpers.ts';
 import {
   bodyOf,
@@ -185,9 +186,9 @@ export function coreDatabaseHooks(write: Write, onUpdate: (update: UserUpdate) =
           const affectedUser = userRef(user);
           const path = ctx?.path ?? '';
           const byAdmin = path.startsWith('/admin/');
-          const actor = byAdmin
-            ? await sessionActor(ctx)
-            : { type: 'user' as const, user: affectedUser };
+          let actor: ActorInput | null = { type: 'user', user: affectedUser };
+
+          if (byAdmin) actor = await sessionActor(ctx);
 
           await write(ctx, AuthUserCreated, {
             ...(actor === null ? {} : { actor }),
@@ -213,13 +214,12 @@ export function coreDatabaseHooks(write: Write, onUpdate: (update: UserUpdate) =
           // `undefined` when the change is made outside a request.
           const ctx = context ?? null;
 
-          const patches =
-            ctx === null
-              ? undefined
-              : (requestState(ctx).get('patches') as Record<string, unknown>[] | undefined);
+          if (ctx === null) return;
+
+          const patches = requestState(ctx).get('patches') as Record<string, unknown>[] | undefined;
           const patch = patches?.shift();
 
-          if (patch === undefined || ctx === null) return;
+          if (patch === undefined) return;
 
           const before = beforeOf(ctx, user.id);
 

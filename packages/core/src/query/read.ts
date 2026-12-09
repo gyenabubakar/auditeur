@@ -286,12 +286,13 @@ function describe(
 }
 
 function encodeCursor(entry: StoredEntry, order: 'newest' | 'sequence'): string {
-  const position =
-    order === 'sequence'
-      ? { s: entry.seal!.sequence }
-      : { t: entry.index.occurredAt ?? entry.recordedAt, i: entry.id };
+  return toBase64Url(utf8(JSON.stringify(positionOf(entry, order))));
+}
 
-  return toBase64Url(utf8(JSON.stringify(position)));
+function positionOf(entry: StoredEntry, order: 'newest' | 'sequence'): object {
+  if (order === 'sequence') return { s: entry.seal!.sequence };
+
+  return { t: entry.index.occurredAt ?? entry.recordedAt, i: entry.id };
 }
 
 function decodeCursor(cursor: string | null, order: 'newest' | 'sequence'): QueryCursor | null {

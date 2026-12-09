@@ -67,10 +67,7 @@ export function writer<Tx>(options: AuditeurPluginOptions<Tx>): Write {
     const actor = entry.actor ?? (await sessionActor(ctx)) ?? BETTER_AUTH_ACTOR;
     const organizationId = entry.organizationId ?? null;
     const user = entry.affectedUser ?? personOf(actor);
-    const tenantId =
-      typeof options.tenantId === 'string'
-        ? options.tenantId
-        : await options.tenantId({ user, organizationId, ctx });
+    const tenantId = await tenantOf(options.tenantId, { user, organizationId, ctx });
     const input = defined({
       tenantId,
       actor,
@@ -89,6 +86,15 @@ export function writer<Tx>(options: AuditeurPluginOptions<Tx>): Write {
       );
     }
   };
+}
+
+async function tenantOf(
+  tenantId: AuditeurPluginOptions<unknown>['tenantId'],
+  request: TenantRequest,
+): Promise<string> {
+  if (typeof tenantId === 'string') return tenantId;
+
+  return tenantId(request);
 }
 
 export function userRef(user: UserLike): UserRef {

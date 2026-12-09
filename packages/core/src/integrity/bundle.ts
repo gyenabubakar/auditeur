@@ -126,21 +126,25 @@ async function rangeOf(
 }
 
 function linkLine(link: ChainLink): BundleLine {
-  return {
+  const result: Extract<BundleLine, { type: 'link' }> = {
     type: 'link',
     sequence: link.sequence,
     eventId: link.eventId,
     prevHash: link.prevHash,
     hash: link.hash,
     sealedAt: link.sealedAt,
-    entry:
-      link.entry === null
-        ? null
-        : {
-            recordedAt: link.entry.recordedAt,
-            bodyHash: link.entry.bodyHash,
-            body: toBase64Url(link.entry.body),
-          },
+    entry: null,
+  };
+
+  if (link.entry === null) return result;
+
+  return {
+    ...result,
+    entry: {
+      recordedAt: link.entry.recordedAt,
+      bodyHash: link.entry.bodyHash,
+      body: toBase64Url(link.entry.body),
+    },
   };
 }
 

@@ -143,9 +143,9 @@ async function generate(options: GenerateOptions, io: Io): Promise<number> {
       const id = `auditeur-${String(migration.version).padStart(4, '0')}-${migration.name}`;
       const extras = migration.extras(names, { partition });
 
-      return drizzle
-        ? { name: `${id}-triggers.sql`, sql: extras }
-        : { name: `${id}.sql`, sql: `${migration.tables(names, { partition })}\n${extras}` };
+      if (drizzle) return { name: `${id}-triggers.sql`, sql: extras };
+
+      return { name: `${id}.sql`, sql: `${migration.tables(names, { partition })}\n${extras}` };
     },
   );
 
@@ -214,11 +214,11 @@ async function migrateCommand(options: MigrateOptions, db: Connection, io: Io): 
     partition: options.partition ?? null,
   });
 
-  io.out(
-    result.from === result.to
-      ? `Already at schema version ${result.to}.\n`
-      : `Migrated from schema version ${result.from} to ${result.to}.\n`,
-  );
+  if (result.from === result.to) {
+    io.out(`Already at schema version ${result.to}.\n`);
+  } else {
+    io.out(`Migrated from schema version ${result.from} to ${result.to}.\n`);
+  }
 
   return 0;
 }
@@ -243,10 +243,14 @@ interface Sealing {
 /** Seals every pending tenant once. A tenant that fails is reported, and the rest go on. */
 async function sealPass(s: Sealing): Promise<SealPass> {
   const { adapter, options, io } = s;
-  const tenants =
-    options.tenant === undefined
-      ? await adapter.pendingTenants({ limit: options.limit })
-      : [options.tenant];
+  let tenants: string[];
+
+  if (options.tenant === undefined) {
+    tenants = await adapter.pendingTenants({ limit: options.limit });
+  } else {
+    tenants = [options.tenant];
+  }
+
   const pass: SealPass = {
     sealed: 0,
     signed: 0,
@@ -274,10 +278,13 @@ async function sealPass(s: Sealing): Promise<SealPass> {
 
 /** Signs a checkpoint for each tenant that is due one. */
 async function signPass(s: Sealing, signer: Signer, pass: SealPass): Promise<void> {
-  const due =
-    s.options.tenant === undefined
-      ? await s.adapter.checkpointsDue({ ...signer.policy, limit: s.options.limit })
-      : [s.options.tenant];
+  let due: string[];
+
+  if (s.options.tenant === undefined) {
+    due = await s.adapter.checkpointsDue({ ...signer.policy, limit: s.options.limit });
+  } else {
+    due = [s.options.tenant];
+  }
 
   for (const tenantId of due) {
     try {

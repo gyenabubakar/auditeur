@@ -49,9 +49,9 @@ export class Where {
    * the value and the time in order); `column = any(values)` for several.
    */
   equals(column: string, values: readonly string[], operator = '='): string {
-    return values.length === 1
-      ? `${column} ${operator} ${this.param(values[0])}`
-      : `${column} ${operator} any(${this.list(values)})`;
+    if (values.length === 1) return `${column} ${operator} ${this.param(values[0])}`;
+
+    return `${column} ${operator} any(${this.list(values)})`;
   }
 
   /** One of the values, or nothing can match when the list is empty. */
@@ -132,11 +132,11 @@ export function filterOn(where: Where, filter: ResolvedFilter): void {
 
   if (filter.action !== undefined) actionsOn(where, filter.action);
 
-  if (filter.target !== undefined) {
+  if (filter.target?.length === 0) {
+    where.add('false');
+  } else if (filter.target !== undefined) {
     where.add(
-      filter.target.length === 0
-        ? 'false'
-        : `(${where.equals('e.target_type', filter.target)} or ${where.equals('e.target_id', filter.target)})`,
+      `(${where.equals('e.target_type', filter.target)} or ${where.equals('e.target_id', filter.target)})`,
     );
   }
 

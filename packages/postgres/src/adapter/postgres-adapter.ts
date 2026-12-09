@@ -80,6 +80,17 @@ export function postgresAdapter<Tx>(
     return driver.transaction((exec) => fn(ctx(exec)));
   }
 
+  function watching(): Pick<PostgresAdapter<Tx>, 'watchMutations'> {
+    if (driver.watchMutations === undefined) return {};
+
+    return {
+      watchMutations(watch: MutationWatch) {
+        watcher = mutationWatcher(watch);
+        driver.watchMutations!(watcher);
+      },
+    };
+  }
+
   return {
     names: n,
     capabilities: { transactions: 'interactive', sealing: 'both', maxBatch: null },
@@ -191,14 +202,7 @@ export function postgresAdapter<Tx>(
     deleteIntake: async (keys) => delivery.deleteIntake(await checkedPool(), keys),
     insertForwarded: (rows) => inTransaction((c) => insertForwarded(c, rows)),
 
-    ...(driver.watchMutations === undefined
-      ? {}
-      : {
-          watchMutations(watch: MutationWatch) {
-            watcher = mutationWatcher(watch);
-            driver.watchMutations!(watcher);
-          },
-        }),
+    ...watching(),
 
     expectEveryMutationAudited() {
       if (watcher === undefined) {

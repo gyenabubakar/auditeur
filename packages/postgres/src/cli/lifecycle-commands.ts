@@ -29,6 +29,9 @@ function instanceFor(options: LifecycleOptions, db: Connection, io: Io): Auditeu
 
   const privateKey = io.env.AUDITEUR_SIGNING_KEY;
   const keyId = io.env.AUDITEUR_SIGNING_KEY_ID;
+  const signs =
+    privateKey !== undefined && privateKey !== '' && keyId !== undefined && keyId !== '';
+  const kekId = io.env.AUDITEUR_KEK_ID;
   const retention = retentionOf(options);
 
   return auditeur({
@@ -38,13 +41,8 @@ function instanceFor(options: LifecycleOptions, db: Connection, io: Io): Auditeu
     ),
     events: [],
     // The app's KEK id, if it set one: keys wrapped under it are refused under any other id.
-    keys:
-      io.env.AUDITEUR_KEK_ID === undefined || io.env.AUDITEUR_KEK_ID === ''
-        ? { kek }
-        : { kek, kekId: io.env.AUDITEUR_KEK_ID },
-    ...(privateKey === undefined || privateKey === '' || keyId === undefined || keyId === ''
-      ? {}
-      : { signing: { current: { keyId, privateKey } } }),
+    keys: kekId === undefined || kekId === '' ? { kek } : { kek, kekId },
+    ...(signs ? { signing: { current: { keyId, privateKey } } } : {}),
     ...(retention === undefined ? {} : { retention }),
   });
 }
@@ -138,11 +136,13 @@ export async function runLifecycle(
         const report = await audit.purge({ dryRun: options.dryRun === true });
 
         for (const tier of report.tiers) {
-          io.out(
-            report.dryRun
-              ? `${tier.tier}: ${tier.count} past retention (before ${tier.before})\n`
-              : `${tier.tier}: deleted ${tier.deleted} (before ${tier.before})${tier.purgeId === null ? '' : `, record ${tier.purgeId}`}\n`,
-          );
+          if (report.dryRun) {
+            io.out(`${tier.tier}: ${tier.count} past retention (before ${tier.before})\n`);
+          } else {
+            io.out(
+              `${tier.tier}: deleted ${tier.deleted} (before ${tier.before})${tier.purgeId === null ? '' : `, record ${tier.purgeId}`}\n`,
+            );
+          }
         }
 
         if (report.cleanedUp > 0) io.out(`Cleaned up after ${report.cleanedUp} purges.\n`);

@@ -57,10 +57,13 @@ export async function seal(deps: SealDeps, runOptions: SealRunOptions = {}): Pro
   const { signer } = await deps.keyring();
 
   if (signer !== null) {
-    const due =
-      runOptions.tenantId === undefined
-        ? await db.checkpointsDue({ ...deps.policy, limit })
-        : [runOptions.tenantId];
+    let due: string[];
+
+    if (runOptions.tenantId === undefined) {
+      due = await db.checkpointsDue({ ...deps.policy, limit });
+    } else {
+      due = [runOptions.tenantId];
+    }
 
     for (const tenantId of due) {
       try {

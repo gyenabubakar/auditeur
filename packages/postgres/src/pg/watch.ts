@@ -73,9 +73,10 @@ function watchClient(client: PoolClient, watched: Watched): void {
       }
     } catch (error) {
       // A refused commit rolls back instead, so the transaction ends and nothing commits.
-      const done = ended
-        ? (query('rollback') as Promise<unknown>).catch(() => {})
-        : Promise.resolve();
+      let done: Promise<unknown> = Promise.resolve();
+
+      if (ended) done = (query('rollback') as Promise<unknown>).catch(() => {});
+
       const callback = args.at(-1);
 
       if (typeof callback === 'function') {

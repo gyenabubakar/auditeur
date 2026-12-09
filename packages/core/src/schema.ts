@@ -53,11 +53,12 @@ export function hidePrivateIssues(
     const path = issueKeys(issue);
     const keys = path.map(String);
     const covered = marked.some((prefix) => startsWith(keys, prefix) || startsWith(prefix, keys));
-    const message = covered
-      ? 'is not valid (the value is private, so it is not shown)'
-      : issue.message;
 
-    return { message, path };
+    if (covered) {
+      return { message: 'is not valid (the value is private, so it is not shown)', path };
+    }
+
+    return { message: issue.message, path };
   });
 }
 

@@ -114,17 +114,18 @@ export function createWriter<Tx>(deps: WriterDeps<Tx>): Writer<Tx> {
     let results: InsertResult[];
 
     try {
-      results =
-        remote === undefined
-          ? await database.insert(
-              tx as Tx | null,
-              built.map((item) => item.row),
-              { seal: sealing === 'inline' },
-            )
-          : await database.insertIntake!(
-              tx as Tx | null,
-              built.map((item) => item.row),
-            );
+      if (remote === undefined) {
+        results = await database.insert(
+          tx as Tx | null,
+          built.map((item) => item.row),
+          { seal: sealing === 'inline' },
+        );
+      } else {
+        results = await database.insertIntake!(
+          tx as Tx | null,
+          built.map((item) => item.row),
+        );
+      }
     } catch (error) {
       // The adapter's own errors, such as a config error about its tables, pass through.
       if (error instanceof AuditError) throw error;
@@ -135,16 +136,16 @@ export function createWriter<Tx>(deps: WriterDeps<Tx>): Writer<Tx> {
     }
 
     return Promise.all(
-      results.map((result, index) =>
-        result.inserted
-          ? {
-              ...built[index]!.entry,
-              occurredAt: built[index]!.entry.occurredAt ?? result.entry.recordedAt,
-              recordedAt: result.entry.recordedAt,
-              seal: result.entry.seal,
-            }
-          : decodeEntry(result.entry, store, { tx: keyTx }),
-      ),
+      results.map((result, index) => {
+        if (!result.inserted) return decodeEntry(result.entry, store, { tx: keyTx });
+
+        return {
+          ...built[index]!.entry,
+          occurredAt: built[index]!.entry.occurredAt ?? result.entry.recordedAt,
+          recordedAt: result.entry.recordedAt,
+          seal: result.entry.seal,
+        };
+      }),
     );
   }
 

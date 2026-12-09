@@ -21,17 +21,18 @@ const Renamed = defineEvent('workspace.renamed', {
   changes: z.object({ title: z.string() }),
   upcast: {
     // Version 1 called the field `name`.
-    1: (old) => ({
-      ...old,
-      changes:
-        old.changes === null
-          ? null
-          : {
-              fields: old.changes.fields.map((field) => (field === 'name' ? 'title' : field)),
-              before: { title: old.changes.before?.name ?? null },
-              after: { title: old.changes.after?.name ?? null },
-            },
-    }),
+    1: (old) => {
+      if (old.changes === null) return { ...old, changes: null };
+
+      return {
+        ...old,
+        changes: {
+          fields: old.changes.fields.map((field) => (field === 'name' ? 'title' : field)),
+          before: { title: old.changes.before?.name ?? null },
+          after: { title: old.changes.after?.name ?? null },
+        },
+      };
+    },
   },
   describe: {
     en: (e) => d`${e.actor} renamed the workspace to ${e.changes?.after?.title}`,
@@ -131,10 +132,17 @@ describe('audit.query()', () => {
 
   it('masks what authorize says to, refuses what it denies, and keeps readers in their tenant', async () => {
     const t = setup({
-      authorize: ({ reader }) =>
-        reader?.actor !== undefined && 'user' in reader.actor && reader.actor.user.id === 'usr_zoe'
-          ? { allow: true, pii: 'mask' }
-          : { allow: false },
+      authorize: ({ reader }) => {
+        if (
+          reader?.actor !== undefined &&
+          'user' in reader.actor &&
+          reader.actor.user.id === 'usr_zoe'
+        ) {
+          return { allow: true, pii: 'mask' };
+        }
+
+        return { allow: false };
+      },
     });
 
     await t.roleChange('usr_ada', 'ada@example.com');

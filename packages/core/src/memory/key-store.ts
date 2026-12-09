@@ -124,14 +124,13 @@ export function memoryKeyStore(kek: KeyEncryptionKey): MemoryKeyStore {
           async (scope) => [scope, await getOrCreate(tx, { tenantId, scope, owner: '' })] as const,
         ),
       );
+      let entry: KeySet['entry'] = null;
 
-      return {
-        subjects: new Map(subjects),
-        tenant: new Map(tenant),
-        entry: request.entry
-          ? await create(tx, { tenantId, scope: 'entry', owner: request.entryId ?? '' })
-          : null,
-      };
+      if (request.entry) {
+        entry = await create(tx, { tenantId, scope: 'entry', owner: request.entryId ?? '' });
+      }
+
+      return { subjects: new Map(subjects), tenant: new Map(tenant), entry };
     },
 
     getKey(tenantId, kid) {

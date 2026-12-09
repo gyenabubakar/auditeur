@@ -59,6 +59,7 @@ export default defineConfig({
         /^node:/,
         'vitest',
         '@standard-schema/spec',
+        'aws4fetch',
         'commander',
         'valibot',
         /^better-auth(\/|$)/,

@@ -160,33 +160,36 @@ function fakeS3(options: { bucketLock?: boolean } = {}) {
     if (key === '') {
       const prefix = url.searchParams.get('prefix') ?? '';
       const keys = [...objects.keys()].filter((candidate) => candidate.startsWith(prefix)).sort();
-      const xml = url.searchParams.has('versions')
-        ? keys
-            .flatMap((found) =>
-              objects
-                .get(found)!
-                .map(
-                  (item, index) =>
-                    `<Version><Key>${found}</Key><VersionId>${item.versionId}</VersionId><LastModified>2026-03-01T00:00:0${index}.000Z</LastModified></Version>`,
-                ),
-            )
-            .join('')
-        : keys.map((found) => `<Contents><Key>${found}</Key></Contents>`).join('');
+      const xml = listXml(objects, keys, url.searchParams.has('versions'));
 
       return new Response(`<Result><IsTruncated>false</IsTruncated>${xml}</Result>`);
     }
 
     const versions = objects.get(key);
     const wanted = url.searchParams.get('versionId');
-    const item =
-      wanted === null
-        ? versions?.at(-1)
-        : versions?.find((candidate) => candidate.versionId === wanted);
+    let item = versions?.at(-1);
+
+    if (wanted !== null) item = versions?.find((candidate) => candidate.versionId === wanted);
 
     return item === undefined ? new Response(null, { status: 404 }) : new Response(item.body);
   }
 
   return { fetch: fake, objects };
+}
+
+function listXml(objects: Map<string, FakeObject[]>, keys: string[], versions: boolean): string {
+  if (!versions) return keys.map((found) => `<Contents><Key>${found}</Key></Contents>`).join('');
+
+  return keys
+    .flatMap((found) =>
+      objects
+        .get(found)!
+        .map(
+          (item, index) =>
+            `<Version><Key>${found}</Key><VersionId>${item.versionId}</VersionId><LastModified>2026-03-01T00:00:0${index}.000Z</LastModified></Version>`,
+        ),
+    )
+    .join('');
 }
 
 const FAKE_CREDENTIALS = { accessKeyId: 'AKID', secretAccessKey: 'secret', region: 'us-east-1' };

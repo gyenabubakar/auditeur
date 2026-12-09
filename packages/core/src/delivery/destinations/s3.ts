@@ -59,10 +59,12 @@ export function s3(options: S3Options): StorableDestination {
       `${pad(batch.fromSequence)}-${pad(batch.toSequence)}.ndjson`,
     ].join('/');
     const path = `/${key.split('/').map(s3Encode).join('/')}`;
-    const base =
-      options.endpoint === undefined
-        ? `https://${bucket}.s3.${region}.amazonaws.com${path}`
-        : `${options.endpoint.replace(/\/$/, '')}/${s3Encode(bucket)}${path}`;
+    let base = `https://${bucket}.s3.${region}.amazonaws.com${path}`;
+
+    if (options.endpoint !== undefined) {
+      base = `${options.endpoint.replace(/\/$/, '')}/${s3Encode(bucket)}${path}`;
+    }
+
     const url = new URL(base);
 
     const body = utf8(batch.entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''));

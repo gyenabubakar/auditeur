@@ -241,10 +241,12 @@ export async function placeHold(deps: LifecycleDeps, options: HoldOptions): Prom
   const tenantId = tenantOf(deps, options.tenantId);
   const reason = text(options.reason, 'reason');
   const subjectId = options.subjectId === undefined ? null : text(options.subjectId, 'subjectId');
-  const filter =
-    options.filter === undefined
-      ? null
-      : await holdFilter(deps, { tenantId, filter: normalizeFilter(options.filter) });
+  let filter: FilterAst | null = null;
+
+  if (options.filter !== undefined) {
+    filter = await holdFilter(deps, { tenantId, filter: normalizeFilter(options.filter) });
+  }
+
   const holdId = `hold_${ulid()}`;
 
   const recorded = await deps.record(
@@ -418,10 +420,11 @@ export async function purge(deps: LifecycleDeps, options: PurgeOptions = {}): Pr
     report.purgeId = record.purgeId;
   }
 
-  const cleanedUp =
-    dryRun || options.cleanUp === false
-      ? 0
-      : await deps.db.cleanUpPurges({ tenantId, batch: CLEANUP_BATCH });
+  let cleanedUp = 0;
+
+  if (!dryRun && options.cleanUp !== false) {
+    cleanedUp = await deps.db.cleanUpPurges({ tenantId, batch: CLEANUP_BATCH });
+  }
 
   return { tenantId, dryRun, tiers, cleanedUp };
 }

@@ -2,6 +2,7 @@ import { InvalidArgumentError } from 'commander';
 import type { Command } from 'commander';
 import { AuditConfigError } from '~/errors.ts';
 import type { Auditeur } from '~/auditeur-types.ts';
+import type { Coverage, CoverageOptions } from '~/compliance/coverage.ts';
 import type { CliIo, CommandOptions } from './run.ts';
 
 /** The exit code a command sets, when it is not 0. */
@@ -31,27 +32,27 @@ export function complianceCommands(cli: Command, io: CliIo, exit: Exit): void {
         throw new AuditConfigError('--tenant reads entries: pass --by too, to name who reads');
       }
 
-      const request = {
-        days: options.days as number,
-        ...(options.rare === undefined
-          ? {}
-          : {
-              rare: String(options.rare)
-                .split(',')
-                .map((action) => action.trim()),
-            }),
-      };
+      const request: CoverageOptions = { days: options.days as number };
 
-      const report =
-        options.tenant === undefined
-          ? await audit.coverage(request)
-          : await audit.context.run(
-              {
-                tenantId: String(options.tenant),
-                actor: { type: 'system', name: String(options.by) },
-              },
-              () => audit.coverage({ ...request, tenantId: String(options.tenant) }),
-            );
+      if (options.rare !== undefined) {
+        request.rare = String(options.rare)
+          .split(',')
+          .map((action) => action.trim());
+      }
+
+      let report: Coverage;
+
+      if (options.tenant === undefined) {
+        report = await audit.coverage(request);
+      } else {
+        report = await audit.context.run(
+          {
+            tenantId: String(options.tenant),
+            actor: { type: 'system', name: String(options.by) },
+          },
+          () => audit.coverage({ ...request, tenantId: String(options.tenant) }),
+        );
+      }
 
       if (options.json === true) {
         io.out(`${JSON.stringify(report, null, 2)}\n`);

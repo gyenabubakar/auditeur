@@ -114,6 +114,7 @@
     "auditeur/padding-after-guard-clause": "error",
     "auditeur/padding-after-object-literal-declaration": "error",
     "auditeur/padding-before-final-return": ["error", { "minStatements": 5 }],
+    "auditeur/single-line-ternary": "error",
     "auditeur/switch-case-padding": ["error", { "minCases": 3 }]
   },
   "overrides": [

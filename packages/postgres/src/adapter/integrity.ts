@@ -39,19 +39,20 @@ export async function chain(
       sealedAt: row.sealed_at!,
     };
 
-    const entry: StoredEntry | null =
-      row.id === null || row.id === undefined
-        ? null
-        : {
-            tenantId,
-            id: row.id,
-            format: Number(row.format),
-            body: fromBase64(row.body!),
-            bodyHash: row.body_hash!,
-            index: JSON.parse(row.index!) as StoredEntry['index'],
-            recordedAt: row.recorded_at!,
-            seal,
-          };
+    let entry: StoredEntry | null = null;
+
+    if (row.id !== null && row.id !== undefined) {
+      entry = {
+        tenantId,
+        id: row.id,
+        format: Number(row.format),
+        body: fromBase64(row.body!),
+        bodyHash: row.body_hash!,
+        index: JSON.parse(row.index!) as StoredEntry['index'],
+        recordedAt: row.recorded_at!,
+        seal,
+      };
+    }
 
     return { ...seal, eventId: row.event_id!, entry };
   });

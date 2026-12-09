@@ -304,9 +304,8 @@ export async function purge(inTx: InTransaction, request: PurgeRequest): Promise
     await lock(ctx, tenantId);
 
     // A hold placed in between may cover these rows: leave them for the next run.
-    const partitions = (await holdsUnchanged(ctx, tenantId, request.holdIds))
-      ? first.partitions
-      : [];
+    const unchanged = await holdsUnchanged(ctx, tenantId, request.holdIds);
+    const partitions = unchanged ? first.partitions : [];
     const [row] = await ctx.exec.query(LIFECYCLE(ctx.n, 'drop_purged'), [
       tenantId,
       purgeId,
@@ -407,13 +406,13 @@ export async function certificate(
 ): Promise<ErasureCertificate | null> {
   const [row] = await ctx.exec.query(LIFECYCLE(ctx.n, 'certificate'), [tenantId, eventId]);
 
-  return row === undefined
-    ? null
-    : {
-        tenantId: row.tenant_id!,
-        eventId: row.event_id!,
-        payload: row.payload!,
-        keyId: row.key_id!,
-        signature: base64ToBase64Url(row.signature!),
-      };
+  if (row === undefined) return null;
+
+  return {
+    tenantId: row.tenant_id!,
+    eventId: row.event_id!,
+    payload: row.payload!,
+    keyId: row.key_id!,
+    signature: base64ToBase64Url(row.signature!),
+  };
 }
