@@ -28,6 +28,13 @@ export const AuditLogStreamDeleted = defineInternalEvent('audit_log.stream_delet
   metadata: ANY_METADATA,
 });
 
+/** Someone sent a stream a sample entry, to check its settings. The metadata says if it worked. */
+export const AuditLogStreamTested = defineInternalEvent('audit_log.stream_tested', {
+  standalone: true,
+  target: 'audit_stream',
+  metadata: ANY_METADATA,
+});
+
 /** A stream failed too many times in a row: it keeps retrying, more slowly. */
 export const AuditLogStreamFailing = defineInternalEvent('audit_log.stream_failing', {
   standalone: true,
@@ -49,6 +56,7 @@ export const DELIVERY_EVENTS = [
   AuditLogStreamCreated,
   AuditLogStreamUpdated,
   AuditLogStreamDeleted,
+  AuditLogStreamTested,
   AuditLogStreamFailing,
   AuditLogCoalesced,
 ];

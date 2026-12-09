@@ -63,15 +63,24 @@ const KEYS = {
   sealed: 'sealed',
 } as const satisfies Record<string, keyof FilterAst>;
 
-type StringKey = keyof typeof KEYS;
+/** A key as written in a filter string, such as `actor_type`. */
+export type StringKey = keyof typeof KEYS;
 
 const STRING_KEY_OF = Object.fromEntries(
   Object.entries(KEYS).map((entry) => [entry[1], entry[0]]),
 ) as Record<keyof FilterAst, StringKey>;
 
-const VALID_KEYS = Object.keys(KEYS)
-  .map((key) => `${key}:`)
-  .join(', ');
+/** The keys a filter string can use, without the colon, for autocomplete. */
+export const FILTER_KEYS = Object.keys(KEYS) as readonly StringKey[];
+
+/** The only values the keys with a fixed set of values accept, for autocomplete. */
+export const FILTER_VALUES: Readonly<Partial<Record<StringKey, readonly string[]>>> = {
+  actor_type: ACTOR_TYPES,
+  outcome: OUTCOMES,
+  sealed: ['true', 'false'],
+};
+
+const VALID_KEYS = FILTER_KEYS.map((key) => `${key}:`).join(', ');
 
 /**
  * Parses a filter such as `action:member.* outcome:denied created:2026-03`. There is no free

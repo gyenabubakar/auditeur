@@ -20,6 +20,8 @@ reach it.
 
 - `d` keeps each value as a part (`actor`, `user`, `target`, `value`, `redacted`, `text`), so a
   UI can render the actor as a link. `toText(description)` gives plain text.
+- A `value` part is always JSON: a `Date` becomes its ISO string, a `bigint` a string, and
+  `undefined` `null`. So a description goes into an export or to a browser as it is.
 - It is made from what the reader may see: a masked value shows as "hidden", and a person whose
   data was erased as "erased user".
 - `secret()` fields are not in its input. Using one does not compile.
@@ -60,6 +62,31 @@ for await (const chunk of audit.export({ filter: 'created:2026-03', format: 'csv
 comment lines (the filter, the time, who exported it), has stable column names, and a
 `description` column. A value a spreadsheet would run as a formula starts with `'`. Exports pass
 through `authorize` like queries, and each one writes an `audit_log.exported` entry.
+
+For a `Response` body, `exportStream()` gives the same lines as UTF-8 bytes. A stream is read
+after the request handler returns, when an async context is gone, so take the reader from
+`bind()`:
+
+```ts
+export async function POST({ request, locals }) {
+  // Check it first with ExportInput from auditeur/schemas: see browser.md.
+  const input = await request.json();
+  const stream = await audit
+    .bind({ tenantId: locals.orgId, actor: locals.actor })
+    .exportStream({ ...input, tenantId: locals.orgId });
+
+  return new Response(stream, { headers: { 'content-type': 'text/csv' } });
+}
+```
+
+`exportStream()` runs `authorize` and checks the tenant and the filter before it resolves. A
+refused export throws `AuditPermissionError` and a bad filter `AuditValidationError` there,
+before any response is sent, so the handler can answer 403 or 400.
+
+`bind(context)` returns `query`, `export` and `exportStream` as well as the write methods. Each
+read method takes its reader when it is called, from the bound context or else the current one.
+If the client goes away, the stream is cancelled: the read stops, and its `audit_log.exported`
+entry says `complete: false`, with the number of entries read.
 
 `export()` is for people to read. To prove the log was not changed, use
 [bundles](../integrity/verify.md#bundles-proof-for-someone-who-does-not-trust-you).

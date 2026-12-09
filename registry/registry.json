@@ -1,0 +1,6 @@
+{
+  "$schema": "https://shadcn-svelte.com/schema/registry.json",
+  "name": "auditeur",
+  "homepage": "https://auditeur.dev",
+  "items": []
+}

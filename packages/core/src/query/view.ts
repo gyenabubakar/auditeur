@@ -1,4 +1,4 @@
-import type { JsonObject } from '~/canonicalize.ts';
+import type { Json, JsonObject } from '~/canonicalize.ts';
 import type { Redacted } from '~/decode.ts';
 import type { ApiKeySnapshot, AuditEntry, Changes } from '~/types.ts';
 
@@ -44,7 +44,7 @@ export type DescriptionPart =
   | { kind: 'actor'; actor: ActorView }
   | { kind: 'user'; user: UserView }
   | { kind: 'target'; target: TargetView }
-  | { kind: 'value'; value: unknown }
+  | { kind: 'value'; value: Json }
   | { kind: 'redacted'; reason: Redacted['$redacted'] };
 
 export type Description = DescriptionPart[];

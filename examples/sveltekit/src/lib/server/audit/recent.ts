@@ -1,4 +1,5 @@
 import { toText } from 'auditeur';
+import type { Member } from '#lib/server/members.ts';
 import { audit } from './audit.ts';
 
 export interface RecentEntry {
@@ -11,14 +12,19 @@ export interface RecentEntry {
 }
 
 /**
- * The newest member changes, read through Auditeur: decrypted, described, and logged as an
- * `audit_log.viewed` entry (once per 10 minutes for the same reader and filter).
+ * The newest member changes and sign-ins, read through Auditeur as the signed-in member:
+ * decrypted, described, and logged as an `audit_log.viewed` entry (once per 10 minutes for the
+ * same reader and filter).
  */
-export async function recentEntries(tenantId: string): Promise<RecentEntry[]> {
-  const page = await audit.context.run(
-    { tenantId, actor: { type: 'system', name: 'members page' } },
-    () => audit.query({ filter: 'action:member.*', limit: 20 }),
-  );
+export async function recentEntries(tenantId: string, reader: Member): Promise<RecentEntry[]> {
+  const actor = {
+    type: 'user' as const,
+    user: { id: reader.id, email: reader.email, name: reader.name },
+  };
+
+  const page = await audit
+    .bind({ tenantId, actor })
+    .query({ filter: 'action:member.* action:auth.*', limit: 20 });
 
   return page.entries.map((entry) => ({
     id: entry.id,

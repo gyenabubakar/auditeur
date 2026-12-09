@@ -26,6 +26,8 @@ export default defineConfig({
         anchors: resolve(import.meta.dirname, 'src/integrity/anchors/index.ts'),
         destinations: resolve(import.meta.dirname, 'src/delivery/destinations/index.ts'),
         verify: resolve(import.meta.dirname, 'src/verify/index.ts'),
+        filter: resolve(import.meta.dirname, 'src/filter/index.ts'),
+        schemas: resolve(import.meta.dirname, 'src/schemas/index.ts'),
         cli: resolve(import.meta.dirname, 'src/cli/main.ts'),
         'cli-api': resolve(import.meta.dirname, 'src/cli/index.ts'),
         'events/auth': resolve(import.meta.dirname, 'src/catalog/auth.ts'),

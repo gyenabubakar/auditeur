@@ -1,32 +1,38 @@
-import { fail } from '@sveltejs/kit';
+import { fail, redirect } from '@sveltejs/kit';
 import { audit } from '#lib/server/audit/audit.ts';
 import { recentEntries } from '#lib/server/audit/recent.ts';
-import { changeRole, findMember, listMembers, TENANT } from '#lib/server/members.ts';
-import type { Role } from '#lib/server/members.ts';
+import { auth } from '#lib/server/auth.ts';
+import { changeRole, listMembers, TENANT } from '#lib/server/members.ts';
+import type { Member, Role } from '#lib/server/members.ts';
 import type { Actions, RequestEvent } from './$types';
 
 const ROLES: Role[] = ['viewer', 'editor', 'admin'];
 
-export async function load() {
+function signedIn(event: RequestEvent): Member {
+  if (event.locals.member === null) redirect(303, '/login');
+
+  return event.locals.member;
+}
+
+export async function load(event: RequestEvent) {
+  const me = signedIn(event);
   const [members, entries, health, verified] = await Promise.all([
     listMembers(),
-    recentEntries(TENANT),
+    recentEntries(TENANT, me),
     audit.health(),
     audit.verify({ tenantId: TENANT }),
   ]);
 
-  return { members, entries, health, verified };
+  return { me, members, entries, health, verified };
 }
 
 export const actions = {
-  async default(event: RequestEvent) {
+  changeRole: async (event) => {
+    const actor = signedIn(event);
     const form = await event.request.formData();
-    const actor = await findMember(String(form.get('actingAs')));
     const role = String(form.get('role')) as Role;
 
-    if (actor === null || !ROLES.includes(role)) {
-      return fail(400, { message: 'Pick a member and a role' });
-    }
+    if (!ROLES.includes(role)) return fail(400, { message: 'Pick a role' });
 
     const result = await changeRole({ actor, memberId: String(form.get('memberId')), role });
 
@@ -37,5 +43,10 @@ export const actions = {
     if (result === 'not_found') return fail(404, { message: 'No such member' });
 
     return { message: result === 'changed' ? 'Role changed and recorded' : 'Nothing to change' };
+  },
+  signOut: async (event) => {
+    await auth.api.signOut({ headers: event.request.headers });
+
+    redirect(303, '/login');
   },
 } satisfies Actions;

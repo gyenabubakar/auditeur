@@ -16,6 +16,7 @@ export type {
 } from './compliance/index.ts';
 export type {
   AnchorHealth,
+  AuditReader,
   AuditWriter,
   Auditeur,
   AuditeurOptions,
@@ -103,16 +104,23 @@ export {
 export {
   d,
   filter,
+  FILTER_KEYS,
+  FILTER_VALUES,
   FilterBuilder,
   formatFilter,
   isRedacted,
   normalizeFilter,
   parseFilter,
+  toDTO,
+  toDTOPage,
   toText,
 } from './query/index.ts';
 export type {
   ActorView,
+  AuditEntryDTO,
   AuditEntryView,
+  AuditPageDTO,
+  StringKey,
   Authorize,
   AuthorizeRequest,
   Description,
@@ -265,6 +273,23 @@ export type {
   TargetSnapshot,
   UserSnapshot,
 } from './types.ts';
+export { presetsOf } from './source.ts';
+export type {
+  AuditSource,
+  AuditStreamsSource,
+  Preset,
+  StreamDTO,
+  StreamTestResult,
+  StreamUpdateInput,
+} from './source.ts';
+export type {
+  CreateStreamInputValue,
+  DestinationInput,
+  ExportInputValue,
+  QueryInputValue,
+  StreamIdInputValue,
+  UpdateStreamInputValue,
+} from './schemas/index.ts';
 export { canonicalize } from './canonicalize.ts';
 export type { Json, JsonObject } from './canonicalize.ts';
 export { FORMAT_VERSION, sealHash, sha256Hex } from './seal-hash.ts';

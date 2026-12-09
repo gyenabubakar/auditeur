@@ -1,13 +1,18 @@
 # Auditeur example: SvelteKit, Drizzle and Postgres
 
-A members page. Changing a member's role writes an audit entry in the same transaction as the
-change. A member who is not an admin gets a denial entry instead. A sealer, in a process of its
+A members page behind a sign-in (better-auth, email and password). Changing a member's role
+writes an audit entry in the same transaction as the change. A member who is not an admin gets
+a denial entry instead. Sign-ins, failed sign-ins and sign-outs are logged too. A sealer, in a process of its
 own, links each entry into the tenant's hash chain and signs checkpoints. The page verifies the
 chain with the public key only: the web app never holds the private signing key.
 
 Where to look:
 
 - `src/lib/server/members.ts`: the service layer. The role change and its entry commit together.
+- `src/lib/server/auth.ts`: better-auth, with the helpers from
+  `auditeur/integrations/better-auth` writing the sign-in events. Only the three example
+  members can sign up, and each signs in as the member with the same email.
+  `src/hooks.server.ts` puts that member in `locals`.
 - `src/lib/server/audit/`: the events, the instance, and a list of recent entries.
 - `src/lib/server/db/schema.ts`: the app's tables, with Auditeur's re-exported for drizzle-kit.
 - `drizzle/`: the migrations. `*_auditeur-triggers` was written by
@@ -23,8 +28,8 @@ Where to look:
 
 ## Run it
 
-In this folder, make a `.env` and fill it in, as the comments in it show (a KEK, and a signing
-key pair from `auditeur keys generate`):
+In this folder, make a `.env` and fill it in, as the comments in it show (a better-auth secret,
+a KEK, and a signing key pair from `auditeur keys generate`):
 
 ```bash
 cp .env.example .env
@@ -36,7 +41,8 @@ Then start Postgres, the app (which applies the migrations first) and the sealer
 docker compose up --build
 ```
 
-Open http://localhost:3000. Change a role as Ada (an admin), then try one as Alan (a viewer).
+Open http://localhost:3000. Sign up as ada@example.com (an admin) and change a role. Sign out,
+sign up as alan@example.com (a viewer), and try one: it is refused, and the refusal is logged.
 
 To stop everything and delete the data:
 

@@ -22,6 +22,10 @@
       // SvelteKit reads src/env.ts itself.
       "entry": ["src/env.ts", "scripts/*.ts"],
     },
+    "registry": {
+      // shadcn-svelte writes src/lib/utils.ts, and its ui components import the helper types.
+      "entry": ["src/lib/utils.ts"],
+    },
     "packages/postgres": {
       // The build names its entries itself (dist/pg.js is src/pg/index.ts), so list them.
       "entry": [

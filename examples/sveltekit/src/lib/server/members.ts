@@ -24,8 +24,14 @@ export function listMembers(): Promise<Member[]> {
   return db.select().from(members).orderBy(members.name);
 }
 
-export async function findMember(id: string): Promise<Member | null> {
+async function findMember(id: string): Promise<Member | null> {
   const [member] = await db.select().from(members).where(eq(members.id, id));
+
+  return member ?? null;
+}
+
+export async function findMemberByEmail(email: string): Promise<Member | null> {
+  const [member] = await db.select().from(members).where(eq(members.email, email));
 
   return member ?? null;
 }

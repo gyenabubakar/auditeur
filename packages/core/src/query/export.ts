@@ -125,6 +125,23 @@ function actorId(actor: ActorView): string | null {
   }
 }
 
+/** Lines as UTF-8 bytes, read only as fast as the consumer pulls. */
+export function toStream(lines: AsyncGenerator<string>): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+
+  return new ReadableStream({
+    async pull(controller) {
+      const next = await lines.next();
+
+      if (next.done === true) controller.close();
+      else controller.enqueue(encoder.encode(next.value));
+    },
+    async cancel() {
+      await lines.return(undefined);
+    },
+  });
+}
+
 /**
  * RFC 4180 quoting. A value a spreadsheet would run as a formula (`=`, `+`, `-`, `@`) gets a
  * leading `'`, so opening an export cannot run anything.

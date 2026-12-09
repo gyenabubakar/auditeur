@@ -12,6 +12,7 @@ export {
   pauseStream,
   replayStream,
   resumeStream,
+  testStream,
   updateStream,
 } from './streams.ts';
 export type {

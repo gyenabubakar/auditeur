@@ -5,6 +5,7 @@ import { AuditPermissionError, AuditTenantError, AuditValidationError } from '~/
 import type { DatabaseAdapter, KeyStore, QueryCursor, StoredEntry } from '~/adapter.ts';
 import type { DecodePermission } from '~/decode.ts';
 import type { AuditContext, EventHandle } from '~/events/index.ts';
+import { jsonDescription } from './describe.ts';
 import { formatFilter, normalizeFilter } from './filter.ts';
 import type { FilterAst, FilterInput } from './filter.ts';
 import type { AuditEntryView, Description } from './view.ts';
@@ -267,7 +268,7 @@ function describe(
 
   if (render !== undefined) {
     try {
-      return render(view);
+      return jsonDescription(render(view));
     } catch {
       // The plain sentence below.
     }

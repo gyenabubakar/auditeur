@@ -50,6 +50,14 @@
       "types": "./dist/verify/index.d.ts",
       "import": "./dist/verify.js"
     },
+    "./filter": {
+      "types": "./dist/filter/index.d.ts",
+      "import": "./dist/filter.js"
+    },
+    "./schemas": {
+      "types": "./dist/schemas/index.d.ts",
+      "import": "./dist/schemas.js"
+    },
     "./cli": {
       "types": "./dist/cli/index.d.ts",
       "import": "./dist/cli-api.js"

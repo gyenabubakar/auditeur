@@ -2,7 +2,7 @@
 #   docker compose up --build    builds the app, migrates, and serves it at http://localhost:3000
 #   docker compose down -v       stops everything and deletes the data
 #
-# AUDITEUR_KEK comes from this folder's .env (copy .env.example).
+# The secrets and keys come from this folder's .env (copy .env.example).
 services:
   postgres:
     image: postgres:18
@@ -26,6 +26,8 @@ services:
       dockerfile: examples/sveltekit/Dockerfile
     environment:
       DATABASE_URL: postgres://example:example@postgres:5432/example
+      BETTER_AUTH_SECRET: '${BETTER_AUTH_SECRET:?Set it in .env, as .env.example shows}'
+      BETTER_AUTH_URL: http://localhost:3000
       AUDITEUR_KEK: '${AUDITEUR_KEK:?Set AUDITEUR_KEK in .env, as .env.example shows}'
       AUDITEUR_SIGNING_KEY_ID: '${AUDITEUR_SIGNING_KEY_ID:?Set it in .env, as .env.example shows}'
       AUDITEUR_SIGNING_PUBLIC_KEY: '${AUDITEUR_SIGNING_PUBLIC_KEY:?Set it in .env, as .env.example shows}'

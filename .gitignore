@@ -1,5 +1,9 @@
 node_modules
 dist
+build
+# Vitest browser mode: failure screenshots
+.vitest-attachments
+__screenshots__
 *.tsbuildinfo
 coverage
 .svelte-kit

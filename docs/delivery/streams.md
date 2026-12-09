@@ -64,6 +64,17 @@ await audit.streams.replay({ tenantId, streamId, fromSequence: 1200 }); // sends
 
 `audit.health()` lists streams that are behind, paused or failing.
 
+## Testing the settings
+
+```ts
+await audit.streams.test({ tenantId, streamId }); // { ok: true } or { ok: false, error }
+```
+
+It sends the destination one made-up entry, not from the log: action `audit_log.stream_tested`,
+sequence 0, with `metadata: { test: true }`. So a person can check a URL or a token without
+waiting for real entries. A failed send is the answer, not an error. Each test is logged as
+`audit_log.stream_tested`, with whether it worked.
+
 ## Checking a webhook
 
 The receiver checks the signature against the raw body, before parsing it:

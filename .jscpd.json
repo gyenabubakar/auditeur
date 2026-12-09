@@ -6,7 +6,8 @@
     "**/*.test-d.ts",
     "**/*.bench.ts",
     "**/dist/**",
-    "**/.svelte-kit/**"
+    "**/.svelte-kit/**",
+    "**/drizzle/*/snapshot.json"
   ],
   "reporters": ["console"],
   "threshold": 5

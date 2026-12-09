@@ -98,8 +98,15 @@ jobs:
       - name: Duplication check
         run: pnpm dup
 
+      # The registry's component tests run in a real browser.
+      - name: Install Chromium
+        run: pnpm --filter @auditeur/registry exec playwright install --with-deps chromium
+
       - name: Unit tests
         run: pnpm test
+
+      - name: Registry builds
+        run: pnpm --filter @auditeur/registry build
 
   # Core may only use Web-standard APIs, so its tests run on every runtime apps use. The repo's
   # tools need Node 24, so each job installs on Node 24, then runs the tests on its runtime.
@@ -322,6 +329,8 @@ jobs:
         env:
           # SvelteKit checks the env vars while it builds; nothing connects.
           DATABASE_URL: postgres://build
+          BETTER_AUTH_SECRET: build
+          BETTER_AUTH_URL: http://localhost:3000
           AUDITEUR_KEK: build
           AUDITEUR_SIGNING_KEY_ID: build
           AUDITEUR_SIGNING_PUBLIC_KEY: build

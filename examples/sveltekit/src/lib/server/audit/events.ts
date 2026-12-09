@@ -1,4 +1,5 @@
 import { d, defineEvent, definePack } from 'auditeur';
+import { AuthLoginFailed, AuthLoginSucceeded, AuthLogout } from 'auditeur/events/auth';
 import { MemberRoleUpdated } from 'auditeur/events/members';
 
 /** From the catalog: a member's role changed. The member is a person, so their name is encrypted. */
@@ -12,7 +13,14 @@ export const MemberRoleChangeDenied = defineEvent('member.role_change_denied', {
   describe: { en: (e) => d`${e.actor} was refused a role change for ${e.target}` },
 });
 
-export const EVENTS = [MemberRoleUpdated, MemberRoleChangeDenied];
+/** Sign-ins, failed sign-ins and sign-outs come from the catalog too, logged in `auth.ts`. */
+export const EVENTS = [
+  MemberRoleUpdated,
+  MemberRoleChangeDenied,
+  AuthLoginSucceeded,
+  AuthLoginFailed,
+  AuthLogout,
+];
 
 /** Tables whose every change must come with an audit entry in the same transaction. */
 export const AUDITED_TABLES = ['members'];

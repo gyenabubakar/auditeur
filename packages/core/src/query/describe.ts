@@ -1,3 +1,4 @@
+import type { Json } from '~/canonicalize.ts';
 import type { Redacted } from '~/decode.ts';
 import type { ActorView, Description, DescriptionPart, TargetView, UserView } from './view.ts';
 
@@ -26,7 +27,7 @@ function partOf(value: unknown): DescriptionPart {
   if (isRedacted(value)) return { kind: 'redacted', reason: value.$redacted };
 
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return { kind: 'value', value };
+    return { kind: 'value', value: jsonValue(value) };
   }
 
   const object = value as Record<string, unknown>;
@@ -43,7 +44,27 @@ function partOf(value: unknown): DescriptionPart {
     return { kind: 'user', user: value as UserView };
   }
 
-  return { kind: 'value', value };
+  return { kind: 'value', value: jsonValue(value) };
+}
+
+/**
+ * A description value as JSON, so a description can go into an export or to a browser:
+ * dates become ISO strings, big integers become strings, and what JSON cannot hold
+ * (`undefined`, functions) becomes `null`.
+ */
+export function jsonValue(value: unknown): Json {
+  const text = JSON.stringify(value, (_key, inner: unknown) =>
+    typeof inner === 'bigint' ? inner.toString() : inner,
+  ) as string | undefined;
+
+  return text === undefined ? null : (JSON.parse(text) as Json);
+}
+
+/** A description a `describe()` function returned, with every value as JSON. */
+export function jsonDescription(description: Description): Description {
+  return description.map((part) =>
+    part.kind === 'value' ? { kind: 'value', value: jsonValue(part.value) } : part,
+  );
 }
 
 /** The description as plain text, for CSV and logs. */

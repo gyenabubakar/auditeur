@@ -6,9 +6,16 @@ import type { DatabaseAdapter, KeyStore, Recorded, Stream, StreamChange } from '
 import type { Json } from '~/canonicalize.ts';
 import type { AuditContext, AuditEvent } from '~/events/index.ts';
 import type { FilterAst, FilterInput } from '~/query/index.ts';
+import type { AuditEntryView } from '~/query/view.ts';
+import type { StreamTestResult } from '~/source.ts';
 import { destinationFromSpec } from './destinations/registry.ts';
-import { AuditLogStreamCreated, AuditLogStreamDeleted, AuditLogStreamUpdated } from './events.ts';
-import type { Destination, DestinationSpec, StorableDestination } from './types.ts';
+import {
+  AuditLogStreamCreated,
+  AuditLogStreamDeleted,
+  AuditLogStreamTested,
+  AuditLogStreamUpdated,
+} from './events.ts';
+import type { DeliveryBatch, Destination, DestinationSpec, StorableDestination } from './types.ts';
 
 export interface StreamDeps {
   db: DatabaseAdapter<unknown>;
@@ -16,6 +23,9 @@ export interface StreamDeps {
   defaultTenant: string | undefined;
   context(): AuditContext | undefined;
   record(event: AuditEvent, input: Record<string, unknown>, tenantId: string): Promise<Recorded>;
+  /** Writes an entry on its own, for an action that changes nothing in the database. */
+  log(event: AuditEvent, input: Record<string, unknown>, tenantId: string): Promise<void>;
+  destinations: DestinationTypes;
 }
 
 export interface CreateStreamOptions {
@@ -298,6 +308,81 @@ export async function deleteStream(deps: StreamDeps, ref: StreamRef): Promise<vo
   if (!(await deps.db.deleteStream({ ...recorded, tenantId, streamId: ref.streamId }))) {
     throw new AuditValidationError(`No stream ${ref.streamId} in ${tenantId}`);
   }
+}
+
+/**
+ * Sends one made-up entry through the stream's destination, so a person can check its
+ * settings. The entry is not from the log and is not stored, so nothing real leaves; the
+ * receiver sees `audit_log.stream_tested` with sequence 0. A failed send is the answer, not
+ * an error.
+ */
+export async function testStream(deps: StreamDeps, ref: StreamRef): Promise<StreamTestResult> {
+  const tenantId = tenantOf(deps, ref.tenantId);
+  const stream = (await deps.db.streams(tenantId)).find(
+    (candidate) => candidate.streamId === ref.streamId,
+  );
+
+  if (stream === undefined) {
+    throw new AuditValidationError(`No stream ${ref.streamId} in ${tenantId}`);
+  }
+
+  let result: StreamTestResult;
+
+  try {
+    const destination = await destinationOf(await deps.keyStore(), stream, deps.destinations);
+
+    await destination.send(sampleBatch(stream, await deps.db.now()));
+    result = { ok: true };
+  } catch (error) {
+    result = { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+
+  await deps.log(
+    AuditLogStreamTested,
+    {
+      target: { id: stream.streamId, name: stream.destinationType },
+      metadata: { ok: result.ok, ...(result.error === undefined ? {} : { error: result.error }) },
+    },
+    tenantId,
+  );
+
+  return result;
+}
+
+function sampleBatch(stream: Stream, now: string): DeliveryBatch {
+  const entry: AuditEntryView = {
+    id: ulid(),
+    tenantId: stream.tenantId,
+    action: AuditLogStreamTested.action,
+    eventVersion: 1,
+    source: 'internal',
+    actor: { type: 'system', name: 'auditeur' },
+    target: { type: 'audit_stream', id: stream.streamId, name: stream.destinationType },
+    affectedUser: null,
+    outcome: 'allowed',
+    denialReason: null,
+    changes: null,
+    metadata: { test: true },
+    origin: null,
+    requestId: null,
+    causedBy: null,
+    batchId: null,
+    idempotencyKey: null,
+    tier: null,
+    occurredAt: now,
+    recordedAt: now,
+    seal: null,
+    description: [{ kind: 'text', text: 'A test entry from Auditeur: this stream can deliver' }],
+  };
+
+  return {
+    tenantId: stream.tenantId,
+    streamId: stream.streamId,
+    entries: [entry],
+    fromSequence: 0,
+    toSequence: 0,
+    checkpoint: null,
+  };
 }
 
 export async function listStreams(

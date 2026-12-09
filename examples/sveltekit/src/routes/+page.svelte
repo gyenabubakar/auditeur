@@ -7,15 +7,12 @@
 <main>
   <h1>Members</h1>
 
-  <form method="POST">
-    <label>
-      Acting as
-      <select name="actingAs">
-        {#each data.members as member (member.id)}
-          <option value={member.id}>{member.name} ({member.role})</option>
-        {/each}
-      </select>
-    </label>
+  <form method="POST" action="?/signOut">
+    Signed in as {data.me.name} ({data.me.role})
+    <button>Sign out</button>
+  </form>
+
+  <form method="POST" action="?/changeRole">
     <label>
       Change
       <select name="memberId">

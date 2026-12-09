@@ -23,6 +23,7 @@ import {
   replayStream,
   resumeStream,
   startLoop,
+  testStream,
   updateStream,
 } from './delivery/index.ts';
 import { AuditAdapterError, AuditConfigError, AuditError, AuditValidationError } from './errors.ts';
@@ -63,6 +64,7 @@ import {
   prepareRead,
   readerName,
   readPage,
+  toStream,
 } from './query/index.ts';
 import { sha256Hex } from './seal-hash.ts';
 import { ulid } from './ulid.ts';
@@ -153,6 +155,7 @@ import type {
   QueryPage,
   ReadDeps,
 } from './query/index.ts';
+import type { StreamTestResult } from './source.ts';
 import type { AuditEntry } from './types.ts';
 
 export interface KekOptions {
@@ -335,15 +338,39 @@ export interface AuditWriter<Tx> {
   logBatch(input: BatchInput<Tx>): Promise<AuditEntry[]>;
 }
 
-export interface Auditeur<Tx> extends AuditWriter<Tx> {
+/**
+ * Reading the log. Each method takes its reader (for `authorize` and for the read's own log
+ * entry) from the context when it is called, so an export streamed after a request handler
+ * returns is still read as that request's actor.
+ */
+export interface AuditReader {
+  /**
+   * One page of a tenant's entries that match a filter, decrypted as `authorize` allows.
+   * Logged as `audit_log.viewed`: once per reader and filter per 10 minutes.
+   */
+  query(options?: QueryOptions): Promise<QueryPage>;
+  /** The matching entries as CSV or NDJSON, streamed. Logged as `audit_log.exported`. */
+  export(options: ExportOptions): AsyncIterable<string>;
+  /**
+   * `export()` as UTF-8 bytes, for a `Response` body. It checks `authorize`, the tenant and the
+   * filter before it resolves, so a refused export throws before any response is sent.
+   * Cancelling the stream stops the read, which is still logged, with the entries read so far.
+   */
+  exportStream(options: ExportOptions): Promise<ReadableStream<Uint8Array>>;
+}
+
+export interface Auditeur<Tx> extends AuditWriter<Tx>, AuditReader {
   readonly database: DatabaseAdapter<Tx>;
   readonly context: {
     /** Runs `fn` with this context; calls inside it inherit the tenant, actor and so on. */
     run<R>(context: AuditContext, fn: () => R): R;
     get(): AuditContext | undefined;
   };
-  /** The write methods with a fixed context, for code where async context does not carry over. */
-  bind(context: AuditContext): AuditWriter<Tx>;
+  /**
+   * The write and read methods with a fixed context, for code where async context does not
+   * carry over, such as a stream read after the handler returned.
+   */
+  bind(context: AuditContext): AuditWriter<Tx> & AuditReader;
   /** Seals unsealed entries once. Call it from a cron job when nothing can run in the background. */
   seal(options?: SealRunOptions): Promise<SealRun>;
   /** Seals in a loop, for long-running servers. */
@@ -355,13 +382,6 @@ export interface Auditeur<Tx> extends AuditWriter<Tx> {
   exportBundle(options: ExportBundleOptions): AsyncIterable<string>;
   /** Every public signing key, as a JWKS document the app may publish. */
   publicKeys(): Promise<Jwks>;
-  /**
-   * One page of a tenant's entries that match a filter, decrypted as `authorize` allows.
-   * Logged as `audit_log.viewed`: once per reader and filter per 10 minutes.
-   */
-  query(options?: QueryOptions): Promise<QueryPage>;
-  /** The matching entries as CSV or NDJSON, streamed. Logged as `audit_log.exported`. */
-  export(options: ExportOptions): AsyncIterable<string>;
   /** Places a legal hold: erase, redact and purge leave what it covers alone until released. */
   hold(options: HoldOptions): Promise<Hold>;
   release(options: ReleaseOptions): Promise<Hold>;
@@ -417,6 +437,11 @@ export interface Streams {
   replay(options: ReplayOptions): Promise<StreamView>;
   delete(options: StreamRef): Promise<void>;
   list(options?: ListStreamsOptions): Promise<StreamView[]>;
+  /**
+   * Sends the stream's destination one sample entry (action `audit_log.stream_tested`, not
+   * from the log), to check its settings. Logged as `audit_log.stream_tested`.
+   */
+  test(options: StreamRef): Promise<StreamTestResult>;
 }
 
 const DEFAULT_SEAL_LIMIT = 1000;
@@ -903,12 +928,13 @@ export function createInstance<Tx>(
   const unbound = writer(null);
   const instance: Auditeur<Tx> = {
     ...unbound,
+    ...readerFor(null),
     database,
     context: {
       run: (context, fn) => runInContext(context, fn),
       get: () => currentStore()?.context,
     },
-    bind: (context) => writer(context),
+    bind: (context) => ({ ...writer(context), ...readerFor(context) }),
     seal,
     startSealer: (sealerOptions = {}) => startSealer(seal, sealerOptions),
     async health() {
@@ -1014,14 +1040,14 @@ export function createInstance<Tx>(
           builtIn: BUILT_IN_ACTIONS,
           db,
           health: () => instance.health(),
-          sample: async (tenantId) => (await query({ tenantId, limit: COVERAGE_SAMPLE })).entries,
+          sample: async (tenantId) =>
+            (await query({ tenantId, limit: COVERAGE_SAMPLE }, currentStore()?.context)).entries,
         },
         coverageOptions,
       ),
     async publicKeys() {
       return (await keyring()).jwks;
     },
-    query: (queryOptions = {}) => query(queryOptions),
     hold: (holdOptions) => placeHold(lifecycleDeps, holdOptions),
     release: (releaseOptions) => releaseHold(lifecycleDeps, releaseOptions),
     holds: (holdsOptions) => listHolds(lifecycleDeps, holdsOptions),
@@ -1050,36 +1076,71 @@ export function createInstance<Tx>(
 
         return { more: run.more, errors: [] };
       }, loopOptions),
-    async *export(exportOptions) {
-      const read = await prepareRead(
-        readDeps,
-        { ...exportOptions, reader: currentStore()?.context },
-        'export',
-      );
-      const run = { count: 0 };
-      let complete = false;
-
-      try {
-        yield* exportLines(readDeps, read, {
-          ...exportOptions,
-          run,
-          exportedAt: await db.now(),
-        });
-        complete = true;
-      } finally {
-        // Every read of the log is logged, also one the reader stopped early or that failed:
-        // the entries already sent were read.
-        await recordRead(read, AuditLogExported, {
-          metadata: {
-            filter: await loggedFilter(readDeps, read),
-            format: exportOptions.format,
-            count: run.count,
-            complete,
-          },
-        });
-      }
-    },
   };
+
+  async function* exportAs(
+    exportOptions: ExportOptions,
+    reader: AuditContext | undefined,
+  ): AsyncGenerator<string> {
+    yield* exportPrepared(
+      exportOptions,
+      await prepareRead(readDeps, { ...exportOptions, reader }, 'export'),
+    );
+  }
+
+  /**
+   * Checks the read before it returns the stream, so a refused or bad export throws here and a
+   * handler can answer 403 or 400 instead of a broken download.
+   */
+  async function exportStreamAs(
+    exportOptions: ExportOptions,
+    reader: AuditContext | undefined,
+  ): Promise<ReadableStream<Uint8Array>> {
+    const read = await prepareRead(readDeps, { ...exportOptions, reader }, 'export');
+
+    return toStream(exportPrepared(exportOptions, read));
+  }
+
+  async function* exportPrepared(
+    exportOptions: ExportOptions,
+    read: PreparedRead,
+  ): AsyncGenerator<string> {
+    const run = { count: 0 };
+    let complete = false;
+
+    try {
+      yield* exportLines(readDeps, read, {
+        ...exportOptions,
+        run,
+        exportedAt: await db.now(),
+      });
+      complete = true;
+    } finally {
+      // Every read of the log is logged, also one the reader stopped early or that failed:
+      // the entries already sent were read.
+      await recordRead(read, AuditLogExported, {
+        metadata: {
+          filter: await loggedFilter(readDeps, read),
+          format: exportOptions.format,
+          count: run.count,
+          complete,
+        },
+      });
+    }
+  }
+
+  /** The read methods as `bound`, or else the current context, reads them. */
+  function readerFor(bound: AuditContext | null): AuditReader {
+    function who(): AuditContext | undefined {
+      return bound ?? currentStore()?.context;
+    }
+
+    return {
+      query: (queryOptions = {}) => query(queryOptions, who()),
+      export: (exportOptions) => exportAs(exportOptions, who()),
+      exportStream: (exportOptions) => exportStreamAs(exportOptions, who()),
+    };
+  }
 
   const readDeps: ReadDeps = {
     db,
@@ -1118,6 +1179,12 @@ export function createInstance<Tx>(
     defaultTenant: options.tenant?.default,
     context: () => currentStore()?.context,
     record: recorded,
+    destinations: options.destinations ?? {},
+    async log(event, input, tenantId) {
+      const actor = currentStore()?.context.actor ?? { type: 'system', name: 'auditeur' };
+
+      await writer({ tenantId, actor }).log(event, input as never);
+    },
   };
 
   const streamsApi: Streams = {
@@ -1128,6 +1195,7 @@ export function createInstance<Tx>(
     replay: (replayOptions) => replayStream(streamDeps, replayOptions),
     delete: (ref) => deleteStream(streamDeps, ref),
     list: (listOptions) => listStreams(streamDeps, listOptions),
+    test: (ref) => testStream(streamDeps, ref),
   };
 
   function deliveryDeps() {
@@ -1157,12 +1225,11 @@ export function createInstance<Tx>(
     record: recorded,
   };
 
-  async function query(queryOptions: QueryOptions): Promise<QueryPage> {
-    const read = await prepareRead(
-      readDeps,
-      { ...queryOptions, reader: currentStore()?.context },
-      'query',
-    );
+  async function query(
+    queryOptions: QueryOptions,
+    reader: AuditContext | undefined,
+  ): Promise<QueryPage> {
+    const read = await prepareRead(readDeps, { ...queryOptions, reader }, 'query');
     const page = await readPage(readDeps, read, queryOptions);
     const order = queryOptions.order ?? 'newest';
     const filterText = await loggedFilter(readDeps, read);
@@ -1260,10 +1327,10 @@ export function createInstance<Tx>(
     query: (event, input) => {
       const given = (input ?? {}) as QueryOptions;
 
-      return query({
-        ...given,
-        filter: { ...normalizeFilter(given.filter ?? {}), action: [event.action] },
-      });
+      return query(
+        { ...given, filter: { ...normalizeFilter(given.filter ?? {}), action: [event.action] } },
+        currentStore()?.context,
+      );
     },
   };
 
