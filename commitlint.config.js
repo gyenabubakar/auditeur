@@ -1,4 +1,14 @@
-const scopes = ['core', 'postgres', 'svelte', 'registry', 'examples', 'spec', 'repo', 'ci', 'deps'];
+const scopes = [
+  'core',
+  'postgres',
+  'svelte',
+  'shadcn-svelte',
+  'examples',
+  'spec',
+  'repo',
+  'ci',
+  'deps',
+];
 
 export default {
   extends: ['@commitlint/config-conventional'],

@@ -44,9 +44,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # The registry's component tests run in a real browser.
+      # The shadcn-svelte blocks' component tests run in a real browser.
       - name: Install Chromium
-        run: pnpm --filter @auditeur/registry exec playwright install --with-deps chromium
+        run: pnpm --filter @auditeur/shadcn-svelte exec playwright install --with-deps chromium
 
       - name: Checks
         run: pnpm check:ci

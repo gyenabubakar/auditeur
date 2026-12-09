@@ -38,10 +38,11 @@ it up).
 pnpm install
 ```
 
-The registry's component tests run in a real browser. Install Chromium for them once:
+The shadcn-svelte blocks' component tests run in a real browser. Install Chromium for them
+once:
 
 ```bash
-pnpm --filter @auditeur/registry exec playwright install chromium
+pnpm --filter @auditeur/shadcn-svelte exec playwright install chromium
 ```
 
 ## Checks

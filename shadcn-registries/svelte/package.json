@@ -1,5 +1,5 @@
 {
-  "name": "@auditeur/registry",
+  "name": "@auditeur/shadcn-svelte",
   "private": true,
   "type": "module",
   "description": "The shadcn-svelte blocks of Auditeur. A plain Svelte + Vite app, with no SvelteKit, so the blocks cannot depend on it.",

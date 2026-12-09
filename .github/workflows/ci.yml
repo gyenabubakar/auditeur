@@ -98,15 +98,15 @@ jobs:
       - name: Duplication check
         run: pnpm dup
 
-      # The registry's component tests run in a real browser.
+      # The shadcn-svelte blocks' component tests run in a real browser.
       - name: Install Chromium
-        run: pnpm --filter @auditeur/registry exec playwright install --with-deps chromium
+        run: pnpm --filter @auditeur/shadcn-svelte exec playwright install --with-deps chromium
 
       - name: Unit tests
         run: pnpm test
 
-      - name: Registry builds
-        run: pnpm --filter @auditeur/registry build
+      - name: shadcn-svelte registry builds
+        run: pnpm --filter @auditeur/shadcn-svelte build
 
   # Core may only use Web-standard APIs, so its tests run on every runtime apps use. The repo's
   # tools need Node 24, so each job installs on Node 24, then runs the tests on its runtime.

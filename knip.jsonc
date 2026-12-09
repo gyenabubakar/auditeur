@@ -22,7 +22,7 @@
       // SvelteKit reads src/env.ts itself.
       "entry": ["src/env.ts", "scripts/*.ts"],
     },
-    "registry": {
+    "shadcn-registries/svelte": {
       // shadcn-svelte writes src/lib/utils.ts, and its ui components import the helper types.
       "entry": ["src/lib/utils.ts"],
     },
