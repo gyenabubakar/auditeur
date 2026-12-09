@@ -1,85 +1,61 @@
 import { betterAuth } from 'better-auth';
 import { memoryAdapter as betterAuthMemory } from 'better-auth/adapters/memory';
-import { createAuthMiddleware, getIP, getSessionFromCtx } from 'better-auth/api';
+import { createAuthMiddleware } from 'better-auth/api';
 import { twoFactor } from 'better-auth/plugins';
+import { sveltekitCookies } from 'better-auth/svelte-kit';
 import { describe, expect, it } from 'vitest';
 import type { BetterAuthPlugin } from 'better-auth';
 import { createInstance } from '~/auditeur.ts';
-import {
-  AuthLoginFailed,
-  AuthLoginSucceeded,
-  AuthLogout,
-  AuthPasswordChanged,
-} from '~/catalog/auth.ts';
+import { AuditConfigError } from '~/errors.ts';
 import { memoryAdapter } from '~/memory/adapter.ts';
 import { TEST_KEK } from '~/testing/index.ts';
 import type { AuditEntry } from '~/types.ts';
 import {
+  auditeur,
+  BETTER_AUTH_EVENTS,
   fromBetterAuthSession,
   loginFailedInput,
   loginSucceededInput,
   passwordChangedInput,
   UNKNOWN_IDENTIFIER,
-} from './better-auth.ts';
-import type { BetterAuthHookContext } from './better-auth.ts';
+} from './index.ts';
+import type { BetterAuthHookContext, TenantRequest } from './index.ts';
 
 const TENANT = 'tenant_acme';
 const ORIGIN = 'http://localhost:3000';
 const HEADERS = { 'user-agent': 'Firefox/140', 'x-forwarded-for': '203.0.113.9', origin: ORIGIN };
 
-type HookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
-
-function ipOf(ctx: HookContext) {
-  return ctx.headers ? getIP(ctx.headers, ctx.context.options) : null;
-}
-
-/** The recipe of docs/integrations/better-auth.md, writing to a memory instance. */
-function setup() {
+/** The `auditeur()` plugin writing to a memory instance, after `twoFactor`, as the docs show. */
+function setup(extra: { tenants?: TenantRequest[]; plugins?: BetterAuthPlugin[] } = {}) {
   const database = memoryAdapter();
-
-  // Binds the events, so `Event.log()` writes to this instance.
-  createInstance(
-    {
-      database,
-      events: [AuthLoginSucceeded, AuthLogout, AuthPasswordChanged, AuthLoginFailed],
-      keys: { kek: TEST_KEK },
-    },
+  const instance = createInstance(
+    { database, events: [...BETTER_AUTH_EVENTS], keys: { kek: TEST_KEK } },
     true,
   );
   const written: AuditEntry[] = [];
   const contexts: BetterAuthHookContext[] = [];
-  // Listed after twoFactor, so it runs after that plugin's own `after` hook.
+  const tenants = extra.tenants;
+  // Keeps every entry the plugin writes, as `log()` returns it.
   const audit = {
-    id: 'auditeur',
+    ...instance,
+    log: (async (event, input) => {
+      const entry = await instance.log(event, input);
+
+      written.push(entry);
+
+      return entry;
+    }) as typeof instance.log,
+  };
+
+  // Listed before the plugin, so it does not change the order the plugin checks.
+  const spy = {
+    id: 'spy',
     hooks: {
       after: [
         {
           matcher: () => true,
           handler: createAuthMiddleware(async (ctx) => {
             contexts.push(ctx);
-
-            const ip = ipOf(ctx);
-            const failed = loginFailedInput(ctx, { ip });
-
-            if (failed) {
-              written.push(await AuthLoginFailed.log({ tenantId: TENANT, ...failed }));
-
-              return;
-            }
-
-            const login = loginSucceededInput(ctx, { ip });
-
-            if (login) written.push(await AuthLoginSucceeded.log({ tenantId: TENANT, ...login }));
-
-            const changed = passwordChangedInput(ctx, { ip });
-
-            if (changed) {
-              written.push(
-                await database.transaction((tx) =>
-                  AuthPasswordChanged.log({ tx, tenantId: TENANT, ...changed }),
-                ),
-              );
-            }
           }),
         },
       ],
@@ -97,17 +73,22 @@ function setup() {
     secret: 'a-test-secret-that-is-long-enough-1234',
     baseURL: ORIGIN,
     emailAndPassword: { enabled: true },
-    plugins: [twoFactor({ skipVerificationOnEnable: true }), audit],
-    hooks: {
-      before: createAuthMiddleware(async (ctx) => {
-        if (ctx.path !== '/sign-out') return;
+    plugins: extra.plugins ?? [
+      twoFactor({ skipVerificationOnEnable: true }),
+      spy,
+      auditeur({
+        audit,
+        tenantId:
+          tenants === undefined
+            ? TENANT
+            : (request) => {
+                tenants.push(request);
 
-        const session = await getSessionFromCtx(ctx);
-        const context = fromBetterAuthSession(ctx, { session, ip: ipOf(ctx) });
-
-        if (context) written.push(await AuthLogout.log({ tenantId: TENANT, ...context }));
+                return TENANT;
+              },
+        transaction: (write) => database.transaction(write),
       }),
-    },
+    ],
   });
 
   return { auth, written, contexts };
@@ -182,8 +163,10 @@ describe('better-auth helpers, called from better-auth hooks', () => {
       origin,
       metadata: { method: 'password' },
     });
+    // The plugin finds whose account the email is: the identifier is encrypted under their key.
     expect(written[1]).toMatchObject({
       actor: { type: 'anonymous' },
+      affectedUser: user,
       origin,
       metadata: { identifier: 'ada@example.com', reason: 'invalid_credentials' },
     });
@@ -287,5 +270,63 @@ describe('better-auth helpers, called from better-auth hooks', () => {
     expect(fromBetterAuthSession({ context: { session } }, { ip: '192.0.2.1' })?.origin.ip).toBe(
       '192.0.2.1',
     );
+  });
+});
+
+describe('the auditeur() plugin', () => {
+  function plugin() {
+    const database = memoryAdapter();
+
+    return auditeur({
+      audit: createInstance(
+        { database, events: [...BETTER_AUTH_EVENTS], keys: { kek: TEST_KEK } },
+        true,
+      ),
+      tenantId: TENANT,
+      transaction: (write) => database.transaction(write),
+    });
+  }
+
+  it('refuses to start when a plugin that can change the session comes after it', async () => {
+    const { auth } = setup({
+      plugins: [plugin(), twoFactor({ skipVerificationOnEnable: true })],
+    });
+
+    await expect(auth.$context).rejects.toThrow(AuditConfigError);
+    await expect(auth.$context).rejects.toThrow(/after two-factor/);
+  });
+
+  it('lets a cookie plugin come last, as better-auth asks', async () => {
+    const { auth } = setup({
+      plugins: [
+        twoFactor({ skipVerificationOnEnable: true }),
+        plugin(),
+        sveltekitCookies(() => undefined as never),
+      ],
+    });
+
+    await expect(auth.$context).resolves.toBeDefined();
+  });
+
+  it('asks for the tenant with the user, and leaves an unknown identifier without one', async () => {
+    const tenants: TenantRequest[] = [];
+    const { auth, written } = setup({ tenants });
+
+    await auth.api
+      .signInEmail({ body: { email: 'Nobody@Example.com', password: 'x1234567' } })
+      .catch(() => undefined);
+    await auth.api.signUpEmail({
+      body: { email: 'ada@example.com', password: 'correct-horse-1', name: 'Ada' },
+    });
+
+    expect(written.map((entry) => [entry.action, entry.affectedUser])).toEqual([
+      ['auth.login_failed', null],
+      ['auth.login_succeeded', null],
+    ]);
+    expect(tenants.map((request) => request.user?.email ?? null)).toEqual([
+      null,
+      'ada@example.com',
+    ]);
+    expect(tenants[0]!.ctx.path).toBe('/sign-in/email');
   });
 });

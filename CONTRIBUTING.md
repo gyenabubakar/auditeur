@@ -13,9 +13,11 @@ A change that breaks one of these is not merged, whatever else it adds.
 5. **Every read of the log is itself logged.**
 6. **No reads without a tenant**, unless the caller holds an explicit cross-tenant permission.
 7. **Core's library code has no runtime dependencies** and uses only Web-standard APIs, plus
-   `AsyncLocalStorage`, which Cloudflare Workers provide with the `nodejs_compat` flag. The
-   command line is the one exception: it uses `commander`, which importing core never loads (see
-   [ADR 006](./spec/adr/006-esm-only-web-apis.md)).
+   `AsyncLocalStorage`, which Cloudflare Workers provide with the `nodejs_compat` flag. There are
+   two exceptions, which importing core never loads: the command line uses `commander` (see
+   [ADR 006](./spec/adr/006-esm-only-web-apis.md)), and an integration subpath, such as
+   `auditeur/integrations/better-auth`, imports the library it plugs into, an optional peer
+   dependency.
 8. **Every adapter passes the same conformance suite.** An adapter that cannot keep a
    guarantee must say so, and core must refuse the feature instead of faking it.
 

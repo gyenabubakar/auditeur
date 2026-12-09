@@ -1,6 +1,6 @@
 import { d, defineEvent, definePack } from 'auditeur';
-import { AuthLoginFailed, AuthLoginSucceeded, AuthLogout } from 'auditeur/events/auth';
 import { MemberRoleUpdated } from 'auditeur/events/members';
+import { BETTER_AUTH_EVENTS } from 'auditeur/integrations/better-auth';
 
 /** From the catalog: a member's role changed. The member is a person, so their name is encrypted. */
 export { MemberRoleUpdated };
@@ -13,14 +13,8 @@ export const MemberRoleChangeDenied = defineEvent('member.role_change_denied', {
   describe: { en: (e) => d`${e.actor} was refused a role change for ${e.target}` },
 });
 
-/** Sign-ins, failed sign-ins and sign-outs come from the catalog too, logged in `auth.ts`. */
-export const EVENTS = [
-  MemberRoleUpdated,
-  MemberRoleChangeDenied,
-  AuthLoginSucceeded,
-  AuthLoginFailed,
-  AuthLogout,
-];
+/** With the sign-in events the better-auth plugin in `auth.ts` writes. */
+export const EVENTS = [MemberRoleUpdated, MemberRoleChangeDenied, ...BETTER_AUTH_EVENTS];
 
 /** Tables whose every change must come with an audit entry in the same transaction. */
 export const AUDITED_TABLES = ['members'];

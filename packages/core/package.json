@@ -91,7 +91,7 @@
       "import": "./dist/events/incident.js"
     },
     "./integrations/better-auth": {
-      "types": "./dist/integrations/better-auth.d.ts",
+      "types": "./dist/integrations/better-auth/index.d.ts",
       "import": "./dist/integrations/better-auth.js"
     },
     "./integrations/stripe": {
@@ -141,9 +141,13 @@
     "commander": "^15.1.0"
   },
   "peerDependencies": {
+    "better-auth": "^1.7.0",
     "vitest": ">=3.0.0"
   },
   "peerDependenciesMeta": {
+    "better-auth": {
+      "optional": true
+    },
     "vitest": {
       "optional": true
     }

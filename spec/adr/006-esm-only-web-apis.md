@@ -17,7 +17,9 @@ ways it can go wrong.
 - Core's library code has no runtime dependencies. `@standard-schema/spec` holds only
   TypeScript types (its JavaScript is empty); it is a dependency because core's published types
   refer to it. `commander` parses the `auditeur` command line, and only the command line loads
-  it: importing core never does.
+  it: importing core never does. An integration subpath, such as
+  `auditeur/integrations/better-auth`, imports the library it plugs into, which is an optional
+  peer dependency: only apps that import that subpath load it.
 
 ## Consequences
 

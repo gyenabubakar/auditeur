@@ -37,7 +37,10 @@ export default defineConfig({
         'events/workspace': resolve(import.meta.dirname, 'src/catalog/workspace.ts'),
         'events/data': resolve(import.meta.dirname, 'src/catalog/data.ts'),
         'events/incident': resolve(import.meta.dirname, 'src/catalog/incident.ts'),
-        'integrations/better-auth': resolve(import.meta.dirname, 'src/integrations/better-auth.ts'),
+        'integrations/better-auth': resolve(
+          import.meta.dirname,
+          'src/integrations/better-auth/index.ts',
+        ),
         'integrations/stripe': resolve(import.meta.dirname, 'src/integrations/stripe.ts'),
         'integrations/agents': resolve(import.meta.dirname, 'src/integrations/agents.ts'),
         'packs/soc2': resolve(import.meta.dirname, 'src/packs/soc2.ts'),
@@ -49,7 +52,7 @@ export default defineConfig({
       fileName: (_format, name) => `${name}.js`,
     },
     rolldownOptions: {
-      external: [/^node:/, 'vitest', '@standard-schema/spec', 'commander'],
+      external: [/^node:/, 'vitest', '@standard-schema/spec', 'commander', /^better-auth(\/|$)/],
     },
   },
 });
