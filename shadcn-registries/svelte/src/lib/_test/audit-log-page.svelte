@@ -21,7 +21,6 @@
     <AuditLog.Export format="csv" />
   </AuditLog.Toolbar>
 
-  <AuditLog.Skeleton />
   <AuditLog.Table>
     <AuditLog.Column field="occurredAt" />
     <AuditLog.Column field="actor" />
@@ -30,6 +29,5 @@
   </AuditLog.Table>
 
   <AuditLog.Detail />
-  <AuditLog.Empty />
   <AuditLog.Pagination />
 </AuditLog.Root>

@@ -19,7 +19,12 @@ export const en: AuditTranslation = {
       target: 'On',
       affectedUser: 'Affected user',
     },
-    table: { label: 'Audit log', retry: 'Try again' },
+    table: {
+      label: 'Audit log',
+      retry: 'Try again',
+      failed: 'The audit log could not load',
+      moreFailed: 'More entries could not load.',
+    },
     outcome: { allowed: 'Allowed', denied: 'Denied' },
     actor: {
       anonymous: 'Someone not signed in',
@@ -29,9 +34,12 @@ export const en: AuditTranslation = {
       apiKey: 'API key',
     },
     hidden: { pii: 'hidden', sensitive: 'hidden', erased: 'erased' },
-    empty: { none: 'Nothing has been logged yet.', noMatch: 'No entries match this filter.' },
+    empty: {
+      none: 'Nothing has been logged yet.',
+      noMatch: 'No entries match this filter.',
+      clear: 'Clear the filter',
+    },
     pagination: {
-      more: 'Load more',
       loaded: (count) => `${count} ${count === 1 ? 'entry' : 'entries'}`,
     },
     loading: 'Loading the audit log',

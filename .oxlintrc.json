@@ -120,6 +120,42 @@
   },
   "overrides": [
     {
+      "files": ["**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../*", "../**"],
+                "message": "Import with an alias, or from the same folder with './'."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.config.ts", "**/.storybook/**"],
+      "rules": { "no-restricted-imports": "off" }
+    },
+    {
+      "files": ["shadcn-registries/*/src/lib/registry/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../*", "../**", "!../audit-shared/*"],
+                "message": "Blocks are installed as sibling folders: only '../audit-shared/' may be reached with '../'."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": [
         "packages/*/src/**",
         "packages/*/test/**",

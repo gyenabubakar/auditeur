@@ -19,7 +19,7 @@
     "@storybook/svelte-vite": "11.0.3",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "^4.3.5",
-    "@tanstack/svelte-virtual": "^3.13.59",
+    "@tanstack/virtual-core": "^3.19.18",
     "@vitest/browser-playwright": "4.1.12",
     "auditeur": "workspace:*",
     "axe-core": "^4.14.1",

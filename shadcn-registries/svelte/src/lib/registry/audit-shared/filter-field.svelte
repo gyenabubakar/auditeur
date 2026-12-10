@@ -77,14 +77,19 @@
     role="listbox"
     aria-label={label}
     hidden={!showSuggestions}
-    class="bg-popover text-popover-foreground absolute top-10 z-20 w-full rounded-md border p-1 shadow-md"
+    class="bg-popover text-popover-foreground absolute top-full z-50 mt-1 max-h-72 w-full overflow-y-auto sm:w-80 rounded-md border p-1 shadow-md"
   >
     {#each input.suggestions as suggestion, index (suggestion.insert)}
+      <!-- The look of shadcn's Command items: the mouse and the arrow keys move one highlight. -->
       <li
         id="{id}-option-{index}"
         role="option"
         aria-selected={index === input.highlighted}
-        class="aria-selected:bg-accent cursor-pointer rounded-sm px-2 py-1 font-mono text-sm"
+        class="aria-selected:bg-accent aria-selected:text-accent-foreground flex cursor-default items-center rounded-sm px-2 py-1.5 font-mono text-sm select-none"
+        {@attach (node) => {
+          if (index === input.highlighted) node.scrollIntoView({ block: 'nearest' });
+        }}
+        onmousemove={() => (input.highlighted = index)}
         onmousedown={(event: MouseEvent) => {
           event.preventDefault();
           input.accept(suggestion);

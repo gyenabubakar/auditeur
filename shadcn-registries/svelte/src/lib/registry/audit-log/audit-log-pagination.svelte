@@ -1,21 +1,20 @@
 <script lang="ts">
   import { getAuditLogContext } from '@auditeur/svelte';
-  import { Button } from '$lib/components/ui/button/index.js';
   import { useText } from './text.js';
 
   const log = getAuditLogContext();
   const text = useText();
+  const count = $derived(text.pagination.loaded(log.entries.length));
 </script>
 
+<!--
+  The table loads the next page as its end comes into view, from scrolling or from the arrow
+  keys. The count shows once the last page is in: shown earlier, each page would push it down.
+-->
 {#if log.entries.length > 0}
-  <div class="flex items-center justify-between gap-3 text-sm">
-    <span class="text-muted-foreground" aria-live="polite">
-      {text.pagination.loaded(log.entries.length)}
-    </span>
-    {#if log.hasMore}
-      <Button variant="outline" size="sm" disabled={log.loading} onclick={() => log.loadMore()}>
-        {text.pagination.more}
-      </Button>
-    {/if}
-  </div>
+  {#if log.hasMore}
+    <span class="sr-only" aria-live="polite">{count}</span>
+  {:else}
+    <p class="text-muted-foreground text-sm" aria-live="polite">{count}</p>
+  {/if}
 {/if}

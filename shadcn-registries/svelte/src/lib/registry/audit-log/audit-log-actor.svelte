@@ -1,19 +1,15 @@
 <script lang="ts">
   import type { ActorView } from 'auditeur';
-  import { getAuditLogView } from './context.js';
   import { useText } from './text.js';
   import User from './audit-log-user.svelte';
 
   let { actor }: { actor: ActorView } = $props();
 
-  const view = getAuditLogView();
   const text = useText();
 </script>
 
 {#if actor.type === 'user'}
   <User user={actor.user} />
-{:else if view.actor}
-  {@render view.actor(actor)}
 {:else if actor.type === 'api_key'}
   <span>
     {actor.key.name ?? actor.key.prefix ?? text.actor.apiKey}

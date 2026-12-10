@@ -22,7 +22,12 @@ export const fr: AuditTranslation = {
       target: 'Sur',
       affectedUser: 'Personne concernée',
     },
-    table: { label: "Journal d'audit", retry: 'Réessayer' },
+    table: {
+      label: "Journal d'audit",
+      retry: 'Réessayer',
+      failed: "Le journal d'audit n'a pas pu être chargé",
+      moreFailed: "Les entrées suivantes n'ont pas pu être chargées.",
+    },
     outcome: { allowed: 'Autorisé', denied: 'Refusé' },
     actor: {
       anonymous: 'Une personne non connectée',
@@ -35,9 +40,9 @@ export const fr: AuditTranslation = {
     empty: {
       none: "Rien n'a encore été journalisé.",
       noMatch: 'Aucune entrée ne correspond à ce filtre.',
+      clear: 'Effacer le filtre',
     },
     pagination: {
-      more: 'Charger plus',
       loaded: (count) => `${count} ${count < 2 ? 'entrée' : 'entrées'}`,
     },
     loading: "Chargement du journal d'audit",

@@ -1,12 +1,12 @@
 import { createContext } from 'svelte';
 import type { AuditTranslation, ColumnText } from '@auditeur/svelte/translations';
-import type { ActorView, AuditEntryDTO, Preset, TargetView } from 'auditeur';
+import type { AuditEntryDTO, Preset, TargetView, UserView } from 'auditeur';
 import type { Snippet } from 'svelte';
 import type { Register } from '../audit-shared/registry.svelte.js';
 
 /** The root's snippets, locale and translation, for every block inside it. */
 export interface AuditLogView {
-  readonly actor: Snippet<[ActorView]> | undefined;
+  readonly user: Snippet<[UserView]> | undefined;
   readonly target: Snippet<[TargetView]> | undefined;
   readonly locale: string | undefined;
   readonly translation: AuditTranslation;

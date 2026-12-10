@@ -9,10 +9,10 @@
   const view = getAuditLogView();
 </script>
 
-{#if view.actor}
-  {@render view.actor({ type: 'user', user })}
-{:else if isRedacted(user.name) && isRedacted(user.email)}
+{#if isRedacted(user.name) && isRedacted(user.email)}
   <Hidden value={user.name} />
+{:else if view.user}
+  {@render view.user(user)}
 {:else}
   <span>{userLabel(user)}</span>
 {/if}

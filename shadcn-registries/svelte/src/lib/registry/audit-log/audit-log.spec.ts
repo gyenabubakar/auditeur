@@ -6,7 +6,7 @@ import { render } from 'vitest-browser-svelte';
 import { userEvent } from 'vitest/browser';
 import type { AuditSource } from 'auditeur';
 import AuditLogPage from '$lib/_test/audit-log-page.svelte';
-import { fixtureSource, longSource } from '$lib/_test/fixture-source.js';
+import { fixtureSource, longSource, pagedSource, stateSources } from '$lib/_test/fixture-source.js';
 
 import '$lib/../app.css';
 
@@ -36,10 +36,67 @@ describe('the audit log blocks', () => {
       time.getAttribute('datetime'),
     );
 
-    expect(times).toHaveLength(FIXTURE_SIZE);
+    // Only the rows in the window are rendered.
+    expect(times.length).toBeGreaterThan(4);
     expect(times).toEqual([...times].sort().reverse());
+    await expect.element(screen.getByText(`${FIXTURE_SIZE} entries`)).toBeInTheDocument();
     await expect.element(screen.getByRole('button', { name: 'Questions' })).toBeInTheDocument();
     await noAxeViolations();
+  });
+
+  it('show placeholder rows under the header while the first page loads', async () => {
+    const screen = await render(AuditLogPage, { source: stateSources.loading });
+
+    await expect.element(screen.getByRole('columnheader', { name: 'When' })).toBeInTheDocument();
+    await expect
+      .element(screen.getByRole('status').first())
+      .toHaveTextContent('Loading the audit log');
+    expect(document.querySelectorAll('tbody [data-slot="skeleton"]').length).toBeGreaterThan(0);
+  });
+
+  it('show a failed first page in the table, and load it again', async () => {
+    const source = await pagedSource(5);
+
+    source.failing = true;
+
+    const screen = await render(AuditLogPage, { source });
+    const alert = screen.getByRole('alert');
+
+    await expect.element(alert).toHaveTextContent('The audit log could not load');
+    await expect.element(alert).toHaveTextContent('The connection timed out.');
+    source.failing = false;
+    await alert.getByRole('button', { name: 'Try again' }).click();
+    await expect.element(screen.getByText('5 entries')).toBeInTheDocument();
+  });
+
+  it('clear a filter that matches nothing', async () => {
+    const screen = await openPage();
+
+    await screen.getByRole('combobox', { name: 'Filter' }).fill('actor:nobody@example.com');
+    await userEvent.keyboard('{Enter}');
+    await expect.element(screen.getByText('No entries match this filter.')).toBeInTheDocument();
+    await screen.getByRole('button', { name: 'Clear the filter' }).click();
+    await expect.element(screen.getByText(/^\d+ entries$/)).toBeInTheDocument();
+  });
+
+  it('load the next page near the end, and keep the rows when it fails', async () => {
+    const source = await pagedSource(120);
+    const screen = await render(AuditLogPage, { source });
+
+    await expect.element(screen.getByText('50 entries')).toBeInTheDocument();
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    await expect.element(screen.getByText('100 entries')).toBeInTheDocument();
+
+    source.failing = true;
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    await expect
+      .element(screen.getByRole('alert'))
+      .toHaveTextContent('More entries could not load.');
+    await expect.element(screen.getByText('100 entries')).toBeInTheDocument();
+
+    source.failing = false;
+    await screen.getByRole('alert').getByRole('button', { name: 'Try again' }).click();
+    await expect.element(screen.getByText('120 entries')).toBeInTheDocument();
   });
 
   it('show the texts of the translation given', async () => {

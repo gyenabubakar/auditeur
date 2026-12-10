@@ -2,7 +2,7 @@
   import { AuditLogState, setAuditLogContext } from '@auditeur/svelte';
   import { en } from '@auditeur/svelte/translations';
   import type { AuditTranslation } from '@auditeur/svelte/translations';
-  import type { ActorView, AuditSource, TargetView } from 'auditeur';
+  import type { AuditSource, TargetView, UserView } from 'auditeur';
   import { onMount, untrack } from 'svelte';
   import type { Snippet } from 'svelte';
   import { setAuditLogView } from './context.js';
@@ -11,8 +11,11 @@
     source: AuditSource;
     /** Passed to the source, which describes entries in it, and used for dates. */
     locale?: string | undefined;
-    /** Renders a person or key everywhere the blocks show one, such as a link to them. */
-    actor?: Snippet<[ActorView]>;
+    /**
+     * Renders a person everywhere the blocks show one, such as a link to them: actors, the
+     * people behind keys, agents and impersonation, and affected users.
+     */
+    user?: Snippet<[UserView]>;
     /** Renders a target everywhere the blocks show one, such as a link to it. */
     target?: Snippet<[TargetView]>;
     /** The blocks' texts, such as `de` from `@auditeur/svelte/translations`. Defaults to `en`. */
@@ -20,15 +23,15 @@
     children?: Snippet;
   }
 
-  let { source, locale, actor, target, translation = en, children }: Props = $props();
+  let { source, locale, user, target, translation = en, children }: Props = $props();
 
   // One state per root, made from the first source: a new source needs a new root ({#key}).
   const log = untrack(() => new AuditLogState({ source, locale }));
 
   setAuditLogContext(log);
   setAuditLogView({
-    get actor() {
-      return actor;
+    get user() {
+      return user;
     },
     get target() {
       return target;

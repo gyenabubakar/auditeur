@@ -65,9 +65,12 @@ describe('AuditLogState', () => {
 
     const more = state.loadMore();
 
+    expect(state.loadingMore).toBe(true);
     expect(source.pending[1]?.call.cursor).toBe('c1');
     source.pending[1]?.resolve(page(['b']));
     await more;
+    expect(state.loadingMore).toBe(false);
+
     await state.loadMore();
 
     expect(state.entries.map((e) => e.id)).toEqual(['a', 'b']);
@@ -84,6 +87,29 @@ describe('AuditLogState', () => {
 
     expect(state.error?.message).toBe('forbidden');
     expect(state).toMatchObject({ loading: false, loaded: true, empty: false });
+  });
+
+  it('drops the rows when a new first page fails, and keeps them when the next one fails', async () => {
+    const source = manualSource();
+    const state = new AuditLogState({ source });
+    const first = state.refresh();
+
+    source.pending[0]?.resolve(page(['a'], 'c1'));
+    await first;
+
+    const more = state.loadMore();
+
+    source.pending[1]?.reject(new Error('timeout'));
+    await more;
+    expect(state.entries.map((e) => e.id)).toEqual(['a']);
+    expect(state).toMatchObject({ hasMore: true, loadingMore: false });
+
+    const again = state.refresh();
+
+    source.pending[2]?.reject(new Error('forbidden'));
+    await again;
+    expect(state.entries).toEqual([]);
+    expect(state.hasMore).toBe(false);
   });
 
   it('unselects an entry the new page does not have', async () => {

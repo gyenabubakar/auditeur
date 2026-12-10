@@ -1,5 +1,5 @@
 import { AuditValidationError, parseFilter } from 'auditeur/filter';
-import type { AuditEntryDTO, AuditSource, Preset } from 'auditeur';
+import type { AuditEntryDTO, AuditPageDTO, AuditSource, Preset } from 'auditeur';
 import type { FilterAst } from 'auditeur/filter';
 import { errorOf } from './error.js';
 
@@ -33,6 +33,8 @@ export class AuditLogState {
   entries = $state.raw<AuditEntryDTO[]>([]);
   nextCursor = $state<string | null>(null);
   loading = $state(false);
+  /** True while the next page loads; `loading` is true then too. */
+  loadingMore = $state(false);
   /** True once a first page has loaded or failed. */
   loaded = $state(false);
   error = $state.raw<Error | null>(null);
@@ -95,29 +97,31 @@ export class AuditLogState {
 
   /** Loads the first page of the applied filter again. */
   async refresh(): Promise<void> {
-    const page = await this.#load(null);
+    const loaded = await this.#load(null, (page) => {
+      this.entries = page.entries;
+      this.nextCursor = page.nextCursor;
 
-    if (page === undefined) return;
+      const selected = this.selected;
 
-    this.entries = page.entries;
-    this.nextCursor = page.nextCursor;
+      if (selected !== null && !page.entries.some((entry) => entry.id === selected.id)) {
+        this.selected = null;
+      }
+    });
 
-    const selected = this.selected;
-
-    if (selected !== null && !page.entries.some((entry) => entry.id === selected.id)) {
-      this.selected = null;
+    // The rows shown were for another filter or are out of date: an error replaces them.
+    if (!loaded && this.error !== null) {
+      this.entries = [];
+      this.nextCursor = null;
     }
   }
 
   async loadMore(): Promise<void> {
     if (this.nextCursor === null || this.loading) return;
 
-    const page = await this.#load(this.nextCursor);
-
-    if (page === undefined) return;
-
-    this.entries = [...this.entries, ...page.entries];
-    this.nextCursor = page.nextCursor;
+    await this.#load(this.nextCursor, (page) => {
+      this.entries = [...this.entries, ...page.entries];
+      this.nextCursor = page.nextCursor;
+    });
   }
 
   select(entry: AuditEntryDTO | null): void {
@@ -152,10 +156,15 @@ export class AuditLogState {
     }
   }
 
-  async #load(cursor: string | null) {
+  /**
+   * Queries a page and gives it to `apply`, unless a newer request started. `loading` stays
+   * true until the page is applied, so nothing sees the old rows as loaded. True once applied.
+   */
+  async #load(cursor: string | null, apply: (page: AuditPageDTO) => void): Promise<boolean> {
     const request = ++this.#request;
 
     this.loading = true;
+    this.loadingMore = cursor !== null;
     this.error = null;
 
     try {
@@ -166,14 +175,19 @@ export class AuditLogState {
         ...this.#localeInput(),
       });
 
-      return request === this.#request ? page : undefined;
+      if (request !== this.#request) return false;
+
+      apply(page);
+
+      return true;
     } catch (error) {
       if (request === this.#request) this.error = errorOf(error);
 
-      return undefined;
+      return false;
     } finally {
       if (request === this.#request) {
         this.loading = false;
+        this.loadingMore = false;
         this.loaded = true;
       }
     }

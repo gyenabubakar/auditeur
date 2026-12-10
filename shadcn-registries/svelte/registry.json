@@ -2,6 +2,10 @@
   "$schema": "https://shadcn-svelte.com/schema/registry.json",
   "name": "auditeur",
   "homepage": "https://auditeur.dev",
+  "aliases": {
+    "ui": "$lib/components/ui",
+    "utils": "$lib/utils"
+  },
   "items": [
     {
       "name": "audit-shared",
@@ -36,7 +40,12 @@
         "skeleton",
         "table"
       ],
-      "dependencies": ["@auditeur/svelte", "auditeur", "@tanstack/svelte-virtual@^3.13.59"],
+      "dependencies": [
+        "@auditeur/svelte",
+        "auditeur",
+        "@tanstack/virtual-core@^3.19.18",
+        "@lucide/svelte"
+      ],
       "type": "registry:block",
       "files": [
         {
@@ -68,11 +77,6 @@
           "path": "src/lib/registry/audit-log/audit-log-diff.svelte",
           "type": "registry:component",
           "target": "audit-log/audit-log-diff.svelte"
-        },
-        {
-          "path": "src/lib/registry/audit-log/audit-log-empty.svelte",
-          "type": "registry:component",
-          "target": "audit-log/audit-log-empty.svelte"
         },
         {
           "path": "src/lib/registry/audit-log/audit-log-export.svelte",
@@ -115,11 +119,6 @@
           "target": "audit-log/audit-log-root.svelte"
         },
         {
-          "path": "src/lib/registry/audit-log/audit-log-skeleton.svelte",
-          "type": "registry:component",
-          "target": "audit-log/audit-log-skeleton.svelte"
-        },
-        {
           "path": "src/lib/registry/audit-log/audit-log-table.svelte",
           "type": "registry:component",
           "target": "audit-log/audit-log-table.svelte"
@@ -153,6 +152,11 @@
           "path": "src/lib/registry/audit-log/index.ts",
           "type": "registry:component",
           "target": "audit-log/index.ts"
+        },
+        {
+          "path": "src/lib/registry/audit-log/row-virtualizer.svelte.ts",
+          "type": "registry:component",
+          "target": "audit-log/row-virtualizer.svelte.ts"
         },
         {
           "path": "src/lib/registry/audit-log/text.ts",

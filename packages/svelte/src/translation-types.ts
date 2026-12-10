@@ -55,6 +55,10 @@ export interface ColumnText {
 export interface TableText {
   label: string;
   retry: string;
+  /** The title over the error when the first page fails. */
+  failed: string;
+  /** Shown under the rows when the next page fails. */
+  moreFailed: string;
 }
 
 export interface OutcomeText {
@@ -82,10 +86,11 @@ export interface HiddenText {
 export interface EmptyText {
   none: string;
   noMatch: string;
+  /** The button that clears the filter when nothing matches. */
+  clear: string;
 }
 
 export interface PaginationText {
-  more: string;
   loaded(count: number): string;
 }
 

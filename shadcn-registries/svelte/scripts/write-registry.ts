@@ -34,7 +34,12 @@ const items: Item[] = [
       'skeleton',
       'table',
     ],
-    dependencies: ['@auditeur/svelte', 'auditeur', '@tanstack/svelte-virtual@^3.13.59'],
+    dependencies: [
+      '@auditeur/svelte',
+      'auditeur',
+      '@tanstack/virtual-core@^3.19.18',
+      '@lucide/svelte',
+    ],
   },
   {
     name: 'audit-streams',
@@ -64,6 +69,8 @@ const registry = {
   $schema: 'https://shadcn-svelte.com/schema/registry.json',
   name: 'auditeur',
   homepage: 'https://auditeur.dev',
+  // The build turns these paths into tokens that `shadcn-svelte add` swaps for the app's own aliases.
+  aliases: { ui: '$lib/components/ui', utils: '$lib/utils' },
   items: items.map((item) => ({
     ...item,
     type: item.name === 'audit-shared' ? 'registry:component' : 'registry:block',

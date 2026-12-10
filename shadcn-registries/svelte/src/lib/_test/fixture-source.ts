@@ -36,6 +36,24 @@ export async function longSource(count: number): Promise<AuditSource> {
   return { query: async () => ({ entries, nextCursor: null }) };
 }
 
+/** `count` copies of a fixture entry, a page at a time. Set `failing` to make queries throw. */
+export async function pagedSource(count: number): Promise<AuditSource & { failing: boolean }> {
+  const all = (await (await longSource(count)).query({ filter: {}, limit: count })).entries;
+  const source = {
+    failing: false,
+    query: async ({ cursor, limit }: Parameters<AuditSource['query']>[0]) => {
+      if (source.failing) throw new Error('The connection timed out.');
+
+      const start = Number(cursor ?? 0);
+      const end = start + limit;
+
+      return { entries: all.slice(start, end), nextCursor: end < count ? String(end) : null };
+    },
+  };
+
+  return source;
+}
+
 /** Sources for the states a screen can be in. */
 export const stateSources = {
   loading: { query: () => new Promise(() => {}) } satisfies AuditSource,

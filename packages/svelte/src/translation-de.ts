@@ -22,7 +22,12 @@ export const de: AuditTranslation = {
       target: 'Betrifft',
       affectedUser: 'Betroffene Person',
     },
-    table: { label: 'Audit-Log', retry: 'Erneut versuchen' },
+    table: {
+      label: 'Audit-Log',
+      retry: 'Erneut versuchen',
+      failed: 'Das Audit-Log konnte nicht geladen werden',
+      moreFailed: 'Weitere Einträge konnten nicht geladen werden.',
+    },
     outcome: { allowed: 'Erlaubt', denied: 'Abgelehnt' },
     actor: {
       anonymous: 'Jemand ohne Anmeldung',
@@ -35,9 +40,9 @@ export const de: AuditTranslation = {
     empty: {
       none: 'Noch nichts protokolliert.',
       noMatch: 'Keine Einträge passen zu diesem Filter.',
+      clear: 'Filter löschen',
     },
     pagination: {
-      more: 'Mehr laden',
       loaded: (count) => `${count} ${count === 1 ? 'Eintrag' : 'Einträge'}`,
     },
     loading: 'Das Audit-Log wird geladen',
