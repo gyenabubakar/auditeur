@@ -1,6 +1,7 @@
 export {
   CreateStreamInput,
   ExportInput,
+  PresetsInput,
   QueryInput,
   StreamIdInput,
   UpdateStreamInput,
@@ -9,6 +10,7 @@ export type {
   CreateStreamInputValue,
   DestinationInput,
   ExportInputValue,
+  PresetsInputValue,
   QueryInputValue,
   StreamIdInputValue,
   UpdateStreamInputValue,

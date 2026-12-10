@@ -1,5 +1,6 @@
 import { currentStore } from '~/context.ts';
 import { AuditValidationError } from '~/errors.ts';
+import { inLocale } from '~/query/describe.ts';
 import { readerName } from '~/query/export.ts';
 import { formatFilter, parseFilter } from '~/query/filter.ts';
 import { prepareRead, readPage, resolveEmails } from '~/query/read.ts';
@@ -10,7 +11,7 @@ import type { PreparedRead, ReadDeps } from '~/query/read.ts';
 import type { ReaderDeps } from '~/query/reader.ts';
 import type { AuditEntryView } from '~/query/view.ts';
 import { AuditLogEvidenceGenerated } from './events.ts';
-import type { CompliancePack, ControlMapping } from './types.ts';
+import type { CompliancePack, ControlMapping, EvidenceQuestion } from './types.ts';
 
 export interface EvidenceOptions {
   /** Defaults to the context's tenant. */
@@ -23,7 +24,7 @@ export interface EvidenceOptions {
   period: string;
   /** How many entries each answer includes, newest first, 0 to 1000. Defaults to 100. */
   sample?: number;
-  /** For `description`. Defaults to `en`. */
+  /** For `description` and the questions. Defaults to `en`. */
   locale?: string;
 }
 
@@ -160,6 +161,11 @@ export async function recordEvidence(
   });
 }
 
+/** The question in `locale`, falling back as event labels do, then to the English. */
+export function questionIn(evidence: EvidenceQuestion, locale = 'en'): string {
+  return inLocale({ ...evidence.translations, en: evidence.question }, locale) ?? evidence.question;
+}
+
 /** Runs each question of the control over the period, through the normal read path. */
 export async function collectEvidence(run: EvidenceRun): Promise<Evidence> {
   const { deps, read, pack, control, options } = run;
@@ -191,7 +197,12 @@ export async function collectEvidence(run: EvidenceRun): Promise<Evidence> {
       entries = page.entries;
     }
 
-    results.push({ question: evidence.question, filter: formatFilter(filter), count, entries });
+    results.push({
+      question: questionIn(evidence, options.locale),
+      filter: formatFilter(filter),
+      count,
+      entries,
+    });
   }
 
   const checkpoint = await deps.db.latestCheckpoint(read.tenantId);

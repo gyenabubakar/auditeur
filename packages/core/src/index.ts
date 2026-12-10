@@ -101,11 +101,13 @@ export {
   AuditAdapterError,
   AuditConfigError,
   AuditError,
+  AuditFilterError,
   AuditHoldError,
   AuditPermissionError,
   AuditTenantError,
   AuditValidationError,
 } from './errors.ts';
+export type { FilterProblem } from './errors.ts';
 export {
   d,
   filter,
@@ -279,6 +281,7 @@ export type {
   UserSnapshot,
 } from './types.ts';
 export { presetsOf } from './source.ts';
+export { questionIn } from './compliance/evidence.ts';
 export type {
   AuditSource,
   AuditStreamsSource,

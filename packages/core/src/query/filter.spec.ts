@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AuditValidationError } from '~/errors.ts';
+import { AuditFilterError, AuditValidationError } from '~/errors.ts';
 import { filter, formatFilter, normalizeFilter, parseFilter } from './filter.ts';
 
 describe('the filter language', () => {
@@ -75,5 +75,42 @@ describe('the filter language', () => {
 
     expect(parseFilter(formatFilter(ast))).toEqual(ast);
     expect(ast.actor).toEqual(['Ada "the" admin']);
+  });
+
+  it('says why a filter does not parse with a code and its values, for any language', () => {
+    function problemOf(text: string): unknown {
+      try {
+        parseFilter(text);
+      } catch (error) {
+        expect(error).toBeInstanceOf(AuditFilterError);
+        expect(error).toBeInstanceOf(AuditValidationError);
+
+        return (error as AuditFilterError).problem;
+      }
+
+      throw new Error(`${text} parsed`);
+    }
+
+    expect(problemOf('ada')).toEqual({ code: 'notAFilter', token: 'ada' });
+    expect(problemOf('who:ada')).toEqual({ code: 'unknownKey', key: 'who' });
+    expect(problemOf('actor:')).toEqual({ code: 'noValue', key: 'actor' });
+    expect(problemOf('actor:"a\u0007"')).toEqual({ code: 'controlCharacters', key: 'actor' });
+    expect(problemOf('country:ghana')).toEqual({
+      code: 'badValue',
+      key: 'country',
+      value: 'ghana',
+    });
+
+    expect(problemOf('created:2026-02-30')).toEqual({
+      code: 'badValue',
+      key: 'created',
+      value: '2026-02-30',
+    });
+    expect(problemOf('created:2026-04..2026-03')).toEqual({
+      code: 'emptyRange',
+      from: '2026-04-01T00:00:00.000Z',
+      to: '2026-04-01T00:00:00.000Z',
+    });
+    expect(problemOf('actor:"Ada')).toEqual({ code: 'unclosedQuote' });
   });
 });

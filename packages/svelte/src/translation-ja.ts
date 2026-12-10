@@ -121,4 +121,27 @@ export const ja: AuditTranslation = {
       otlp: { label: 'OpenTelemetry (OTLP)', fields: { url: 'ログのエンドポイント' } },
     },
   },
+  filterErrors: {
+    notAFilter: (token) =>
+      `「${token}」はフィルターではありません。フリーテキスト検索はありません。key:value の形式で入力してください（例: actor:ada@example.com）`,
+    unknownKey: (key) => `「${key}:」というフィルターはありません`,
+    noValue: (key) => `${key}: には値が必要です`,
+    controlCharacters: (key) => `${key}: の値には制御文字を含められません`,
+    badValue: {
+      sealed: (value) =>
+        `sealed: には true または false を指定できます。「${value}」は指定できません`,
+      actor_type: (value) =>
+        `actor_type: には user、api_key、system、agent、impersonation、anonymous のいずれかを指定できます。「${value}」は指定できません`,
+      outcome: (value) =>
+        `outcome: には allowed または denied を指定できます。「${value}」は指定できません`,
+      country: (value) =>
+        `country: には GH のような大文字2文字を指定します。「${value}」は指定できません`,
+      action: (value) =>
+        `action: には member.role_updated のようなアクション、または member.* のようなカテゴリを指定します。「${value}」は指定できません`,
+      created: (value) =>
+        `created: には 2026、2026-03、2026-03-12、時刻、a..b のような範囲、または >=a を指定できます。「${value}」は指定できません`,
+    },
+    emptyRange: () => 'created: 範囲の終わりが始まりより前になっています',
+    unclosedQuote: '引用符で囲んだ値が閉じられていません',
+  },
 };

@@ -1,4 +1,4 @@
-import { AuditValidationError, FILTER_KEYS, FILTER_VALUES, parseFilter } from 'auditeur/filter';
+import { AuditFilterError, FILTER_KEYS, FILTER_VALUES, parseFilter } from 'auditeur/filter';
 import type { StringKey } from 'auditeur/filter';
 
 export interface FilterSuggestion {
@@ -73,12 +73,12 @@ export class FilterInputState {
   }
 }
 
-function parseError(text: string): string | null {
+function parseError(text: string): AuditFilterError | null {
   try {
     parseFilter(text);
     return null;
   } catch (error) {
-    if (error instanceof AuditValidationError) return error.message;
+    if (error instanceof AuditFilterError) return error;
 
     throw error;
   }

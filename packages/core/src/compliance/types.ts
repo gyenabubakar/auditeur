@@ -43,6 +43,8 @@ export interface ControlMapping {
 export interface EvidenceQuestion {
   /** The question an auditor asks, such as "Show every privilege change in the period". */
   question: string;
+  /** The question in other languages, keyed by locale such as `de` or `pt-BR`. */
+  translations?: Readonly<Record<string, string>>;
   /** A filter, as in `query()`. It must not use `created:`: the period sets it. */
   filter: string;
 }

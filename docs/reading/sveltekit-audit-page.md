@@ -44,7 +44,7 @@ Then, next to your page:
 import { error } from '@sveltejs/kit';
 import { presetsOf, toDTOPage } from 'auditeur';
 import { soc2 } from 'auditeur/packs/soc2';
-import { QueryInput } from 'auditeur/schemas';
+import { PresetsInput, QueryInput } from 'auditeur/schemas';
 import { command, getRequestEvent, query } from '$app/server';
 import { audit } from '$lib/server/audit';
 
@@ -60,10 +60,10 @@ export const readAudit = command(QueryInput, async (input) =>
   toDTOPage(await audit.bind(reader()).query(input)),
 );
 
-export const auditPresets = query(() => {
+export const auditPresets = query(PresetsInput, (input) => {
   reader();
 
-  return presetsOf(soc2);
+  return presetsOf(soc2, input.locale);
 });
 ```
 
@@ -150,7 +150,7 @@ query: async (input) => {
 
   const source: AuditSource = {
     query: (input) => readAudit(input),
-    presets: () => auditPresets(),
+    presets: (input) => auditPresets(input),
     export: async (input) => {
       const response = await fetch('/audit/export', {
         method: 'POST',

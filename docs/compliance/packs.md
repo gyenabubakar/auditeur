@@ -57,12 +57,23 @@ export const internal = definePack({
       title: 'Admin rights are reviewed',
       asks: 'Every admin grant is approved by a second person.',
       events: ['member.role_updated'],
-      evidence: [{ question: 'Every role change', filter: 'action:member.role_updated' }],
+      evidence: [
+        {
+          question: 'Every role change',
+          translations: { de: 'Jede Rollenänderung', fr: 'Chaque changement de rôle' },
+          filter: 'action:member.role_updated',
+        },
+      ],
       limits: ['The log shows the grant, not the approval, unless the app logs it.'],
     },
   ],
 });
 ```
+
+`translations` is optional: the question in other languages, keyed by locale. `presetsOf(pack,
+locale)` and an evidence report's `locale` pick from it, falling back as event labels do, then to
+the English `question`. The built-in packs have their questions in all twelve languages of the
+audit blocks.
 
 To change a built-in pack, copy its file from `auditeur/packs` into your app and edit it: add the
 access events of your own records to HIPAA's audit controls, for example. Give your copy its own

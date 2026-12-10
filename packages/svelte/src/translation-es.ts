@@ -122,4 +122,24 @@ export const es: AuditTranslation = {
       otlp: { label: 'OpenTelemetry (OTLP)', fields: { url: 'Endpoint de registros' } },
     },
   },
+  filterErrors: {
+    notAFilter: (token) =>
+      `"${token}" no es un filtro. No hay búsqueda de texto libre: usa key:value, por ejemplo actor:ada@example.com`,
+    unknownKey: (key) => `No existe el filtro "${key}:"`,
+    noValue: (key) => `${key}: necesita un valor`,
+    controlCharacters: (key) => `${key}: los valores no pueden contener caracteres de control`,
+    badValue: {
+      sealed: (value) => `sealed: es true o false, no "${value}"`,
+      actor_type: (value) =>
+        `actor_type: es user, api_key, system, agent, impersonation o anonymous, no "${value}"`,
+      outcome: (value) => `outcome: es allowed o denied, no "${value}"`,
+      country: (value) => `country: son dos letras mayúsculas, como GH, no "${value}"`,
+      action: (value) =>
+        `action: es una acción como member.role_updated, o una categoría como member.*, no "${value}"`,
+      created: (value) =>
+        `created: acepta 2026, 2026-03, 2026-03-12, una hora, un rango como a..b, o >=a, no "${value}"`,
+    },
+    emptyRange: () => 'created: el rango termina antes de empezar',
+    unclosedQuote: 'Un valor entre comillas no está cerrado',
+  },
 };

@@ -11,7 +11,7 @@
 
   const source: AuditSource = {
     query: (input) => readAudit(input),
-    presets: () => auditPresets(),
+    presets: (input) => auditPresets(input),
     export: async (input) => {
       const response = await fetch('/audit/export', {
         method: 'POST',

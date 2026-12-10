@@ -106,11 +106,14 @@ export function inLocale<T>(values: Readonly<Record<string, T>>, locale: string)
   return key === undefined ? undefined : values[key];
 }
 
-/** "actor — action — target", for an event with no description in any language. */
-export function plainSentence(view: AuditEntryView): Description {
+/**
+ * "actor — label — target", for an event with no description in any language. Without a
+ * label, the action code.
+ */
+export function plainSentence(view: AuditEntryView, label = view.action): Description {
   const parts: Description = [
     { kind: 'actor', actor: view.actor },
-    { kind: 'text', text: ` — ${view.action}` },
+    { kind: 'text', text: ` — ${label}` },
   ];
 
   if (view.target !== null) {

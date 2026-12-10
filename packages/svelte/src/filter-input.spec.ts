@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { filterErrorText } from './filter-error.ts';
 import { FilterInputState } from './filter-input.svelte.ts';
 import { filterTerms, withoutTerm } from './filter-terms.ts';
+import { de } from './translation-de.ts';
 
 function labels(input: FilterInputState): string[] {
   return input.suggestions.map((suggestion) => suggestion.label);
@@ -12,7 +14,8 @@ describe('FilterInputState', () => {
 
     expect(input.error).toBeNull();
     input.setText('denied');
-    expect(input.error).toMatch(/no free-text search/);
+    expect(input.error?.problem).toEqual({ code: 'notAFilter', token: 'denied' });
+    expect(filterErrorText(input.error!.problem, de.filterErrors)).toMatch(/denied/);
   });
 
   it('suggests keys for the word at the caret, and values where a key has a fixed set', () => {

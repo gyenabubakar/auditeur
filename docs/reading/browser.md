@@ -59,8 +59,11 @@ with `destinationFromSpec()` from `auditeur/destinations`, or with your own type
 `auditeur/filter` is the filter parser alone, with no other code, so a browser can parse and
 check a filter as the server will: `parseFilter`, `formatFilter`, `normalizeFilter`, the
 `filter()` builder, and for autocomplete `FILTER_KEYS` (every key) and `FILTER_VALUES` (the
-values of `actor_type`, `outcome` and `sealed`). A bad filter throws `AuditValidationError`
-with a message meant for a person.
+values of `actor_type`, `outcome` and `sealed`). Filter text that does not parse throws
+`AuditFilterError`, a kind of `AuditValidationError`. Its `message` is in English, for logs.
+Its `problem` holds a code and the values, such as `{ code: 'badValue', key: 'country',
+value: 'ghana' }`, so a UI can say it in the reader's language: `filterErrorText(problem,
+translation.filterErrors)` from `@auditeur/svelte` does that in all twelve languages.
 
 ## Sources for a UI
 
@@ -71,5 +74,7 @@ optionally `export` and `presets`; and for streams `list`, `create`, `update`, `
 you. [Add an audit log page to SvelteKit](./sveltekit-audit-page.md) shows both ways, with the
 shadcn-svelte blocks that read through these sources.
 
-`presetsOf(pack)` turns a [compliance pack](../compliance/packs.md)'s evidence questions into
-presets: `{ question, filter, control }`, each filter once.
+`presetsOf(pack, locale)` turns a [compliance pack](../compliance/packs.md)'s evidence
+questions into presets: `{ question, filter, control }`, each filter once. The built-in packs
+have their questions in the same twelve languages as the blocks; `presets` gets the reader's
+`locale`, and a language a pack lacks falls back as event labels do, then to English.

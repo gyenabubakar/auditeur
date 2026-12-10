@@ -1,3 +1,4 @@
+import { questionIn } from '~/compliance/evidence.ts';
 import type { CompliancePack } from '~/compliance/types.ts';
 import type { StreamView } from '~/delivery/streams.ts';
 import type { AuditPageDTO } from '~/query/dto.ts';
@@ -30,7 +31,8 @@ export interface AuditSource {
     format: 'csv' | 'ndjson';
     locale?: string;
   }): Promise<Blob | ReadableStream<Uint8Array>>;
-  presets?(): Promise<Preset[]>;
+  /** `locale` is the reader's, for the questions' language. */
+  presets?(input: { locale?: string }): Promise<Preset[]>;
 }
 
 /** A stream as the UI sees it: never its destination's settings, which hold credentials. */
@@ -55,17 +57,24 @@ export interface StreamTestResult {
   error?: string;
 }
 
-/** A pack's evidence questions as presets, in the pack's order, each filter once. */
-export function presetsOf(pack: CompliancePack): Preset[] {
+/**
+ * A pack's evidence questions as presets, in the pack's order, each filter once. The questions
+ * are in `locale` when the pack has it, else in English.
+ */
+export function presetsOf(pack: CompliancePack, locale?: string): Preset[] {
   const seen = new Set<string>();
   const presets: Preset[] = [];
 
   for (const control of pack.controls) {
-    for (const { question, filter } of control.evidence) {
-      if (seen.has(filter)) continue;
+    for (const evidence of control.evidence) {
+      if (seen.has(evidence.filter)) continue;
 
-      seen.add(filter);
-      presets.push({ question, filter, control: control.id });
+      seen.add(evidence.filter);
+      presets.push({
+        question: questionIn(evidence, locale),
+        filter: evidence.filter,
+        control: control.id,
+      });
     }
   }
 

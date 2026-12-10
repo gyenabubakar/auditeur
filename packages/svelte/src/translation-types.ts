@@ -7,6 +7,29 @@ export interface AuditTranslation {
   direction?: 'ltr' | 'rtl';
   log: AuditLogText;
   streams: AuditStreamsText;
+  /** Why a typed filter does not parse, in the log's filter and a stream's. */
+  filterErrors: FilterErrorText;
+}
+
+/** One text per `FilterProblem` code from `auditeur/filter`. */
+export interface FilterErrorText {
+  /** A word with no `key:`: there is no free-text search. */
+  notAFilter(token: string): string;
+  unknownKey(key: string): string;
+  noValue(key: string): string;
+  controlCharacters(key: string): string;
+  /** A value its key does not take, such as `country:ghana`. Keyed by the filter key. */
+  badValue: {
+    sealed(value: string): string;
+    actor_type(value: string): string;
+    outcome(value: string): string;
+    country(value: string): string;
+    action(value: string): string;
+    created(value: string): string;
+  };
+  /** A `created:` range that ends before it starts. */
+  emptyRange(from: string, to: string): string;
+  unclosedQuote: string;
 }
 
 export interface AuditLogText {

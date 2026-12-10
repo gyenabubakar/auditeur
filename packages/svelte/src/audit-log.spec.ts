@@ -36,7 +36,7 @@ describe('AuditLogState', () => {
 
     expect(source.pending).toHaveLength(0);
     expect(state.filterText).toBe('hello');
-    expect(state.filterError).toMatch(/no free-text search/);
+    expect(state.filterError?.problem).toEqual({ code: 'notAFilter', token: 'hello' });
     expect(state.filter).toEqual({ outcome: ['denied'] });
   });
 
@@ -165,5 +165,44 @@ describe('AuditLogState', () => {
 
     expect(state.presets).toEqual(presets);
     expect(calls).toBe(1);
+  });
+
+  it('loads the presets again in a new locale', async () => {
+    const asked: (string | undefined)[] = [];
+    const state = new AuditLogState({
+      source: {
+        query: async () => page([]),
+        presets: async ({ locale }) => {
+          asked.push(locale);
+          return [{ question: `In ${locale ?? 'en'}`, filter: 'outcome:denied' }];
+        },
+      },
+    });
+
+    await state.loadPresets();
+    await state.setLocale('de');
+
+    expect(asked).toEqual([undefined, 'de']);
+    expect(state.presets[0]?.question).toBe('In de');
+  });
+
+  it('loads the presets again after a load fails', async () => {
+    let fail = true;
+    const state = new AuditLogState({
+      source: {
+        query: async () => page([]),
+        presets: async () => {
+          if (fail) throw new Error('offline');
+
+          return [{ question: 'Refused', filter: 'outcome:denied' }];
+        },
+      },
+    });
+
+    await expect(state.loadPresets()).rejects.toThrow('offline');
+    fail = false;
+    await state.loadPresets();
+
+    expect(state.presets).toHaveLength(1);
   });
 });

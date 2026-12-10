@@ -2,31 +2,32 @@
   import { getAuditStreamsContext } from '@auditeur/svelte';
   import type { FilterInputState } from '@auditeur/svelte';
   import type { CreateStreamInputValue } from 'auditeur';
-  import { parseFilter } from 'auditeur/filter';
+  import { AuditFilterError, parseFilter } from 'auditeur/filter';
   import type { Snippet } from 'svelte';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
   import { Registry } from '../audit-shared/registry.svelte.js';
   import { setCreateForm } from './context.js';
   import { destinations } from './destinations.js';
+  import type { DestinationField, DestinationType } from './destinations.js';
   import { destinationLabel, useText } from './text.js';
 
   /** `Destination` children choose the types offered; a `Filter` child adds a filter field. */
   let { children }: { children?: Snippet } = $props();
 
   const streams = getAuditStreamsContext();
-  const types = new Registry<string>();
+  const types = new Registry<DestinationType>();
   const filters = new Registry<FilterInputState>();
   const id = $props.id();
   const all = useText();
   const text = $derived(all.create);
 
-  let chosen = $state<string | null>(null);
+  let chosen = $state<DestinationType | null>(null);
   let values = $state<Record<string, string>>({});
-  let filterError = $state<string | null>(null);
+  let filterError = $state.raw<AuditFilterError | null>(null);
 
   const type = $derived(chosen ?? types.items[0] ?? null);
-  const fields = $derived(type === null ? [] : (destinations[type] ?? []));
+  const fields: readonly DestinationField[] = $derived(type === null ? [] : destinations[type]);
 
   setCreateForm({
     addDestination: types.add,
@@ -54,7 +55,9 @@
       filter = filterOf();
       filterError = null;
     } catch (error) {
-      filterError = (error as Error).message;
+      if (!(error instanceof AuditFilterError)) throw error;
+
+      filterError = error;
       return;
     }
 
@@ -83,7 +86,7 @@
         class="border-input bg-background h-9 rounded-md border px-3 text-sm"
         value={type}
         onchange={(event) => {
-          chosen = event.currentTarget.value;
+          chosen = event.currentTarget.value as DestinationType;
           values = {};
         }}
       >

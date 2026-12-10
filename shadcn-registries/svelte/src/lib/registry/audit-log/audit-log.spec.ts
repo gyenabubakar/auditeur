@@ -21,6 +21,9 @@ async function openPage(source?: AuditSource) {
 
 /** `region` is left out: a test renders a block, not a whole page with landmarks. */
 async function noAxeViolations(context: Element = document.body): Promise<void> {
+  // Mid fade-in, text is see-through and fails color contrast.
+  await Promise.all(document.getAnimations().map((animation) => animation.finished));
+
   const results = await axe.run(context, { rules: { region: { enabled: false } } });
 
   expect(
@@ -115,6 +118,28 @@ describe('the audit log blocks', () => {
       .toBeInTheDocument();
     await expect
       .element(screen.getByRole('button', { name: 'Als CSV exportieren' }))
+      .toBeInTheDocument();
+    await expect
+      .element(screen.getByText(/hat die Rolle von .+ geändert/).first())
+      .toBeInTheDocument();
+
+    await screen.getByRole('button', { name: 'Fragen' }).click();
+
+    await expect
+      .element(
+        screen
+          .getByRole('list', { name: de.log.presets.list })
+          .getByText(FIXTURE_QUESTIONS[0]!.translations!.de!),
+      )
+      .toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+
+    const input = screen.getByRole('combobox', { name: de.log.filter.label });
+
+    await input.fill('country:ghana');
+    await userEvent.keyboard('{Enter}');
+    await expect
+      .element(screen.getByText(de.filterErrors.badValue.country('ghana')))
       .toBeInTheDocument();
   });
 
@@ -426,8 +451,7 @@ describe('the audit log blocks', () => {
     const changed = screen.getByRole('row').filter({ hasText: /seats\s*10 →\s*12/ });
 
     await expect.element(changed).toHaveTextContent('United States');
-    // The fixture's event has no label: it is named from its action.
-    await expect.element(changed).toHaveTextContent('Workspace settings updated');
+    await expect.element(changed).toHaveTextContent('Workspace settings changed');
   });
 
   it('title the entry with its label, and its action beside it', async () => {

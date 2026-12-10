@@ -270,7 +270,7 @@ function upcast(
 
 /**
  * The event's description in `locale` (or its language), else English, else
- * `{actor} — {action} — {target}`.
+ * `{actor} — {label or action} — {target}`.
  * A describe function that throws falls back too: a read never fails for a sentence.
  */
 function describe(
@@ -288,7 +288,9 @@ function describe(
     }
   }
 
-  return plainSentence(view);
+  const label = event === undefined ? undefined : inLocale(event.options.label, locale);
+
+  return plainSentence(view, label);
 }
 
 function encodeCursor(entry: StoredEntry, order: 'newest' | 'sequence'): string {

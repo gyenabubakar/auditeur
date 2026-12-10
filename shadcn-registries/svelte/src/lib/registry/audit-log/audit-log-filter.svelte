@@ -1,18 +1,29 @@
 <script lang="ts">
-  import { FilterInputState, filterTerms, getAuditLogContext, withoutTerm } from '@auditeur/svelte';
+  import {
+    filterErrorText,
+    FilterInputState,
+    filterTerms,
+    getAuditLogContext,
+    withoutTerm,
+  } from '@auditeur/svelte';
   import type { FilterTerm } from '@auditeur/svelte';
   import { formatFilter } from 'auditeur/filter';
   import XIcon from '@lucide/svelte/icons/x';
   import { untrack } from 'svelte';
   import { Badge } from '$lib/components/ui/badge/index.js';
   import FilterField from '../audit-shared/filter-field.svelte';
+  import { getAuditLogView } from './context.js';
   import { useText } from './text.js';
 
   const log = getAuditLogContext();
+  const view = getAuditLogView();
   const text = useText();
   const input = new FilterInputState(untrack(() => log.filterText));
   const terms = $derived(filterTerms(log.filter));
-  const error = $derived(log.filterText === input.text ? log.filterError : null);
+  const shown = $derived(log.filterText === input.text ? log.filterError : null);
+  const error = $derived(
+    shown && filterErrorText(shown.problem, view.translation.filterErrors),
+  );
 
   // A preset, a removed chip or the URL can change the filter too.
   $effect(() => {

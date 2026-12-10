@@ -122,4 +122,24 @@ export const ptBR: AuditTranslation = {
       otlp: { label: 'OpenTelemetry (OTLP)', fields: { url: 'Endpoint de logs' } },
     },
   },
+  filterErrors: {
+    notAFilter: (token) =>
+      `"${token}" não é um filtro. Não há busca de texto livre: use key:value, por exemplo actor:ada@example.com`,
+    unknownKey: (key) => `Não existe o filtro "${key}:"`,
+    noValue: (key) => `${key}: precisa de um valor`,
+    controlCharacters: (key) => `${key}: os valores não podem conter caracteres de controle`,
+    badValue: {
+      sealed: (value) => `sealed: é true ou false, não "${value}"`,
+      actor_type: (value) =>
+        `actor_type: é user, api_key, system, agent, impersonation ou anonymous, não "${value}"`,
+      outcome: (value) => `outcome: é allowed ou denied, não "${value}"`,
+      country: (value) => `country: são duas letras maiúsculas, como GH, não "${value}"`,
+      action: (value) =>
+        `action: é uma ação como member.role_updated, ou uma categoria como member.*, não "${value}"`,
+      created: (value) =>
+        `created: aceita 2026, 2026-03, 2026-03-12, um horário, um intervalo como a..b, ou >=a, não "${value}"`,
+    },
+    emptyRange: () => 'created: o intervalo termina antes de começar',
+    unclosedQuote: 'Um valor entre aspas não foi fechado',
+  },
 };

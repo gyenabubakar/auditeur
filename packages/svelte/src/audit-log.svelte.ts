@@ -1,4 +1,4 @@
-import { AuditValidationError, parseFilter } from 'auditeur/filter';
+import { AuditFilterError, parseFilter } from 'auditeur/filter';
 import type { AuditEntryDTO, AuditPageDTO, AuditSource, Preset } from 'auditeur';
 import type { FilterAst } from 'auditeur/filter';
 import { errorOf } from './error.js';
@@ -26,8 +26,8 @@ export class AuditLogState {
   locale = $state<string | undefined>();
   /** The filter text last given to `setFilter`, which may not parse. */
   filterText = $state('');
-  /** Why `filterText` does not parse, or `null`. */
-  filterError = $state<string | null>(null);
+  /** Why `filterText` does not parse, or `null`. Show it with `filterErrorText`. */
+  filterError = $state.raw<AuditFilterError | null>(null);
   /** The filter of the loaded entries: the last one that parsed. */
   filter = $state.raw<FilterAst>({});
   entries = $state.raw<AuditEntryDTO[]>([]);
@@ -40,6 +40,8 @@ export class AuditLogState {
   error = $state.raw<Error | null>(null);
   selected = $state.raw<AuditEntryDTO | null>(null);
   presets = $state.raw<Preset[]>([]);
+  /** The locale the presets were last asked for; `null` before the first load. */
+  #presetsLocale: string | undefined | null = null;
   exporting = $state(false);
   readonly hasMore = $derived(this.nextCursor !== null);
   readonly empty = $derived(
@@ -72,9 +74,9 @@ export class AuditLogState {
       this.filterError = null;
       return true;
     } catch (error) {
-      if (!(error instanceof AuditValidationError)) throw error;
+      if (!(error instanceof AuditFilterError)) throw error;
 
-      this.filterError = error.message;
+      this.filterError = error;
       return false;
     }
   }
@@ -92,6 +94,10 @@ export class AuditLogState {
     if (locale === this.locale) return;
 
     this.locale = locale;
+
+    // The questions follow the locale once loaded; a failed reload keeps the old ones.
+    if (this.#presetsLocale !== null) this.loadPresets().catch(() => {});
+
     await this.refresh();
   }
 
@@ -128,11 +134,30 @@ export class AuditLogState {
     this.selected = entry;
   }
 
-  /** Loads the source's presets, once. Without `presets` on the source, there are none. */
+  /**
+   * Loads the source's presets, once per locale. Without `presets` on the source, there are
+   * none.
+   */
   async loadPresets(): Promise<void> {
-    if (this.source.presets === undefined || this.presets.length > 0) return;
+    const locale = this.locale;
 
-    this.presets = await this.source.presets();
+    if (this.source.presets === undefined || this.#presetsLocale === locale) return;
+
+    this.#presetsLocale = locale;
+
+    let presets: Preset[];
+
+    try {
+      presets = await this.source.presets(locale === undefined ? {} : { locale });
+    } catch (error) {
+      // So the next call tries again.
+      if (this.#presetsLocale === locale) this.#presetsLocale = null;
+
+      throw error;
+    }
+
+    // A newer locale's load replaces this one.
+    if (this.#presetsLocale === locale) this.presets = presets;
   }
 
   /** The applied filter's entries as a file. Throws if the source cannot export. */

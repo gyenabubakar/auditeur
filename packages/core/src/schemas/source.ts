@@ -23,6 +23,10 @@ export interface DestinationInput {
   config: Record<string, unknown>;
 }
 
+export interface PresetsInputValue {
+  locale?: string;
+}
+
 export interface StreamIdInputValue {
   id: string;
 }
@@ -96,6 +100,9 @@ export const ExportInput = input<ExportInputValue>({
   format: v.picklist(['csv', 'ndjson']),
   locale: v.optional(Text),
 });
+
+/** `AuditSource.presets` input. */
+export const PresetsInput = input<PresetsInputValue>({ locale: v.optional(Text) });
 
 /** The input of a stream action that only names the stream: pause, resume, remove, test. */
 export const StreamIdInput = input<StreamIdInputValue>({ id: Text });

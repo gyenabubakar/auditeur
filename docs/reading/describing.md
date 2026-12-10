@@ -28,7 +28,8 @@ reach it.
 - `secret()` fields are not in its input. Using one does not compile.
 - The locale is `query({ locale })`. Case does not matter. A locale such as `de-AT` falls back
   to its language (`de`), and a language such as `pt` to a locale of it (`pt-BR`). Then comes
-  `en`, then a plain "actor — action — target" sentence, so every entry has a description.
+  `en`, then a plain "actor — label — target" sentence (the action code when there is no
+  label either), so every entry has a description.
 
 Every entry read also has a `label`: the event's short name, such as "Role changed", for a
 column or a title. It falls back the same way, and last to a name made from the action

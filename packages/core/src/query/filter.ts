@@ -1,4 +1,5 @@
-import { AuditValidationError } from '~/errors.ts';
+import { AuditFilterError, AuditValidationError } from '~/errors.ts';
+import type { FilterProblem } from '~/errors.ts';
 import type { ActorType, Outcome } from '~/types.ts';
 
 /** A time range on when the entry happened: `gte` included, `lt` not. Both in UTC. */
@@ -94,8 +95,9 @@ export function parseFilter(text: string): FilterAst {
     const colon = token.indexOf(':');
 
     if (colon <= 0) {
-      throw new AuditValidationError(
+      throw new AuditFilterError(
         `"${token}" is not a filter. There is no free-text search: use key:value, with one of ${VALID_KEYS}`,
+        { code: 'notAFilter', token },
       );
     }
 
@@ -103,10 +105,15 @@ export function parseFilter(text: string): FilterAst {
     const value = unquote(token.slice(colon + 1));
 
     if (!(key in KEYS)) {
-      throw new AuditValidationError(`Unknown filter key "${key}:". Use one of ${VALID_KEYS}`);
+      throw new AuditFilterError(`Unknown filter key "${key}:". Use one of ${VALID_KEYS}`, {
+        code: 'unknownKey',
+        key,
+      });
     }
 
-    if (value === '') throw new AuditValidationError(`${key}: needs a value`);
+    if (value === '') {
+      throw new AuditFilterError(`${key}: needs a value`, { code: 'noValue', key });
+    }
 
     add(ast, KEYS[key as StringKey], value);
   }
@@ -245,17 +252,28 @@ export function filter(): FilterBuilder {
   return new FilterBuilder();
 }
 
+function badValue(
+  message: string,
+  key: Extract<FilterProblem, { code: 'badValue' }>['key'],
+  value: string,
+): AuditFilterError {
+  return new AuditFilterError(message, { code: 'badValue', key, value });
+}
+
 function add(ast: FilterAst, key: keyof FilterAst, value: string): void {
   // No id, action or email holds one, and a newline would break the lines an export writes.
   // oxlint-disable-next-line no-control-regex -- the point is to find control characters
   if (/[\u0000-\u001f\u007f]/.test(value)) {
-    throw new AuditValidationError(`${STRING_KEY_OF[key]}: values cannot hold control characters`);
+    throw new AuditFilterError(`${STRING_KEY_OF[key]}: values cannot hold control characters`, {
+      code: 'controlCharacters',
+      key: STRING_KEY_OF[key],
+    });
   }
 
   switch (key) {
     case 'sealed':
       if (value !== 'true' && value !== 'false') {
-        throw new AuditValidationError(`sealed: is true or false, not "${value}"`);
+        throw badValue(`sealed: is true or false, not "${value}"`, 'sealed', value);
       }
 
       ast.sealed = value === 'true';
@@ -269,8 +287,10 @@ function add(ast: FilterAst, key: keyof FilterAst, value: string): void {
 
     case 'actorType':
       if (!(ACTOR_TYPES as readonly string[]).includes(value)) {
-        throw new AuditValidationError(
+        throw badValue(
           `actor_type: is one of ${ACTOR_TYPES.join(', ')}, not "${value}"`,
+          'actor_type',
+          value,
         );
       }
 
@@ -278,22 +298,28 @@ function add(ast: FilterAst, key: keyof FilterAst, value: string): void {
 
     case 'outcome':
       if (!(OUTCOMES as readonly string[]).includes(value)) {
-        throw new AuditValidationError(`outcome: is allowed or denied, not "${value}"`);
+        throw badValue(`outcome: is allowed or denied, not "${value}"`, 'outcome', value);
       }
 
       break;
 
     case 'country':
       if (!/^[A-Z]{2}$/.test(value)) {
-        throw new AuditValidationError(`country: is two capital letters, like GH, not "${value}"`);
+        throw badValue(
+          `country: is two capital letters, like GH, not "${value}"`,
+          'country',
+          value,
+        );
       }
 
       break;
 
     case 'action':
       if (!/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*(\.\*)?$/.test(value) && value !== '*') {
-        throw new AuditValidationError(
+        throw badValue(
           `action: is an action like member.role_updated, or a category like member.*, not "${value}"`,
+          'action',
+          value,
         );
       }
 
@@ -374,8 +400,10 @@ function period(value: string): Required<TimeRange> {
   }
 
   if (Number.isNaN(start.getTime()) || !sameCalendarDate(value, start)) {
-    throw new AuditValidationError(
+    throw badValue(
       `created: takes 2026, 2026-03, 2026-03-12, a time, a range like a..b, or >=a, not "${value}"`,
+      'created',
+      value,
     );
   }
 
@@ -409,7 +437,11 @@ function checkRange(range: TimeRange): TimeRange {
   }
 
   if (out.gte !== undefined && out.lt !== undefined && out.gte >= out.lt) {
-    throw new AuditValidationError(`created: ${out.gte} is not before ${out.lt}`);
+    throw new AuditFilterError(`created: ${out.gte} is not before ${out.lt}`, {
+      code: 'emptyRange',
+      from: out.gte,
+      to: out.lt,
+    });
   }
 
   return out;
@@ -463,7 +495,9 @@ function tokens(text: string): string[] {
     }
   }
 
-  if (quoted) throw new AuditValidationError('A quoted filter value is not closed');
+  if (quoted) {
+    throw new AuditFilterError('A quoted filter value is not closed', { code: 'unclosedQuote' });
+  }
 
   if (current !== '') found.push(current);
 

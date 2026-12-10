@@ -12,7 +12,7 @@ export interface DestinationField {
  * the app: add the app's own destination types here, with the type name the server knows, and
  * their labels to the translation's `streams.destinations`.
  */
-export const destinations: Record<string, DestinationField[]> = {
+export const destinations = {
   webhook: [
     { name: 'url', kind: 'url', required: true, placeholder: 'https://' },
     { name: 'secret', kind: 'secret', required: true },
@@ -36,4 +36,7 @@ export const destinations: Record<string, DestinationField[]> = {
   otlp: [
     { name: 'url', kind: 'url', required: true, placeholder: 'http://collector:4318/v1/logs' },
   ],
-};
+} satisfies Record<string, DestinationField[]>;
+
+/** A destination type the form can offer: one named above, yours included once you add it. */
+export type DestinationType = keyof typeof destinations;
