@@ -160,7 +160,7 @@
     <Table.Header class="bg-background sticky top-0 z-10 shadow-[0_1px_0_var(--border)]">
       <Table.Row aria-rowindex={1} class="hover:bg-transparent">
         {#each columns.items as column (column)}
-          <Table.Head scope="col">{headerOf(column)}</Table.Head>
+          <Table.Head scope="col" class="text-start">{headerOf(column)}</Table.Head>
         {/each}
       </Table.Row>
     </Table.Header>

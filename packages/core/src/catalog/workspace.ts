@@ -23,6 +23,8 @@ export const WorkspaceCreated = defineEvent('workspace.created', {
     it: 'Spazio di lavoro creato',
     nl: 'Werkruimte aangemaakt',
     ko: '워크스페이스 생성됨',
+    ar: 'تم إنشاء مساحة العمل',
+    he: 'סביבת עבודה נוצרה',
   },
   describe: {
     en: (e) => d`${e.actor} created the workspace ${e.target}`,
@@ -35,6 +37,8 @@ export const WorkspaceCreated = defineEvent('workspace.created', {
     it: (e) => d`${e.actor} ha creato lo spazio di lavoro ${e.target}`,
     nl: (e) => d`${e.actor} heeft de werkruimte ${e.target} aangemaakt`,
     ko: (e) => d`${e.actor}이(가) ${e.target} 워크스페이스를 생성했습니다`,
+    ar: (e) => d`أُنشئت مساحة العمل ${e.target} بواسطة ${e.actor}`,
+    he: (e) => d`סביבת העבודה ${e.target} נוצרה על ידי ${e.actor}`,
   },
 });
 
@@ -52,6 +56,8 @@ export const WorkspaceRenamed = defineEvent('workspace.renamed', {
     it: 'Spazio di lavoro rinominato',
     nl: 'Werkruimte hernoemd',
     ko: '워크스페이스 이름 변경됨',
+    ar: 'تمت إعادة تسمية مساحة العمل',
+    he: 'שם סביבת העבודה שונה',
   },
   describe: {
     en: (e) => d`${e.actor} renamed the workspace to ${e.changes?.after?.name}`,
@@ -64,6 +70,8 @@ export const WorkspaceRenamed = defineEvent('workspace.renamed', {
     it: (e) => d`${e.actor} ha rinominato lo spazio di lavoro in ${e.changes?.after?.name}`,
     nl: (e) => d`${e.actor} heeft de werkruimte hernoemd naar ${e.changes?.after?.name}`,
     ko: (e) => d`${e.actor}이(가) 워크스페이스 이름을 변경했습니다: ${e.changes?.after?.name}`,
+    ar: (e) => d`أُعيدت تسمية مساحة العمل إلى ${e.changes?.after?.name} بواسطة ${e.actor}`,
+    he: (e) => d`שם סביבת העבודה שונה ל-${e.changes?.after?.name} על ידי ${e.actor}`,
   },
 });
 
@@ -83,6 +91,8 @@ export const WorkspaceOwnerTransferred = defineEvent('workspace.owner_transferre
     it: 'Proprietà trasferita',
     nl: 'Eigendom overgedragen',
     ko: '소유권 이전됨',
+    ar: 'تم نقل الملكية',
+    he: 'הבעלות הועברה',
   },
   describe: {
     en: (e) => d`${e.actor} transferred the workspace ${e.target} to ${e.affectedUser}`,
@@ -96,6 +106,8 @@ export const WorkspaceOwnerTransferred = defineEvent('workspace.owner_transferre
     it: (e) => d`${e.actor} ha trasferito lo spazio di lavoro ${e.target} a ${e.affectedUser}`,
     nl: (e) => d`${e.actor} heeft de werkruimte ${e.target} overgedragen aan ${e.affectedUser}`,
     ko: (e) => d`${e.actor}이(가) ${e.target} 워크스페이스를 ${e.affectedUser}에게 이전했습니다`,
+    ar: (e) => d`نُقلت ملكية مساحة العمل ${e.target} إلى ${e.affectedUser} بواسطة ${e.actor}`,
+    he: (e) => d`הבעלות על סביבת העבודה ${e.target} הועברה אל ${e.affectedUser} על ידי ${e.actor}`,
   },
 });
 
@@ -113,6 +125,8 @@ export const WorkspaceSettingsUpdated = defineEvent('workspace.settings_updated'
     it: 'Impostazioni dello spazio di lavoro modificate',
     nl: 'Werkruimte-instellingen gewijzigd',
     ko: '워크스페이스 설정 변경됨',
+    ar: 'تم تغيير إعدادات مساحة العمل',
+    he: 'הגדרות סביבת העבודה שונו',
   },
   describe: {
     en: (e) => d`${e.actor} changed the settings of the workspace ${e.target}`,
@@ -125,6 +139,8 @@ export const WorkspaceSettingsUpdated = defineEvent('workspace.settings_updated'
     it: (e) => d`${e.actor} ha modificato le impostazioni dello spazio di lavoro ${e.target}`,
     nl: (e) => d`${e.actor} heeft de instellingen van de werkruimte ${e.target} gewijzigd`,
     ko: (e) => d`${e.actor}이(가) ${e.target} 워크스페이스의 설정을 변경했습니다`,
+    ar: (e) => d`غُيّرت إعدادات مساحة العمل ${e.target} بواسطة ${e.actor}`,
+    he: (e) => d`הגדרות סביבת העבודה ${e.target} שונו על ידי ${e.actor}`,
   },
 });
 
@@ -144,6 +160,8 @@ export const WorkspaceDeleted = defineEvent('workspace.deleted', {
     it: 'Spazio di lavoro eliminato',
     nl: 'Werkruimte verwijderd',
     ko: '워크스페이스 삭제됨',
+    ar: 'تم حذف مساحة العمل',
+    he: 'סביבת עבודה נמחקה',
   },
   describe: {
     en: (e) => d`${e.actor} deleted the workspace ${e.target}`,
@@ -156,5 +174,7 @@ export const WorkspaceDeleted = defineEvent('workspace.deleted', {
     it: (e) => d`${e.actor} ha eliminato lo spazio di lavoro ${e.target}`,
     nl: (e) => d`${e.actor} heeft de werkruimte ${e.target} verwijderd`,
     ko: (e) => d`${e.actor}이(가) ${e.target} 워크스페이스를 삭제했습니다`,
+    ar: (e) => d`حُذفت مساحة العمل ${e.target} بواسطة ${e.actor}`,
+    he: (e) => d`סביבת העבודה ${e.target} נמחקה על ידי ${e.actor}`,
   },
 });

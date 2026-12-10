@@ -50,6 +50,7 @@ export const ptBR: AuditTranslation = {
     },
     loading: 'Carregando o log de auditoria',
     detail: {
+      close: 'Fechar',
       occurredAt: 'Quando',
       recordedAt: 'Registrado',
       outcome: 'Resultado',

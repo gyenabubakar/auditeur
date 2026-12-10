@@ -41,8 +41,8 @@
     <ul class="flex flex-wrap gap-1.5">
       {#each terms as term (`${term.key}-${term.index}`)}
         <li>
-          <Badge variant="secondary" class="gap-1 pr-1 font-mono">
-            {term.text}
+          <Badge variant="secondary" class="gap-1 pe-1 font-mono">
+            <span dir="ltr">{term.text}</span>
             <button
               type="button"
               class="hover:bg-muted rounded-full p-0.5"

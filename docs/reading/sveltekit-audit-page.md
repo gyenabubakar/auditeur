@@ -314,7 +314,7 @@ Render it with any framework.
 
 ## Languages
 
-The blocks' texts come in ten languages, and so do the labels and descriptions of every event in
+The blocks' texts come in twelve languages, and so do the labels and descriptions of every event in
 Auditeur's catalog:
 
 | Translation | Language             | `locale` |
@@ -329,6 +329,8 @@ Auditeur's catalog:
 | `it`        | Italian              | `it`     |
 | `nl`        | Dutch                | `nl`     |
 | `ko`        | Korean               | `ko`     |
+| `ar`        | Arabic               | `ar`     |
+| `he`        | Hebrew               | `he`     |
 
 Pass a translation and a locale to the root. The locale goes to your source too, which labels and
 describes the entries in it, and formats dates. A locale such as `de-AT` falls back to `de`,
@@ -345,5 +347,19 @@ describes the entries in it, and formats dates. A locale such as `de-AT` falls b
 For another language, write an `AuditTranslation` (the type from
 `@auditeur/svelte/translations`); TypeScript lists every text it needs. Labels and descriptions
 come from each event's `label` and `describe`, so give your own events the same languages.
-Arabic, Hebrew and other right-to-left languages are not supported yet: the blocks are laid out
-left to right.
+
+### Right to left
+
+Arabic and Hebrew read right to left. Their translations set `direction: 'rtl'`, and the roots
+pass it on as `dir`: the layout mirrors, the detail sheet opens from the left, and the arrows in
+the changes column point the other way. For your own right-to-left translation, set
+`direction: 'rtl'` in it.
+
+Names, emails, values and targets are isolated (`<bdi>`), so an English name or an email keeps
+its order inside an Arabic sentence, and an Arabic name inside an English one. Code stays left
+to right in any language: actions such as `member.role_updated`, filters, request ids and the
+stream settings.
+
+The blocks use `start` and `end` classes (`ps-2`, `text-start`), never `left` and `right`, so
+copies you change should too. The shadcn table header aligns left by itself: the blocks pass
+`text-start` to it.

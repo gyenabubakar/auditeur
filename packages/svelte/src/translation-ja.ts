@@ -50,6 +50,7 @@ export const ja: AuditTranslation = {
     },
     loading: '監査ログを読み込んでいます',
     detail: {
+      close: '閉じる',
       occurredAt: '日時',
       recordedAt: '記録日時',
       outcome: '結果',

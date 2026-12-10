@@ -36,6 +36,8 @@ export const ImpersonationStarted = defineEvent('impersonation.started', {
     it: 'Accesso come utente avviato',
     nl: 'Inloggen als gebruiker gestart',
     ko: '사용자로 접속 시작됨',
+    ar: 'بدء الوصول بصفة مستخدم',
+    he: 'התחלת גישה כמשתמש',
   },
   describe: {
     en: (e) => d`${operatorOf(e.actor)} started acting as ${e.affectedUser}`,
@@ -48,6 +50,8 @@ export const ImpersonationStarted = defineEvent('impersonation.started', {
     it: (e) => d`${operatorOf(e.actor)} ha iniziato ad agire come ${e.affectedUser}`,
     nl: (e) => d`${operatorOf(e.actor)} is gestart met handelen als ${e.affectedUser}`,
     ko: (e) => d`${operatorOf(e.actor)}이(가) ${e.affectedUser}(으)로 활동을 시작했습니다`,
+    ar: (e) => d`بدأ ${operatorOf(e.actor)} العمل بصفة ${e.affectedUser}`,
+    he: (e) => d`${operatorOf(e.actor)} החל לפעול בתור ${e.affectedUser}`,
   },
 });
 
@@ -65,6 +69,8 @@ export const ImpersonationEnded = defineEvent('impersonation.ended', {
     it: 'Accesso come utente terminato',
     nl: 'Inloggen als gebruiker beëindigd',
     ko: '사용자로 접속 종료됨',
+    ar: 'انتهاء الوصول بصفة مستخدم',
+    he: 'סיום גישה כמשתמש',
   },
   describe: {
     en: (e) => d`${operatorOf(e.actor)} stopped acting as ${e.affectedUser}`,
@@ -77,5 +83,7 @@ export const ImpersonationEnded = defineEvent('impersonation.ended', {
     it: (e) => d`${operatorOf(e.actor)} ha smesso di agire come ${e.affectedUser}`,
     nl: (e) => d`${operatorOf(e.actor)} is gestopt met handelen als ${e.affectedUser}`,
     ko: (e) => d`${operatorOf(e.actor)}이(가) ${e.affectedUser}(으)로서의 활동을 종료했습니다`,
+    ar: (e) => d`أنهى ${operatorOf(e.actor)} العمل بصفة ${e.affectedUser}`,
+    he: (e) => d`${operatorOf(e.actor)} סיים לפעול בתור ${e.affectedUser}`,
   },
 });

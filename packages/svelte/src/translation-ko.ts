@@ -50,6 +50,7 @@ export const ko: AuditTranslation = {
     },
     loading: '감사 로그를 불러오는 중입니다',
     detail: {
+      close: '닫기',
       occurredAt: '일시',
       recordedAt: '기록 일시',
       outcome: '결과',

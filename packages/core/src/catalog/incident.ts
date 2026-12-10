@@ -25,6 +25,8 @@ export const IncidentAcknowledged = defineEvent('incident.acknowledged', {
     it: 'Incidente preso in carico',
     nl: 'Incident bevestigd',
     ko: '인시던트 확인됨',
+    ar: 'تم الإقرار باستلام الحادثة',
+    he: 'אירוע התקבל לטיפול',
   },
   describe: {
     en: (e) => d`${e.actor} acknowledged the incident ${e.target}`,
@@ -37,6 +39,8 @@ export const IncidentAcknowledged = defineEvent('incident.acknowledged', {
     it: (e) => d`${e.actor} ha preso in carico l'incidente ${e.target}`,
     nl: (e) => d`${e.actor} heeft het incident ${e.target} bevestigd`,
     ko: (e) => d`${e.actor}이(가) ${e.target} 인시던트를 확인했습니다`,
+    ar: (e) => d`أُقرّ باستلام الحادثة ${e.target} بواسطة ${e.actor}`,
+    he: (e) => d`האירוע ${e.target} התקבל לטיפול על ידי ${e.actor}`,
   },
 });
 
@@ -56,6 +60,8 @@ export const IncidentResolved = defineEvent('incident.resolved', {
     it: 'Incidente risolto',
     nl: 'Incident opgelost',
     ko: '인시던트 해결됨',
+    ar: 'تم حل الحادثة',
+    he: 'אירוע נפתר',
   },
   describe: {
     en: (e) => d`${e.actor} resolved the incident ${e.target}`,
@@ -68,5 +74,7 @@ export const IncidentResolved = defineEvent('incident.resolved', {
     it: (e) => d`${e.actor} ha risolto l'incidente ${e.target}`,
     nl: (e) => d`${e.actor} heeft het incident ${e.target} opgelost`,
     ko: (e) => d`${e.actor}이(가) ${e.target} 인시던트를 해결했습니다`,
+    ar: (e) => d`حُلّت الحادثة ${e.target} بواسطة ${e.actor}`,
+    he: (e) => d`האירוע ${e.target} נפתר על ידי ${e.actor}`,
   },
 });

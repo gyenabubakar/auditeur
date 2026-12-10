@@ -1,5 +1,6 @@
 <script lang="ts">
   import { getAuditLogContext } from '@auditeur/svelte';
+  import XIcon from '@lucide/svelte/icons/x';
   import { formatFilter } from 'auditeur/filter';
   import { Badge } from '$lib/components/ui/badge/index.js';
   import { Button } from '$lib/components/ui/button/index.js';
@@ -18,6 +19,7 @@
   const view = getAuditLogView();
   const text = useText();
   const labels = $derived(text.detail);
+  const direction = $derived(view.translation.direction ?? 'ltr');
 
   /**
    * The entry last shown: it stays in the sheet while the sheet slides closed, and its row gets
@@ -66,12 +68,27 @@
 {/snippet}
 
 <Sheet.Root open={log.selected !== null} onOpenChange={(open) => !open && close()}>
-  <Sheet.Content class="w-full overflow-y-auto sm:max-w-xl" onCloseAutoFocus={focusRow}>
+  <!-- The sheet is portalled out of the root, so it takes the direction again. -->
+  <Sheet.Content
+    side={direction === 'rtl' ? 'left' : 'right'}
+    dir={direction}
+    showCloseButton={false}
+    class="w-full overflow-y-auto sm:max-w-xl"
+    onCloseAutoFocus={focusRow}
+  >
+    <Sheet.Close>
+      {#snippet child({ props })}
+        <Button variant="ghost" size="icon-sm" class="absolute end-4 top-4" {...props}>
+          <XIcon />
+          <span class="sr-only">{labels.close}</span>
+        </Button>
+      {/snippet}
+    </Sheet.Close>
     {#if entry}
-      <Sheet.Header>
+      <Sheet.Header class="pe-12">
         <Sheet.Title class="flex flex-wrap items-baseline gap-x-2">
           {entry.label}
-          <code class="text-muted-foreground text-xs font-normal">{entry.action}</code>
+          <code class="text-muted-foreground text-xs font-normal" dir="ltr">{entry.action}</code>
         </Sheet.Title>
         <Sheet.Description>
           <Parts parts={entry.description} />

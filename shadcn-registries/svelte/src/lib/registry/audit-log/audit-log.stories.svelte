@@ -1,5 +1,5 @@
 <script module lang="ts">
-  import { de, fr } from '@auditeur/svelte/translations';
+  import { ar, de, fr, he } from '@auditeur/svelte/translations';
   import { defineMeta } from '@storybook/svelte-vite';
   import AllColumnsPage from '$lib/_test/all-columns-page.svelte';
   import AuditLogPage from '$lib/_test/audit-log-page.svelte';
@@ -39,6 +39,18 @@
 <Story name="Page in French">
   {#await fixtureSource() then source}
     <AuditLogPage {source} locale="fr" translation={fr} />
+  {/await}
+</Story>
+
+<Story name="Page in Arabic, right to left">
+  {#await fixtureSource() then source}
+    <AuditLogPage {source} locale="ar" translation={ar} />
+  {/await}
+</Story>
+
+<Story name="Every column in Hebrew, right to left">
+  {#await fixtureSource() then source}
+    <AllColumnsPage {source} locale="he" translation={he} />
   {/await}
 </Story>
 

@@ -50,6 +50,7 @@ export const nl: AuditTranslation = {
     },
     loading: 'Het auditlog wordt geladen',
     detail: {
+      close: 'Sluiten',
       occurredAt: 'Wanneer',
       recordedAt: 'Vastgelegd',
       outcome: 'Resultaat',

@@ -21,6 +21,8 @@ export const RoleCreated = defineEvent('role.created', {
     it: 'Ruolo creato',
     nl: 'Rol aangemaakt',
     ko: '역할 생성됨',
+    ar: 'تم إنشاء الدور',
+    he: 'תפקיד נוצר',
   },
   describe: {
     en: (e) => d`${e.actor} created the role ${e.target}`,
@@ -33,6 +35,8 @@ export const RoleCreated = defineEvent('role.created', {
     it: (e) => d`${e.actor} ha creato il ruolo ${e.target}`,
     nl: (e) => d`${e.actor} heeft de rol ${e.target} aangemaakt`,
     ko: (e) => d`${e.actor}이(가) ${e.target} 역할을 생성했습니다`,
+    ar: (e) => d`أُنشئ الدور ${e.target} بواسطة ${e.actor}`,
+    he: (e) => d`התפקיד ${e.target} נוצר על ידי ${e.actor}`,
   },
 });
 
@@ -50,6 +54,8 @@ export const RoleUpdated = defineEvent('role.updated', {
     it: 'Ruolo modificato',
     nl: 'Rol bewerkt',
     ko: '역할 편집됨',
+    ar: 'تم تعديل الدور',
+    he: 'תפקיד נערך',
   },
   describe: {
     en: (e) => d`${e.actor} changed the role ${e.target}`,
@@ -62,6 +68,8 @@ export const RoleUpdated = defineEvent('role.updated', {
     it: (e) => d`${e.actor} ha modificato il ruolo ${e.target}`,
     nl: (e) => d`${e.actor} heeft de rol ${e.target} gewijzigd`,
     ko: (e) => d`${e.actor}이(가) ${e.target} 역할을 변경했습니다`,
+    ar: (e) => d`عُدّل الدور ${e.target} بواسطة ${e.actor}`,
+    he: (e) => d`התפקיד ${e.target} שונה על ידי ${e.actor}`,
   },
 });
 
@@ -78,6 +86,8 @@ export const RoleDeleted = defineEvent('role.deleted', {
     it: 'Ruolo eliminato',
     nl: 'Rol verwijderd',
     ko: '역할 삭제됨',
+    ar: 'تم حذف الدور',
+    he: 'תפקיד נמחק',
   },
   describe: {
     en: (e) => d`${e.actor} deleted the role ${e.target}`,
@@ -90,5 +100,7 @@ export const RoleDeleted = defineEvent('role.deleted', {
     it: (e) => d`${e.actor} ha eliminato il ruolo ${e.target}`,
     nl: (e) => d`${e.actor} heeft de rol ${e.target} verwijderd`,
     ko: (e) => d`${e.actor}이(가) ${e.target} 역할을 삭제했습니다`,
+    ar: (e) => d`حُذف الدور ${e.target} بواسطة ${e.actor}`,
+    he: (e) => d`התפקיד ${e.target} נמחק על ידי ${e.actor}`,
   },
 });

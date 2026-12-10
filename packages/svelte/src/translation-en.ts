@@ -47,6 +47,7 @@ export const en: AuditTranslation = {
     },
     loading: 'Loading the audit log',
     detail: {
+      close: 'Close',
       occurredAt: 'When',
       recordedAt: 'Recorded',
       outcome: 'Outcome',

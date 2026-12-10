@@ -3,8 +3,8 @@
 Auditeur ships ready-made events for what most SaaS apps log: sign-ins and accounts, members,
 teams and roles, API keys, impersonation, workspaces, bulk data and incident response. Each one is a plain `defineEvent()`
 with a schema, privacy markers, and a label and a description in English, German, French,
-Spanish, Brazilian Portuguese (`pt-BR`), Japanese, Simplified Chinese (`zh-CN`), Italian, Dutch
-and Korean.
+Spanish, Brazilian Portuguese (`pt-BR`), Japanese, Simplified Chinese (`zh-CN`), Italian, Dutch,
+Korean, Arabic and Hebrew.
 
 ```ts
 import { auditeur, diff } from 'auditeur';

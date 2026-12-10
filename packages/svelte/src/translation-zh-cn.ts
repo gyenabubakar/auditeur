@@ -50,6 +50,7 @@ export const zhCN: AuditTranslation = {
     },
     loading: '正在加载审计日志',
     detail: {
+      close: '关闭',
       occurredAt: '时间',
       recordedAt: '记录时间',
       outcome: '结果',

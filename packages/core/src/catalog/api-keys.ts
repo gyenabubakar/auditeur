@@ -33,6 +33,8 @@ export const ApiKeyCreated = defineEvent('api_key.created', {
     it: 'Chiave API creata',
     nl: 'API-sleutel aangemaakt',
     ko: 'API 키 생성됨',
+    ar: 'تم إنشاء مفتاح API',
+    he: 'מפתח API נוצר',
   },
   describe: {
     en: (e) => d`${e.actor} created the API key ${e.target}`,
@@ -45,6 +47,8 @@ export const ApiKeyCreated = defineEvent('api_key.created', {
     it: (e) => d`${e.actor} ha creato la chiave API ${e.target}`,
     nl: (e) => d`${e.actor} heeft de API-sleutel ${e.target} aangemaakt`,
     ko: (e) => d`${e.actor}이(가) ${e.target} API 키를 생성했습니다`,
+    ar: (e) => d`أُنشئ مفتاح API ${e.target} بواسطة ${e.actor}`,
+    he: (e) => d`מפתח API ${e.target} נוצר על ידי ${e.actor}`,
   },
 });
 
@@ -63,6 +67,8 @@ export const ApiKeyScopesUpdated = defineEvent('api_key.scopes_updated', {
     it: 'Autorizzazioni chiave API modificate',
     nl: 'Machtigingen API-sleutel gewijzigd',
     ko: 'API 키 권한 변경됨',
+    ar: 'تم تغيير صلاحيات مفتاح API',
+    he: 'הרשאות מפתח API שונו',
   },
   describe: {
     en: (e) => d`${e.actor} changed the scopes of the API key ${e.target}`,
@@ -75,6 +81,8 @@ export const ApiKeyScopesUpdated = defineEvent('api_key.scopes_updated', {
     it: (e) => d`${e.actor} ha modificato le autorizzazioni della chiave API ${e.target}`,
     nl: (e) => d`${e.actor} heeft de machtigingen van de API-sleutel ${e.target} gewijzigd`,
     ko: (e) => d`${e.actor}이(가) ${e.target} API 키의 권한을 변경했습니다`,
+    ar: (e) => d`تم تغيير صلاحيات مفتاح API ${e.target} بواسطة ${e.actor}`,
+    he: (e) => d`הרשאות מפתח API ${e.target} שונו על ידי ${e.actor}`,
   },
 });
 
@@ -94,6 +102,8 @@ export const ApiKeyRevoked = defineEvent('api_key.revoked', {
     it: 'Chiave API revocata',
     nl: 'API-sleutel ingetrokken',
     ko: 'API 키 폐기됨',
+    ar: 'تم إبطال مفتاح API',
+    he: 'מפתח API בוטל',
   },
   describe: {
     en: (e) => d`${e.actor} revoked the API key ${e.target}`,
@@ -106,6 +116,8 @@ export const ApiKeyRevoked = defineEvent('api_key.revoked', {
     it: (e) => d`${e.actor} ha revocato la chiave API ${e.target}`,
     nl: (e) => d`${e.actor} heeft de API-sleutel ${e.target} ingetrokken`,
     ko: (e) => d`${e.actor}이(가) ${e.target} API 키를 폐기했습니다`,
+    ar: (e) => d`أُبطل مفتاح API ${e.target} بواسطة ${e.actor}`,
+    he: (e) => d`מפתח API ${e.target} בוטל על ידי ${e.actor}`,
   },
 });
 
@@ -129,6 +141,8 @@ export const ApiKeyUsedDenied = defineEvent('api_key.used_denied', {
     it: 'Chiave API rifiutata',
     nl: 'API-sleutel geweigerd',
     ko: 'API 키 거부됨',
+    ar: 'تم رفض مفتاح API',
+    he: 'מפתח API נדחה',
   },
   describe: {
     en: (e) => d`${e.actor} was refused: it lacks the scope ${e.metadata.scope}`,
@@ -141,5 +155,7 @@ export const ApiKeyUsedDenied = defineEvent('api_key.used_denied', {
     it: (e) => d`Accesso negato a ${e.actor}: manca l'autorizzazione ${e.metadata.scope}`,
     nl: (e) => d`Toegang geweigerd voor ${e.actor}: de machtiging ${e.metadata.scope} ontbreekt`,
     ko: (e) => d`${e.actor}의 접근이 거부되었습니다: ${e.metadata.scope} 권한이 없습니다`,
+    ar: (e) => d`رُفض وصول ${e.actor}: تنقصه الصلاحية ${e.metadata.scope}`,
+    he: (e) => d`הגישה של ${e.actor} נדחתה: חסרה ההרשאה ${e.metadata.scope}`,
   },
 });

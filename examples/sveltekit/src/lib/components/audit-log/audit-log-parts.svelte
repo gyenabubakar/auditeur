@@ -20,7 +20,7 @@
     {:else if part.kind === 'target'}
       <Target target={part.target} />
     {:else if part.kind === 'value'}
-      <span class="font-medium">{valueText(part.value)}</span>
+      <bdi class="font-medium">{valueText(part.value)}</bdi>
     {:else}
       <Hidden value={{ $redacted: part.reason }} />
     {/if}

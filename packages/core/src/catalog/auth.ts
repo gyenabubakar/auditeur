@@ -29,6 +29,8 @@ export const AuthLoginSucceeded = defineEvent('auth.login_succeeded', {
     it: 'Accesso effettuato',
     nl: 'Ingelogd',
     ko: '로그인됨',
+    ar: 'تم تسجيل الدخول',
+    he: 'התחברות בוצעה',
   },
   describe: {
     en: (e) => d`${e.actor} logged in`,
@@ -41,6 +43,8 @@ export const AuthLoginSucceeded = defineEvent('auth.login_succeeded', {
     it: (e) => d`${e.actor} ha effettuato l'accesso`,
     nl: (e) => d`${e.actor} heeft ingelogd`,
     ko: (e) => d`${e.actor}이(가) 로그인했습니다`,
+    ar: (e) => d`سجّل ${e.actor} الدخول`,
+    he: (e) => d`${e.actor} התחבר`,
   },
 });
 
@@ -70,6 +74,8 @@ export const AuthLoginFailed = defineEvent('auth.login_failed', {
     it: 'Accesso non riuscito',
     nl: 'Inloggen mislukt',
     ko: '로그인 실패',
+    ar: 'فشل تسجيل الدخول',
+    he: 'ההתחברות נכשלה',
   },
   describe: {
     en: (e) => d`A login as ${e.metadata.identifier} failed`,
@@ -82,6 +88,8 @@ export const AuthLoginFailed = defineEvent('auth.login_failed', {
     it: (e) => d`Accesso come ${e.metadata.identifier} non riuscito`,
     nl: (e) => d`Inloggen als ${e.metadata.identifier} is mislukt`,
     ko: (e) => d`${e.metadata.identifier}(으)로 로그인에 실패했습니다`,
+    ar: (e) => d`فشل تسجيل الدخول باسم ${e.metadata.identifier}`,
+    he: (e) => d`ההתחברות בשם ${e.metadata.identifier} נכשלה`,
   },
 });
 
@@ -103,6 +111,8 @@ export const AuthLoginBlocked = defineEvent('auth.login_blocked', {
     it: 'Accesso bloccato',
     nl: 'Inloggen geblokkeerd',
     ko: '로그인 차단됨',
+    ar: 'تم حظر تسجيل الدخول',
+    he: 'ההתחברות נחסמה',
   },
   describe: {
     en: (e) => d`A login as ${e.metadata.identifier} was blocked`,
@@ -115,6 +125,8 @@ export const AuthLoginBlocked = defineEvent('auth.login_blocked', {
     it: (e) => d`L'accesso come ${e.metadata.identifier} è stato bloccato`,
     nl: (e) => d`Inloggen als ${e.metadata.identifier} is geblokkeerd`,
     ko: (e) => d`${e.metadata.identifier}(으)로 로그인이 차단되었습니다`,
+    ar: (e) => d`تم حظر تسجيل الدخول باسم ${e.metadata.identifier}`,
+    he: (e) => d`ההתחברות בשם ${e.metadata.identifier} נחסמה`,
   },
 });
 
@@ -131,6 +143,8 @@ export const AuthLogout = defineEvent('auth.logout', {
     it: 'Disconnesso',
     nl: 'Uitgelogd',
     ko: '로그아웃됨',
+    ar: 'تم تسجيل الخروج',
+    he: 'התנתקות בוצעה',
   },
   describe: {
     en: (e) => d`${e.actor} logged out`,
@@ -143,6 +157,8 @@ export const AuthLogout = defineEvent('auth.logout', {
     it: (e) => d`${e.actor} si è disconnesso`,
     nl: (e) => d`${e.actor} heeft uitgelogd`,
     ko: (e) => d`${e.actor}이(가) 로그아웃했습니다`,
+    ar: (e) => d`سجّل ${e.actor} الخروج`,
+    he: (e) => d`${e.actor} התנתק`,
   },
 });
 
@@ -161,6 +177,8 @@ export const AuthMfaEnabled = defineEvent('auth.mfa_enabled', {
     it: 'MFA attivata',
     nl: 'MFA ingeschakeld',
     ko: 'MFA 활성화됨',
+    ar: 'تم تفعيل MFA',
+    he: 'MFA הופעל',
   },
   describe: {
     en: (e) => d`${e.actor} turned on two-factor authentication for ${e.affectedUser}`,
@@ -173,6 +191,8 @@ export const AuthMfaEnabled = defineEvent('auth.mfa_enabled', {
     it: (e) => d`${e.actor} ha attivato l'autenticazione a due fattori per ${e.affectedUser}`,
     nl: (e) => d`${e.actor} heeft tweestapsverificatie ingeschakeld voor ${e.affectedUser}`,
     ko: (e) => d`${e.actor}이(가) ${e.affectedUser}의 2단계 인증을 활성화했습니다`,
+    ar: (e) => d`فعّل ${e.actor} المصادقة الثنائية لـ ${e.affectedUser}`,
+    he: (e) => d`${e.actor} הפעיל אימות דו-שלבי עבור ${e.affectedUser}`,
   },
 });
 
@@ -190,6 +210,8 @@ export const AuthMfaDisabled = defineEvent('auth.mfa_disabled', {
     it: 'MFA disattivata',
     nl: 'MFA uitgeschakeld',
     ko: 'MFA 비활성화됨',
+    ar: 'تم تعطيل MFA',
+    he: 'MFA הושבת',
   },
   describe: {
     en: (e) => d`${e.actor} turned off two-factor authentication for ${e.affectedUser}`,
@@ -203,6 +225,8 @@ export const AuthMfaDisabled = defineEvent('auth.mfa_disabled', {
     it: (e) => d`${e.actor} ha disattivato l'autenticazione a due fattori per ${e.affectedUser}`,
     nl: (e) => d`${e.actor} heeft tweestapsverificatie uitgeschakeld voor ${e.affectedUser}`,
     ko: (e) => d`${e.actor}이(가) ${e.affectedUser}의 2단계 인증을 비활성화했습니다`,
+    ar: (e) => d`عطّل ${e.actor} المصادقة الثنائية لـ ${e.affectedUser}`,
+    he: (e) => d`${e.actor} השבית אימות דו-שלבי עבור ${e.affectedUser}`,
   },
 });
 
@@ -221,6 +245,8 @@ export const AuthPasswordChanged = defineEvent('auth.password_changed', {
     it: 'Password modificata',
     nl: 'Wachtwoord gewijzigd',
     ko: '비밀번호 변경됨',
+    ar: 'تم تغيير كلمة المرور',
+    he: 'הסיסמה שונתה',
   },
   describe: {
     en: (e) => d`${e.actor} changed the password of ${e.affectedUser}`,
@@ -233,6 +259,8 @@ export const AuthPasswordChanged = defineEvent('auth.password_changed', {
     it: (e) => d`${e.actor} ha modificato la password di ${e.affectedUser}`,
     nl: (e) => d`${e.actor} heeft het wachtwoord van ${e.affectedUser} gewijzigd`,
     ko: (e) => d`${e.actor}이(가) ${e.affectedUser}의 비밀번호를 변경했습니다`,
+    ar: (e) => d`غيّر ${e.actor} كلمة مرور ${e.affectedUser}`,
+    he: (e) => d`${e.actor} שינה את הסיסמה של ${e.affectedUser}`,
   },
 });
 
@@ -255,6 +283,8 @@ export const AuthSessionsRevoked = defineEvent('auth.sessions_revoked', {
     it: 'Sessioni terminate',
     nl: 'Sessies beëindigd',
     ko: '세션 종료됨',
+    ar: 'تم إنهاء الجلسات',
+    he: 'ההפעלות הסתיימו',
   },
   describe: {
     en: (e) => d`${e.actor} ended the sessions of ${e.affectedUser}`,
@@ -267,6 +297,8 @@ export const AuthSessionsRevoked = defineEvent('auth.sessions_revoked', {
     it: (e) => d`${e.actor} ha terminato le sessioni di ${e.affectedUser}`,
     nl: (e) => d`${e.actor} heeft de sessies van ${e.affectedUser} beëindigd`,
     ko: (e) => d`${e.actor}이(가) ${e.affectedUser}의 세션을 종료했습니다`,
+    ar: (e) => d`أنهى ${e.actor} جلسات ${e.affectedUser}`,
+    he: (e) => d`${e.actor} סיים את ההפעלות של ${e.affectedUser}`,
   },
 });
 
@@ -288,6 +320,8 @@ export const AuthUserCreated = defineEvent('auth.user_created', {
     it: 'Account creato',
     nl: 'Account aangemaakt',
     ko: '계정 생성됨',
+    ar: 'تم إنشاء الحساب',
+    he: 'החשבון נוצר',
   },
   describe: {
     en: (e) => d`An account was created for ${e.affectedUser}`,
@@ -300,6 +334,8 @@ export const AuthUserCreated = defineEvent('auth.user_created', {
     it: (e) => d`È stato creato un account per ${e.affectedUser}`,
     nl: (e) => d`Er is een account aangemaakt voor ${e.affectedUser}`,
     ko: (e) => d`${e.affectedUser}의 계정이 생성되었습니다`,
+    ar: (e) => d`تم إنشاء حساب لـ ${e.affectedUser}`,
+    he: (e) => d`נוצר חשבון עבור ${e.affectedUser}`,
   },
 });
 
@@ -316,6 +352,8 @@ export const AuthUserDeleted = defineEvent('auth.user_deleted', {
     it: 'Account eliminato',
     nl: 'Account verwijderd',
     ko: '계정 삭제됨',
+    ar: 'تم حذف الحساب',
+    he: 'החשבון נמחק',
   },
   describe: {
     en: (e) => d`${e.actor} deleted the account of ${e.affectedUser}`,
@@ -328,6 +366,8 @@ export const AuthUserDeleted = defineEvent('auth.user_deleted', {
     it: (e) => d`${e.actor} ha eliminato l'account di ${e.affectedUser}`,
     nl: (e) => d`${e.actor} heeft het account van ${e.affectedUser} verwijderd`,
     ko: (e) => d`${e.actor}이(가) ${e.affectedUser}의 계정을 삭제했습니다`,
+    ar: (e) => d`حذف ${e.actor} حساب ${e.affectedUser}`,
+    he: (e) => d`${e.actor} מחק את החשבון של ${e.affectedUser}`,
   },
 });
 
@@ -347,6 +387,8 @@ export const AuthEmailChanged = defineEvent('auth.email_changed', {
     it: 'E-mail modificata',
     nl: 'E-mailadres gewijzigd',
     ko: '이메일 변경됨',
+    ar: 'تم تغيير البريد الإلكتروني',
+    he: 'האימייל שונה',
   },
   describe: {
     en: (e) => d`${e.actor} changed the email of ${e.affectedUser}`,
@@ -359,6 +401,8 @@ export const AuthEmailChanged = defineEvent('auth.email_changed', {
     it: (e) => d`${e.actor} ha modificato l'e-mail di ${e.affectedUser}`,
     nl: (e) => d`${e.actor} heeft het e-mailadres van ${e.affectedUser} gewijzigd`,
     ko: (e) => d`${e.actor}이(가) ${e.affectedUser}의 이메일을 변경했습니다`,
+    ar: (e) => d`غيّر ${e.actor} البريد الإلكتروني لـ ${e.affectedUser}`,
+    he: (e) => d`${e.actor} שינה את האימייל של ${e.affectedUser}`,
   },
 });
 
@@ -377,6 +421,8 @@ export const AuthAccountLinked = defineEvent('auth.account_linked', {
     it: 'Account collegato',
     nl: 'Account gekoppeld',
     ko: '계정 연결됨',
+    ar: 'تم ربط الحساب',
+    he: 'החשבון קושר',
   },
   describe: {
     en: (e) => d`${e.actor} linked ${e.metadata.provider} to the account of ${e.affectedUser}`,
@@ -392,6 +438,8 @@ export const AuthAccountLinked = defineEvent('auth.account_linked', {
       d`${e.actor} heeft ${e.metadata.provider} gekoppeld aan het account van ${e.affectedUser}`,
     ko: (e) =>
       d`${e.actor}이(가) ${e.metadata.provider}을(를) ${e.affectedUser}의 계정에 연결했습니다`,
+    ar: (e) => d`ربط ${e.actor} ${e.metadata.provider} بحساب ${e.affectedUser}`,
+    he: (e) => d`${e.actor} קישר את ${e.metadata.provider} לחשבון של ${e.affectedUser}`,
   },
 });
 
@@ -409,6 +457,8 @@ export const AuthAccountUnlinked = defineEvent('auth.account_unlinked', {
     it: 'Account scollegato',
     nl: 'Account ontkoppeld',
     ko: '계정 연결 해제됨',
+    ar: 'تم فصل الحساب',
+    he: 'קישור החשבון הוסר',
   },
   describe: {
     en: (e) => d`${e.actor} unlinked ${e.metadata.provider} from the account of ${e.affectedUser}`,
@@ -424,6 +474,8 @@ export const AuthAccountUnlinked = defineEvent('auth.account_unlinked', {
       d`${e.actor} heeft ${e.metadata.provider} ontkoppeld van het account van ${e.affectedUser}`,
     ko: (e) =>
       d`${e.actor}이(가) ${e.affectedUser}의 계정에서 ${e.metadata.provider}의 연결을 해제했습니다`,
+    ar: (e) => d`فصل ${e.actor} ${e.metadata.provider} عن حساب ${e.affectedUser}`,
+    he: (e) => d`${e.actor} הסיר את הקישור של ${e.metadata.provider} מהחשבון של ${e.affectedUser}`,
   },
 });
 
@@ -441,6 +493,8 @@ export const AuthMfaBackupCodesRegenerated = defineEvent('auth.mfa_backup_codes_
     it: 'Codici di backup rigenerati',
     nl: 'Back-upcodes opnieuw gegenereerd',
     ko: '백업 코드 재생성됨',
+    ar: 'تم تجديد رموز النسخ الاحتياطي',
+    he: 'קודי גיבוי נוצרו מחדש',
   },
   describe: {
     en: (e) => d`${e.actor} made new backup codes for ${e.affectedUser}`,
@@ -453,6 +507,8 @@ export const AuthMfaBackupCodesRegenerated = defineEvent('auth.mfa_backup_codes_
     it: (e) => d`${e.actor} ha generato nuovi codici di backup per ${e.affectedUser}`,
     nl: (e) => d`${e.actor} heeft nieuwe back-upcodes gemaakt voor ${e.affectedUser}`,
     ko: (e) => d`${e.actor}이(가) ${e.affectedUser}의 새 백업 코드를 생성했습니다`,
+    ar: (e) => d`أنشأ ${e.actor} رموز نسخ احتياطي جديدة لـ ${e.affectedUser}`,
+    he: (e) => d`${e.actor} יצר קודי גיבוי חדשים עבור ${e.affectedUser}`,
   },
 });
 
@@ -474,6 +530,8 @@ export const AuthSsoEnabled = defineEvent('auth.sso_enabled', {
     it: 'SSO attivato',
     nl: 'SSO ingeschakeld',
     ko: 'SSO 활성화됨',
+    ar: 'تم تفعيل SSO',
+    he: 'SSO הופעל',
   },
   describe: {
     en: (e) => d`${e.actor} turned on single sign-on with ${e.target}`,
@@ -486,5 +544,7 @@ export const AuthSsoEnabled = defineEvent('auth.sso_enabled', {
     it: (e) => d`${e.actor} ha attivato il single sign-on con ${e.target}`,
     nl: (e) => d`${e.actor} heeft single sign-on ingeschakeld met ${e.target}`,
     ko: (e) => d`${e.actor}이(가) ${e.target}을(를) 통한 싱글 사인온을 활성화했습니다`,
+    ar: (e) => d`فعّل ${e.actor} تسجيل الدخول الموحّد عبر ${e.target}`,
+    he: (e) => d`${e.actor} הפעיל התחברות יחידה דרך ${e.target}`,
   },
 });

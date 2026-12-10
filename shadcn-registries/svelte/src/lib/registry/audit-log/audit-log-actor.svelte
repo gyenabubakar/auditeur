@@ -12,7 +12,7 @@
   <User user={actor.user} />
 {:else if actor.type === 'api_key'}
   <span>
-    {actor.key.name ?? actor.key.prefix ?? text.actor.apiKey}
+    <bdi>{actor.key.name ?? actor.key.prefix ?? text.actor.apiKey}</bdi>
     <span class="text-muted-foreground">{text.actor.issuedBy}</span>
     <User user={actor.issuedBy} />
   </span>
@@ -24,14 +24,14 @@
   </span>
 {:else if actor.type === 'agent'}
   <span>
-    {actor.name}
+    <bdi>{actor.name}</bdi>
     {#if actor.onBehalfOf}
       <span class="text-muted-foreground">{text.actor.onBehalfOf}</span>
       <User user={actor.onBehalfOf} />
     {/if}
   </span>
 {:else if actor.type === 'system'}
-  <span>{actor.name}</span>
+  <bdi>{actor.name}</bdi>
 {:else}
   <span class="text-muted-foreground">{text.actor.anonymous}</span>
 {/if}

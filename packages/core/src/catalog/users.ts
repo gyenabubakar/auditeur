@@ -21,6 +21,8 @@ export const UserRoleUpdated = defineEvent('user.role_updated', {
     it: 'Ruolo modificato',
     nl: 'Rol gewijzigd',
     ko: '역할 변경됨',
+    ar: 'تم تغيير الدور',
+    he: 'התפקיד שונה',
   },
   describe: {
     en: (e) => d`${e.actor} changed the role of ${e.affectedUser} to ${e.changes?.after?.role}`,
@@ -38,6 +40,8 @@ export const UserRoleUpdated = defineEvent('user.role_updated', {
       d`${e.actor} heeft de rol van ${e.affectedUser} gewijzigd naar ${e.changes?.after?.role}`,
     ko: (e) =>
       d`${e.actor}이(가) ${e.affectedUser}의 역할을 ${e.changes?.after?.role}(으)로 변경했습니다`,
+    ar: (e) => d`غيّر ${e.actor} دور ${e.affectedUser} إلى ${e.changes?.after?.role}`,
+    he: (e) => d`${e.actor} שינה את התפקיד של ${e.affectedUser} ל-${e.changes?.after?.role}`,
   },
 });
 
@@ -60,6 +64,8 @@ export const UserBanned = defineEvent('user.banned', {
     it: 'Utente bannato',
     nl: 'Gebruiker verbannen',
     ko: '사용자 차단됨',
+    ar: 'تم حظر المستخدم',
+    he: 'המשתמש נחסם',
   },
   describe: {
     en: (e) => d`${e.actor} banned ${e.affectedUser}`,
@@ -72,6 +78,8 @@ export const UserBanned = defineEvent('user.banned', {
     it: (e) => d`${e.actor} ha bannato ${e.affectedUser}`,
     nl: (e) => d`${e.actor} heeft ${e.affectedUser} verbannen`,
     ko: (e) => d`${e.actor}이(가) ${e.affectedUser}을(를) 차단했습니다`,
+    ar: (e) => d`حظر ${e.actor} ${e.affectedUser}`,
+    he: (e) => d`${e.actor} חסם את ${e.affectedUser}`,
   },
 });
 
@@ -88,6 +96,8 @@ export const UserUnbanned = defineEvent('user.unbanned', {
     it: 'Utente sbloccato',
     nl: 'Verbanning opgeheven',
     ko: '사용자 차단 해제됨',
+    ar: 'تم رفع الحظر عن المستخدم',
+    he: 'חסימת המשתמש הוסרה',
   },
   describe: {
     en: (e) => d`${e.actor} lifted the ban on ${e.affectedUser}`,
@@ -100,5 +110,7 @@ export const UserUnbanned = defineEvent('user.unbanned', {
     it: (e) => d`${e.actor} ha revocato il ban di ${e.affectedUser}`,
     nl: (e) => d`${e.actor} heeft de verbanning van ${e.affectedUser} opgeheven`,
     ko: (e) => d`${e.actor}이(가) ${e.affectedUser}의 차단을 해제했습니다`,
+    ar: (e) => d`رفع ${e.actor} الحظر عن ${e.affectedUser}`,
+    he: (e) => d`${e.actor} הסיר את החסימה של ${e.affectedUser}`,
   },
 });

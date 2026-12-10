@@ -39,6 +39,8 @@ export const DataExported = defineEvent('data.exported', {
     it: 'Dati esportati',
     nl: 'Gegevens geëxporteerd',
     ko: '데이터 내보냄',
+    ar: 'تم تصدير البيانات',
+    he: 'נתונים יוצאו',
   },
   describe: {
     en: (e) => d`${e.actor} exported ${e.metadata.resource} as ${e.metadata.format}`,
@@ -53,6 +55,8 @@ export const DataExported = defineEvent('data.exported', {
     nl: (e) => d`${e.actor} heeft ${e.metadata.resource} geëxporteerd als ${e.metadata.format}`,
     ko: (e) =>
       d`${e.actor}이(가) ${e.metadata.format} 형식으로 ${e.metadata.resource} 데이터를 내보냈습니다`,
+    ar: (e) => d`صُدّر ${e.metadata.resource} بصيغة ${e.metadata.format} بواسطة ${e.actor}`,
+    he: (e) => d`${e.metadata.resource} יוצא בפורמט ${e.metadata.format} על ידי ${e.actor}`,
   },
 });
 
@@ -74,6 +78,8 @@ export const DataImported = defineEvent('data.imported', {
     it: 'Dati importati',
     nl: 'Gegevens geïmporteerd',
     ko: '데이터 가져옴',
+    ar: 'تم استيراد البيانات',
+    he: 'נתונים יובאו',
   },
   describe: {
     en: (e) => d`${e.actor} imported ${e.metadata.resource}`,
@@ -86,5 +92,7 @@ export const DataImported = defineEvent('data.imported', {
     it: (e) => d`${e.actor} ha importato ${e.metadata.resource}`,
     nl: (e) => d`${e.actor} heeft ${e.metadata.resource} geïmporteerd`,
     ko: (e) => d`${e.actor}이(가) ${e.metadata.resource} 데이터를 가져왔습니다`,
+    ar: (e) => d`استُورد ${e.metadata.resource} بواسطة ${e.actor}`,
+    he: (e) => d`${e.metadata.resource} יובא על ידי ${e.actor}`,
   },
 });

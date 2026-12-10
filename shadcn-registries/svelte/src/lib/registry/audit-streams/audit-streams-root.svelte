@@ -36,6 +36,10 @@
   });
 </script>
 
-<section class="flex flex-col gap-4" aria-busy={streams.loading}>
+<section
+  class="flex flex-col gap-4"
+  dir={translation.direction ?? 'ltr'}
+  aria-busy={streams.loading}
+>
   {@render children?.()}
 </section>

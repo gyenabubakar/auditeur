@@ -50,6 +50,7 @@ export const de: AuditTranslation = {
     },
     loading: 'Das Audit-Log wird geladen',
     detail: {
+      close: 'Schließen',
       occurredAt: 'Zeitpunkt',
       recordedAt: 'Erfasst',
       outcome: 'Ergebnis',

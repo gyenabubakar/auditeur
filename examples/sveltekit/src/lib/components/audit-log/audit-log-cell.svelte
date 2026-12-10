@@ -21,7 +21,7 @@
   {#if isRedacted(given)}
     <Hidden value={given} />
   {:else if given !== undefined && given !== null}
-    {valueText(given)}
+    <bdi>{valueText(given)}</bdi>
   {/if}
 {/snippet}
 
@@ -36,14 +36,17 @@
 {:else if field === 'changes'}
   {#each entry.changes?.fields ?? [] as changed, index (changed)}
     {#if index > 0}<span class="text-muted-foreground">, </span>{/if}
-    <span class="font-mono text-xs">{changed}</span>
-    <span class="text-muted-foreground">{@render value(sideOf(entry.changes?.before, changed))} →</span>
+    <bdi class="font-mono text-xs">{changed}</bdi>
+    <span class="text-muted-foreground"
+      >{@render value(sideOf(entry.changes?.before, changed))}
+      <span class="inline-block rtl:-scale-x-100" aria-hidden="true">→</span></span
+    >
     {@render value(sideOf(entry.changes?.after, changed))}
   {/each}
 {:else if field === 'country'}
   {#if entry.origin?.country}{countryName(entry.origin.country, view.locale)}{/if}
 {:else if field === 'requestId'}
-  {#if entry.requestId}<code class="text-xs">{entry.requestId}</code>{/if}
+  {#if entry.requestId}<code class="text-xs" dir="ltr">{entry.requestId}</code>{/if}
 {:else if field === 'description'}
   <Parts parts={entry.description} />
 {:else if field === 'outcome'}

@@ -1,5 +1,5 @@
 <script module lang="ts">
-  import { de } from '@auditeur/svelte/translations';
+  import { ar, de } from '@auditeur/svelte/translations';
   import { defineMeta } from '@storybook/svelte-vite';
   import type { AuditStreamsSource, StreamDTO } from 'auditeur';
   import AuditStreamsPage from '$lib/_test/audit-streams-page.svelte';
@@ -43,6 +43,18 @@
 
 <Story name="In German">
   <AuditStreams.Root source={failing} translation={de} locale="de">
+    <AuditStreams.Status />
+    <AuditStreams.List />
+    <AuditStreams.Create>
+      <AuditStreams.Destination type="webhook" />
+      <AuditStreams.Destination type="s3" />
+      <AuditStreams.Filter />
+    </AuditStreams.Create>
+  </AuditStreams.Root>
+</Story>
+
+<Story name="In Arabic, right to left">
+  <AuditStreams.Root source={failing} translation={ar} locale="ar">
     <AuditStreams.Status />
     <AuditStreams.List />
     <AuditStreams.Create>

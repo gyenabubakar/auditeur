@@ -31,6 +31,8 @@ export const MemberInvited = defineEvent('member.invited', {
     it: 'Membro invitato',
     nl: 'Lid uitgenodigd',
     ko: '멤버 초대됨',
+    ar: 'تمت دعوة عضو',
+    he: 'חבר הוזמן',
   },
   describe: {
     en: (e) => d`${e.actor} invited ${e.metadata.email} as ${e.metadata.role}`,
@@ -43,6 +45,8 @@ export const MemberInvited = defineEvent('member.invited', {
     it: (e) => d`${e.actor} ha invitato ${e.metadata.email} come ${e.metadata.role}`,
     nl: (e) => d`${e.actor} heeft ${e.metadata.email} uitgenodigd als ${e.metadata.role}`,
     ko: (e) => d`${e.actor}이(가) ${e.metadata.email}을(를) ${e.metadata.role}(으)로 초대했습니다`,
+    ar: (e) => d`دعا ${e.actor} ${e.metadata.email} بصفة ${e.metadata.role}`,
+    he: (e) => d`${e.actor} הזמין את ${e.metadata.email} בתפקיד ${e.metadata.role}`,
   },
 });
 
@@ -62,6 +66,8 @@ export const MemberJoined = defineEvent('member.joined', {
     it: 'Nuovo membro',
     nl: 'Lid toegetreden',
     ko: '멤버 참여함',
+    ar: 'انضم عضو',
+    he: 'חבר הצטרף',
   },
   describe: {
     en: (e) => d`${e.affectedUser} joined the workspace as ${e.metadata.role}`,
@@ -74,6 +80,8 @@ export const MemberJoined = defineEvent('member.joined', {
     it: (e) => d`${e.affectedUser} è entrato nello spazio di lavoro come ${e.metadata.role}`,
     nl: (e) => d`${e.affectedUser} is toegetreden tot de werkruimte als ${e.metadata.role}`,
     ko: (e) => d`${e.affectedUser}이(가) ${e.metadata.role}(으)로 워크스페이스에 참여했습니다`,
+    ar: (e) => d`انضم ${e.affectedUser} إلى مساحة العمل بصفة ${e.metadata.role}`,
+    he: (e) => d`${e.affectedUser} הצטרף לסביבת העבודה בתפקיד ${e.metadata.role}`,
   },
 });
 
@@ -93,6 +101,8 @@ export const MemberRoleUpdated = defineEvent('member.role_updated', {
     it: 'Ruolo modificato',
     nl: 'Rol gewijzigd',
     ko: '역할 변경됨',
+    ar: 'تم تغيير الدور',
+    he: 'התפקיד שונה',
   },
   describe: {
     en: (e) => d`${e.actor} changed the role of ${e.affectedUser} to ${e.changes?.after?.role}`,
@@ -110,6 +120,8 @@ export const MemberRoleUpdated = defineEvent('member.role_updated', {
       d`${e.actor} heeft de rol van ${e.affectedUser} gewijzigd naar ${e.changes?.after?.role}`,
     ko: (e) =>
       d`${e.actor}이(가) ${e.affectedUser}의 역할을 ${e.changes?.after?.role}(으)로 변경했습니다`,
+    ar: (e) => d`غيّر ${e.actor} دور ${e.affectedUser} إلى ${e.changes?.after?.role}`,
+    he: (e) => d`${e.actor} שינה את התפקיד של ${e.affectedUser} ל-${e.changes?.after?.role}`,
   },
 });
 
@@ -131,6 +143,8 @@ export const MemberRemoved = defineEvent('member.removed', {
     it: 'Membro rimosso',
     nl: 'Lid verwijderd',
     ko: '멤버 제거됨',
+    ar: 'تمت إزالة عضو',
+    he: 'חבר הוסר',
   },
   describe: {
     en: (e) => d`${e.actor} removed ${e.affectedUser}`,
@@ -143,6 +157,8 @@ export const MemberRemoved = defineEvent('member.removed', {
     it: (e) => d`${e.actor} ha rimosso ${e.affectedUser}`,
     nl: (e) => d`${e.actor} heeft ${e.affectedUser} verwijderd`,
     ko: (e) => d`${e.actor}이(가) ${e.affectedUser}을(를) 제거했습니다`,
+    ar: (e) => d`أزال ${e.actor} ${e.affectedUser}`,
+    he: (e) => d`${e.actor} הסיר את ${e.affectedUser}`,
   },
 });
 
@@ -160,6 +176,8 @@ export const MemberInvitationRejected = defineEvent('member.invitation_rejected'
     it: 'Invito rifiutato',
     nl: 'Uitnodiging afgewezen',
     ko: '초대 거절됨',
+    ar: 'تم رفض الدعوة',
+    he: 'ההזמנה נדחתה',
   },
   describe: {
     en: (e) => d`${e.actor} declined an invitation`,
@@ -172,6 +190,8 @@ export const MemberInvitationRejected = defineEvent('member.invitation_rejected'
     it: (e) => d`${e.actor} ha rifiutato un invito`,
     nl: (e) => d`${e.actor} heeft een uitnodiging afgewezen`,
     ko: (e) => d`${e.actor}이(가) 초대를 거절했습니다`,
+    ar: (e) => d`رفض ${e.actor} دعوة`,
+    he: (e) => d`${e.actor} דחה הזמנה`,
   },
 });
 
@@ -192,6 +212,8 @@ export const MemberInvitationCanceled = defineEvent('member.invitation_canceled'
     it: 'Invito annullato',
     nl: 'Uitnodiging ingetrokken',
     ko: '초대 취소됨',
+    ar: 'تم إلغاء الدعوة',
+    he: 'ההזמנה בוטלה',
   },
   describe: {
     en: (e) => d`${e.actor} canceled the invitation of ${e.metadata.email}`,
@@ -204,6 +226,8 @@ export const MemberInvitationCanceled = defineEvent('member.invitation_canceled'
     it: (e) => d`${e.actor} ha annullato l'invito di ${e.metadata.email}`,
     nl: (e) => d`${e.actor} heeft de uitnodiging van ${e.metadata.email} ingetrokken`,
     ko: (e) => d`${e.actor}이(가) ${e.metadata.email}의 초대를 취소했습니다`,
+    ar: (e) => d`ألغى ${e.actor} دعوة ${e.metadata.email}`,
+    he: (e) => d`${e.actor} ביטל את ההזמנה של ${e.metadata.email}`,
   },
 });
 
@@ -228,6 +252,8 @@ export const MemberSupportNoteAdded = defineEvent('member.support_note_added', {
     it: 'Nota di supporto aggiunta',
     nl: 'Supportnotitie toegevoegd',
     ko: '지원 메모 추가됨',
+    ar: 'تمت إضافة ملاحظة دعم',
+    he: 'הערת תמיכה נוספה',
   },
   describe: {
     en: (e) => d`${e.actor} added a support note about ${e.affectedUser}`,
@@ -240,5 +266,7 @@ export const MemberSupportNoteAdded = defineEvent('member.support_note_added', {
     it: (e) => d`${e.actor} ha aggiunto una nota di supporto su ${e.affectedUser}`,
     nl: (e) => d`${e.actor} heeft een supportnotitie over ${e.affectedUser} toegevoegd`,
     ko: (e) => d`${e.actor}이(가) ${e.affectedUser}에 대한 지원 메모를 추가했습니다`,
+    ar: (e) => d`أضاف ${e.actor} ملاحظة دعم بخصوص ${e.affectedUser}`,
+    he: (e) => d`${e.actor} הוסיף הערת תמיכה על ${e.affectedUser}`,
   },
 });

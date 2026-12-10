@@ -50,6 +50,7 @@
     role="combobox"
     autocomplete="off"
     spellcheck={false}
+    dir="ltr"
     class="font-mono text-sm"
     {placeholder}
     aria-expanded={showSuggestions}
@@ -72,12 +73,14 @@
     {onkeydown}
   />
 
+  <!-- Filter keys read left to right in any language, like the input, so `left-0`, not `start-0`. -->
   <ul
     id="{id}-suggestions"
     role="listbox"
     aria-label={label}
     hidden={!showSuggestions}
-    class="bg-popover text-popover-foreground absolute top-full z-50 mt-1 max-h-72 w-full overflow-y-auto sm:w-80 rounded-md border p-1 shadow-md"
+    dir="ltr"
+    class="bg-popover text-popover-foreground absolute top-full left-0 z-50 mt-1 max-h-72 w-full overflow-y-auto sm:w-80 rounded-md border p-1 shadow-md"
   >
     {#each input.suggestions as suggestion, index (suggestion.insert)}
       <!-- The look of shadcn's Command items: the mouse and the arrow keys move one highlight. -->

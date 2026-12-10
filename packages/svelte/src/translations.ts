@@ -1,7 +1,9 @@
+export { ar } from './translation-ar.js';
 export { de } from './translation-de.js';
 export { en } from './translation-en.js';
 export { es } from './translation-es.js';
 export { fr } from './translation-fr.js';
+export { he } from './translation-he.js';
 export { it } from './translation-it.js';
 export { ja } from './translation-ja.js';
 export { ko } from './translation-ko.js';

@@ -50,6 +50,7 @@ export const es: AuditTranslation = {
     },
     loading: 'Cargando el registro de auditoría',
     detail: {
+      close: 'Cerrar',
       occurredAt: 'Cuándo',
       recordedAt: 'Registrado',
       outcome: 'Resultado',

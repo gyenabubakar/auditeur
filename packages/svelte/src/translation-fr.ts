@@ -50,6 +50,7 @@ export const fr: AuditTranslation = {
     },
     loading: "Chargement du journal d'audit",
     detail: {
+      close: 'Fermer',
       occurredAt: 'Quand',
       recordedAt: 'Enregistré',
       outcome: 'Résultat',

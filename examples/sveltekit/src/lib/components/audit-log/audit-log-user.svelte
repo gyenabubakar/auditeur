@@ -12,7 +12,7 @@
 {#if isRedacted(user.name) && isRedacted(user.email)}
   <Hidden value={user.name} />
 {:else if view.user}
-  {@render view.user(user)}
+  <bdi>{@render view.user(user)}</bdi>
 {:else}
-  <span>{userLabel(user)}</span>
+  <bdi>{userLabel(user)}</bdi>
 {/if}

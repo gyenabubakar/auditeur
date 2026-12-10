@@ -1,11 +1,18 @@
 <script lang="ts">
+  import type { AuditTranslation } from '@auditeur/svelte/translations';
   import type { AuditSource } from 'auditeur';
   import * as AuditLog from '$lib/registry/audit-log/index.js';
 
-  let { source }: { source: AuditSource } = $props();
+  interface Props {
+    source: AuditSource;
+    locale?: string;
+    translation?: AuditTranslation;
+  }
+
+  let { source, locale, translation }: Props = $props();
 </script>
 
-<AuditLog.Root {source}>
+<AuditLog.Root {source} {locale} {...translation ? { translation } : {}}>
   <AuditLog.Table>
     <AuditLog.Column field="occurredAt" />
     <AuditLog.Column field="recordedAt" />

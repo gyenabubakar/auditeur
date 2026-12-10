@@ -3,6 +3,8 @@
  * `@auditeur/svelte/translations`, to a root block as `translation`, or write your own.
  */
 export interface AuditTranslation {
+  /** Which way the language reads. The blocks set it as `dir`. Defaults to `ltr`. */
+  direction?: 'ltr' | 'rtl';
   log: AuditLogText;
   streams: AuditStreamsText;
 }
@@ -98,6 +100,8 @@ export interface PaginationText {
 }
 
 export interface DetailText {
+  /** The close button's name, read out by screen readers. */
+  close: string;
   occurredAt: string;
   recordedAt: string;
   outcome: string;

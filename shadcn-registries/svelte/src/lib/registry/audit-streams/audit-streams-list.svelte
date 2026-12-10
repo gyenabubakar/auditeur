@@ -30,10 +30,10 @@
   <Table.Root aria-label={labels.label}>
     <Table.Header>
       <Table.Row>
-        <Table.Head scope="col">{labels.destination}</Table.Head>
-        <Table.Head scope="col">{labels.filter}</Table.Head>
-        <Table.Head scope="col">{labels.status}</Table.Head>
-        <Table.Head scope="col">{labels.lastDelivery}</Table.Head>
+        <Table.Head scope="col" class="text-start">{labels.destination}</Table.Head>
+        <Table.Head scope="col" class="text-start">{labels.filter}</Table.Head>
+        <Table.Head scope="col" class="text-start">{labels.status}</Table.Head>
+        <Table.Head scope="col" class="text-start">{labels.lastDelivery}</Table.Head>
         <Table.Head scope="col"><span class="sr-only">{labels.actions}</span></Table.Head>
       </Table.Row>
     </Table.Header>
@@ -44,7 +44,7 @@
         <Table.Row>
           <Table.Cell class="font-medium">{destinationLabel(text, stream.destinationType)}</Table.Cell>
           <Table.Cell>
-            {#if stream.filter}<code class="text-xs">{stream.filter}</code>{:else}{labels.allEntries}{/if}
+            {#if stream.filter}<code class="text-xs" dir="ltr">{stream.filter}</code>{:else}{labels.allEntries}{/if}
           </Table.Cell>
           <Table.Cell>
             <Badge

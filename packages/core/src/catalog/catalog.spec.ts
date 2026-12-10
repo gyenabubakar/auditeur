@@ -56,7 +56,7 @@ const CATALOG = EVENTS.filter(
   (event) => !(lifecycle.LIFECYCLE_EVENTS as readonly unknown[]).includes(event),
 );
 
-const LOCALES = ['en', 'de', 'fr', 'es', 'pt-BR', 'ja', 'zh-CN', 'it', 'nl', 'ko'];
+const LOCALES = ['en', 'de', 'fr', 'es', 'pt-BR', 'ja', 'zh-CN', 'it', 'nl', 'ko', 'ar', 'he'];
 
 interface Case {
   actor?: ActorInput;
@@ -569,7 +569,7 @@ describe('the event catalog', () => {
     }
   });
 
-  it('labels and describes every event in ten languages, keeping every part', async () => {
+  it('labels and describes every event in twelve languages, keeping every part', async () => {
     const t = setup();
 
     await t.writeAll();

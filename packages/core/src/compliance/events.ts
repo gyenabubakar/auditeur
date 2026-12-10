@@ -14,6 +14,8 @@ export const AuditLogEvidenceGenerated = defineInternalEvent('audit_log.evidence
     it: 'Evidenza generata',
     nl: 'Bewijs gegenereerd',
     ko: '증빙 생성됨',
+    ar: 'تم إنشاء الأدلة',
+    he: 'ראיות נוצרו',
   },
   standalone: true,
   metadata: ANY_METADATA,

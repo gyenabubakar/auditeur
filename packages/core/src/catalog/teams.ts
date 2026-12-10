@@ -20,6 +20,8 @@ export const TeamCreated = defineEvent('team.created', {
     it: 'Team creato',
     nl: 'Team aangemaakt',
     ko: '팀 생성됨',
+    ar: 'تم إنشاء الفريق',
+    he: 'צוות נוצר',
   },
   describe: {
     en: (e) => d`${e.actor} created the team ${e.target}`,
@@ -32,6 +34,8 @@ export const TeamCreated = defineEvent('team.created', {
     it: (e) => d`${e.actor} ha creato il team ${e.target}`,
     nl: (e) => d`${e.actor} heeft het team ${e.target} aangemaakt`,
     ko: (e) => d`${e.actor}이(가) ${e.target} 팀을 생성했습니다`,
+    ar: (e) => d`أُنشئ الفريق ${e.target} بواسطة ${e.actor}`,
+    he: (e) => d`הצוות ${e.target} נוצר על ידי ${e.actor}`,
   },
 });
 
@@ -49,6 +53,8 @@ export const TeamUpdated = defineEvent('team.updated', {
     it: 'Team modificato',
     nl: 'Team gewijzigd',
     ko: '팀 변경됨',
+    ar: 'تم تغيير الفريق',
+    he: 'צוות שונה',
   },
   describe: {
     en: (e) => d`${e.actor} changed the team ${e.target}`,
@@ -61,6 +67,8 @@ export const TeamUpdated = defineEvent('team.updated', {
     it: (e) => d`${e.actor} ha modificato il team ${e.target}`,
     nl: (e) => d`${e.actor} heeft het team ${e.target} gewijzigd`,
     ko: (e) => d`${e.actor}이(가) ${e.target} 팀을 변경했습니다`,
+    ar: (e) => d`غُيّر الفريق ${e.target} بواسطة ${e.actor}`,
+    he: (e) => d`הצוות ${e.target} שונה על ידי ${e.actor}`,
   },
 });
 
@@ -77,6 +85,8 @@ export const TeamDeleted = defineEvent('team.deleted', {
     it: 'Team eliminato',
     nl: 'Team verwijderd',
     ko: '팀 삭제됨',
+    ar: 'تم حذف الفريق',
+    he: 'צוות נמחק',
   },
   describe: {
     en: (e) => d`${e.actor} deleted the team ${e.target}`,
@@ -89,6 +99,8 @@ export const TeamDeleted = defineEvent('team.deleted', {
     it: (e) => d`${e.actor} ha eliminato il team ${e.target}`,
     nl: (e) => d`${e.actor} heeft het team ${e.target} verwijderd`,
     ko: (e) => d`${e.actor}이(가) ${e.target} 팀을 삭제했습니다`,
+    ar: (e) => d`حُذف الفريق ${e.target} بواسطة ${e.actor}`,
+    he: (e) => d`הצוות ${e.target} נמחק על ידי ${e.actor}`,
   },
 });
 
@@ -106,6 +118,8 @@ export const TeamMemberAdded = defineEvent('team.member_added', {
     it: 'Membro del team aggiunto',
     nl: 'Teamlid toegevoegd',
     ko: '팀 멤버 추가됨',
+    ar: 'تمت إضافة عضو إلى الفريق',
+    he: 'חבר צוות נוסף',
   },
   describe: {
     en: (e) => d`${e.actor} added ${e.affectedUser} to the team ${e.target}`,
@@ -118,6 +132,8 @@ export const TeamMemberAdded = defineEvent('team.member_added', {
     it: (e) => d`${e.actor} ha aggiunto ${e.affectedUser} al team ${e.target}`,
     nl: (e) => d`${e.actor} heeft ${e.affectedUser} toegevoegd aan het team ${e.target}`,
     ko: (e) => d`${e.actor}이(가) ${e.affectedUser}을(를) ${e.target} 팀에 추가했습니다`,
+    ar: (e) => d`أُضيف ${e.affectedUser} إلى الفريق ${e.target} بواسطة ${e.actor}`,
+    he: (e) => d`הוספת ${e.affectedUser} לצוות ${e.target} בוצעה על ידי ${e.actor}`,
   },
 });
 
@@ -135,6 +151,8 @@ export const TeamMemberRemoved = defineEvent('team.member_removed', {
     it: 'Membro del team rimosso',
     nl: 'Teamlid verwijderd',
     ko: '팀 멤버 제거됨',
+    ar: 'تمت إزالة عضو من الفريق',
+    he: 'חבר צוות הוסר',
   },
   describe: {
     en: (e) => d`${e.actor} removed ${e.affectedUser} from the team ${e.target}`,
@@ -147,5 +165,7 @@ export const TeamMemberRemoved = defineEvent('team.member_removed', {
     it: (e) => d`${e.actor} ha rimosso ${e.affectedUser} dal team ${e.target}`,
     nl: (e) => d`${e.actor} heeft ${e.affectedUser} verwijderd uit het team ${e.target}`,
     ko: (e) => d`${e.actor}이(가) ${e.affectedUser}을(를) ${e.target} 팀에서 제거했습니다`,
+    ar: (e) => d`أُزيل ${e.affectedUser} من الفريق ${e.target} بواسطة ${e.actor}`,
+    he: (e) => d`הסרת ${e.affectedUser} מהצוות ${e.target} בוצעה על ידי ${e.actor}`,
   },
 });

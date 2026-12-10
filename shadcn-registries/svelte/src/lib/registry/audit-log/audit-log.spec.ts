@@ -1,9 +1,9 @@
-import { de, en } from '@auditeur/svelte/translations';
+import { ar, de, en } from '@auditeur/svelte/translations';
 import { FIXTURE_QUESTIONS, FIXTURE_SIZE } from 'auditeur/testing';
 import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
-import { userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import type { AuditSource } from 'auditeur';
 import AllColumnsPage from '$lib/_test/all-columns-page.svelte';
 import AuditLogPage from '$lib/_test/audit-log-page.svelte';
@@ -116,6 +116,75 @@ describe('the audit log blocks', () => {
     await expect
       .element(screen.getByRole('button', { name: 'Als CSV exportieren' }))
       .toBeInTheDocument();
+  });
+
+  it('lay out right to left in Arabic, and keep names and code in order', async () => {
+    const screen = await render(AllColumnsPage, {
+      source: await fixtureSource(),
+      translation: ar,
+      locale: 'ar',
+    });
+
+    await expect.element(screen.getByRole('row').nth(1)).toBeInTheDocument();
+    expect(screen.container.querySelector('section')?.dir).toBe('rtl');
+
+    const header = screen.getByRole('columnheader').first().element();
+    const row = screen.getByRole('row').nth(1).element();
+
+    // The first column is on the right.
+    expect(header.getBoundingClientRect().right).toBeCloseTo(row.getBoundingClientRect().right, 0);
+
+    const arrow = screen.container.querySelector('[aria-hidden="true"].rtl\\:-scale-x-100');
+
+    expect(getComputedStyle(arrow!).scale).toBe('-1 1');
+    expect(screen.container.querySelector('bdi')?.textContent).toBeTruthy();
+    expect(screen.container.querySelector('[data-testid="entry-id"]')).not.toBeNull();
+    await noAxeViolations();
+
+    await screen.getByRole('row').filter({ hasText: ar.log.outcome.denied }).first().click();
+
+    const dialog = screen.getByRole('dialog');
+
+    await expect.element(dialog).toHaveAttribute('dir', 'rtl');
+    await expect
+      .element(dialog.getByRole('button', { name: ar.log.detail.close }))
+      .toBeInTheDocument();
+    await expect
+      .element(dialog.getByText(/^[a-z_]+\.[a-z_.]+$/).first())
+      .toHaveAttribute('dir', 'ltr');
+    // After the slide in: it opens from the left.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(dialog.element().getBoundingClientRect().left).toBe(0);
+    await noAxeViolations(dialog.element());
+  });
+
+  it('keep the filter and its suggestions left to right in Arabic', async () => {
+    const { innerWidth, innerHeight } = window;
+
+    // Wide enough for the list to be narrower than the input, so its side shows.
+    await page.viewport(1280, 800);
+
+    try {
+      const screen = await render(AuditLogPage, {
+        source: await fixtureSource(),
+        translation: ar,
+        locale: 'ar',
+      });
+      const input = screen.getByRole('combobox');
+
+      await input.fill('act');
+
+      const list = screen.getByRole('listbox');
+
+      await expect.element(list.getByRole('option').first()).toBeInTheDocument();
+      // In right to left, `actor:` would show as `:actor`.
+      expect(getComputedStyle(list.getByRole('option').first().element()).direction).toBe('ltr');
+      expect(list.element().getBoundingClientRect().left).toBe(
+        input.element().getBoundingClientRect().left,
+      );
+    } finally {
+      await page.viewport(innerWidth, innerHeight);
+    }
   });
 
   it('list the questions given as Preset children before the source ones', async () => {

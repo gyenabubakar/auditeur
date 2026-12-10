@@ -100,6 +100,7 @@
         <Input
           type={field.kind === 'secret' ? 'password' : field.kind}
           required={field.required}
+          dir="ltr"
           autocomplete="off"
           placeholder={field.placeholder}
           value={values[field.name] ?? ''}

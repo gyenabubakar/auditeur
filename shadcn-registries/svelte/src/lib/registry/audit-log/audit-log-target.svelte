@@ -10,9 +10,9 @@
 </script>
 
 {#if view.target}
-  {@render view.target(target)}
+  <bdi>{@render view.target(target)}</bdi>
 {:else if isRedacted(target.name)}
-  <span>{target.type} <Hidden value={target.name} /></span>
+  <span><bdi>{target.type}</bdi> <Hidden value={target.name} /></span>
 {:else}
-  <span>{target.name ?? `${target.type} ${target.id}`}</span>
+  <bdi>{target.name ?? `${target.type} ${target.id}`}</bdi>
 {/if}
