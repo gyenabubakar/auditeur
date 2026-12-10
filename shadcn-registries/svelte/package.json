@@ -6,13 +6,17 @@
   "scripts": {
     "build": "node scripts/write-registry.ts && prettier --write registry.json --log-level=error && shadcn-svelte registry build ./registry.json --output dist/r",
     "test": "vitest run",
-    "typecheck": "svelte-check --tsconfig ./tsconfig.json"
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json",
+    "storybook": "storybook dev --port 6006",
+    "storybook:build": "storybook build --output-dir dist/storybook"
   },
   "devDependencies": {
     "@auditeur/svelte": "workspace:*",
     "@fontsource-variable/inter": "^5.3.1",
     "@internationalized/date": "^3.12.4",
     "@lucide/svelte": "^1.89.0",
+    "@storybook/addon-a11y": "11.0.3",
+    "@storybook/svelte-vite": "11.0.3",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "^4.3.5",
     "@tanstack/svelte-virtual": "^3.13.59",
@@ -23,6 +27,7 @@
     "cn": "^0.5.2",
     "playwright": "1.63.0",
     "shadcn-svelte": "1.8.2",
+    "storybook": "11.0.3",
     "svelte": "^5.60.2",
     "svelte-check": "^4.7.9",
     "tailwind-variants": "^3.3.1",

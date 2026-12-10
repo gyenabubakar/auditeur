@@ -4,9 +4,9 @@ import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { userEvent } from 'vitest/browser';
-import type { AuditEntryDTO, AuditSource } from 'auditeur';
+import type { AuditSource } from 'auditeur';
 import AuditLogPage from '$lib/_test/audit-log-page.svelte';
-import { fixtureSource } from '$lib/_test/fixture-source.js';
+import { fixtureSource, longSource } from '$lib/_test/fixture-source.js';
 
 import '$lib/../app.css';
 
@@ -18,8 +18,8 @@ async function openPage(source?: AuditSource) {
 }
 
 /** `region` is left out: a test renders a block, not a whole page with landmarks. */
-async function noAxeViolations(): Promise<void> {
-  const results = await axe.run(document.body, { rules: { region: { enabled: false } } });
+async function noAxeViolations(context: Element = document.body): Promise<void> {
+  const results = await axe.run(context, { rules: { region: { enabled: false } } });
 
   expect(
     results.violations.map((violation) => ({
@@ -130,7 +130,8 @@ describe('the audit log blocks', () => {
     const sheet = screen.getByRole('dialog');
 
     await expect.element(sheet).toBeInTheDocument();
-    await noAxeViolations();
+    // The page behind the overlay fades out, so only the sheet is checked.
+    await noAxeViolations(sheet.element());
 
     await sheet.getByRole('button', { name: /Show everything in this request/ }).click();
     await expect.element(sheet).not.toBeInTheDocument();
@@ -179,15 +180,9 @@ describe('the audit log blocks', () => {
   });
 
   it('render only the rows in view, so 10,000 loaded rows stay fast', async () => {
-    const [sample] = (await (await fixtureSource()).query({ filter: {}, limit: 1 })).entries;
-    const entries = Array.from({ length: 10_000 }, (_, index): AuditEntryDTO => ({
-      ...sample!,
-      id: `entry_${index}`,
-    }));
+    const source = await longSource(10_000);
     const started = performance.now();
-    const screen = await render(AuditLogPage, {
-      source: { query: async () => ({ entries, nextCursor: null }) },
-    });
+    const screen = await render(AuditLogPage, { source });
 
     await expect.element(screen.getByText('10000 entries')).toBeInTheDocument();
     expect(performance.now() - started).toBeLessThan(2000);

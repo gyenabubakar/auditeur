@@ -2,7 +2,7 @@ import { readdirSync, writeFileSync } from 'node:fs';
 
 /**
  * Writes registry.json from the block folders, so a new file can't be left out of a block.
- * Each item lists every file in src/lib/registry/<name>/ but the tests.
+ * Each item lists every file in src/lib/registry/<name>/ but the tests and stories.
  */
 interface Item {
   name: string;
@@ -50,7 +50,7 @@ const root = new URL('../', import.meta.url);
 
 function filesOf(name: string) {
   return readdirSync(new URL(`src/lib/registry/${name}/`, root), { withFileTypes: true })
-    .filter((entry) => entry.isFile() && !entry.name.includes('.spec.'))
+    .filter((entry) => entry.isFile() && !/\.(spec|stories)\./.test(entry.name))
     .map((entry) => entry.name)
     .sort()
     .map((file) => ({

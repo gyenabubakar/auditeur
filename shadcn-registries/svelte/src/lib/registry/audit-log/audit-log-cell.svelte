@@ -27,7 +27,10 @@
 {:else if field === 'description'}
   <Parts parts={entry.description} />
 {:else if field === 'outcome'}
-  <Badge variant={entry.outcome === 'denied' ? 'destructive' : 'secondary'}>
+  <Badge
+    variant={entry.outcome === 'denied' ? 'destructive' : 'secondary'}
+    class={entry.outcome === 'denied' ? 'text-red-700 dark:text-red-300' : ''}
+  >
     {text.outcome[entry.outcome]}
   </Badge>
 {:else if field === 'target'}

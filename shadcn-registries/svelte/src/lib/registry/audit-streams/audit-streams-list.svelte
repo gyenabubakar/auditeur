@@ -47,7 +47,10 @@
             {#if stream.filter}<code class="text-xs">{stream.filter}</code>{:else}{labels.allEntries}{/if}
           </Table.Cell>
           <Table.Cell>
-            <Badge variant={stream.status === 'failing' ? 'destructive' : 'secondary'}>
+            <Badge
+              variant={stream.status === 'failing' ? 'destructive' : 'secondary'}
+              class={stream.status === 'failing' ? 'text-red-700 dark:text-red-300' : ''}
+            >
               {text.status[stream.status]}
             </Badge>
           </Table.Cell>
