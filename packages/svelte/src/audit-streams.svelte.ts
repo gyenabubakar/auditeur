@@ -18,6 +18,8 @@ export class AuditStreamsState {
   loading = $state(false);
   loaded = $state(false);
   error = $state.raw<Error | null>(null);
+  /** Where `error` came from: a stream's id, `'new'` for a create, or `null` for the list. */
+  failedOn = $state<string | null>(null);
   /** The id of the stream an action is running on, or `'new'` while creating one. */
   busy = $state<string | null>(null);
   /** The last test result of each stream, by id. */
@@ -35,6 +37,7 @@ export class AuditStreamsState {
       this.streams = await this.source.list();
     } catch (error) {
       this.error = errorOf(error);
+      this.failedOn = null;
     } finally {
       this.loading = false;
       this.loaded = true;
@@ -109,6 +112,7 @@ export class AuditStreamsState {
       return await action();
     } catch (error) {
       this.error = errorOf(error);
+      this.failedOn = id;
       return undefined;
     } finally {
       this.busy = null;

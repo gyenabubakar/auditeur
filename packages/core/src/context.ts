@@ -9,8 +9,13 @@ export interface ContextStore {
 }
 
 // Loaded once. Workers need the `nodejs_compat` flag; without it, `audit.bind()` still works.
+// A browser bundle may give an empty stand-in for the module, without the class.
 const storage: AsyncLocalStorage<ContextStore> | null = await import('node:async_hooks').then(
-  (module) => new module.AsyncLocalStorage<ContextStore>(),
+  (module) => {
+    if (typeof module.AsyncLocalStorage !== 'function') return null;
+
+    return new module.AsyncLocalStorage<ContextStore>();
+  },
   () => null,
 );
 

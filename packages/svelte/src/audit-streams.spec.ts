@@ -58,6 +58,7 @@ describe('AuditStreamsState', () => {
 
     expect(await state.remove('s1')).toBeUndefined();
     expect(state.error?.message).toBe('not allowed');
+    expect(state.failedOn).toBe('s1');
     expect(state.streams).toHaveLength(1);
   });
 

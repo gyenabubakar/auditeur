@@ -1,10 +1,10 @@
 import { flushSync } from 'svelte';
 import { beforeEach, expect, it } from 'vitest';
+import { navigations } from './_test/app-navigation.ts';
+import { page } from './_test/app-state.svelte.ts';
+import { manualSource } from './_test/source.ts';
 import { AuditLogState } from './audit-log.svelte.ts';
 import { syncFilterWithUrl } from './sync-filter.svelte.ts';
-import { navigations } from './testing-app-navigation.ts';
-import { page } from './testing-app-state.svelte.ts';
-import { manualSource } from './testing-source.ts';
 
 beforeEach(() => {
   navigations.length = 0;

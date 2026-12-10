@@ -23,8 +23,10 @@
       "entry": ["src/env.ts", "scripts/*.ts"],
     },
     "shadcn-registries/svelte": {
-      // shadcn-svelte writes src/lib/utils.ts, and its ui components import the helper types.
-      "entry": ["src/lib/utils.ts"],
+      // shadcn-svelte writes src/lib/utils.ts and the ui components, so their exports are its
+      // own. Each block's index.ts is what an app imports once the block is installed.
+      "entry": ["src/lib/utils.ts", "src/lib/registry/*/index.ts"],
+      "ignore": ["src/lib/components/ui/**"],
     },
     "packages/postgres": {
       // The build names its entries itself (dist/pg.js is src/pg/index.ts), so list them.

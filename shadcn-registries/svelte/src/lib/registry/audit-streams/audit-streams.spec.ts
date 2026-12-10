@@ -1,0 +1,95 @@
+import axe from 'axe-core';
+import { describe, expect, it } from 'vitest';
+import { render } from 'vitest-browser-svelte';
+import AuditStreamsPage from '$lib/_test/audit-streams-page.svelte';
+import { streamsSource } from '$lib/_test/streams-source.js';
+
+import '$lib/../app.css';
+
+async function openPage() {
+  const screen = await render(AuditStreamsPage, { source: streamsSource() });
+
+  await expect.element(screen.getByText('No streams yet.')).toBeInTheDocument();
+  return screen;
+}
+
+async function createWebhook(screen: Awaited<ReturnType<typeof openPage>>, filter = '') {
+  await screen.getByLabelText('URL').fill('https://hooks.example.test/audit');
+  await screen.getByLabelText('Signing secret').fill('whsec_test_secret');
+
+  if (filter !== '') {
+    await screen.getByRole('combobox', { name: 'Only entries matching' }).fill(filter);
+  }
+
+  await screen.getByRole('button', { name: 'Create stream' }).click();
+}
+
+describe('the stream blocks', () => {
+  it('create a stream with a filter, and never show its secret again', async () => {
+    const screen = await openPage();
+
+    await expect
+      .element(screen.getByLabelText('Signing secret'))
+      .toHaveAttribute('type', 'password');
+    await createWebhook(screen, 'action:member.*');
+
+    const table = screen.getByRole('table', { name: 'Log streams' });
+
+    await expect.element(table.getByText('Webhook')).toBeInTheDocument();
+    await expect.element(table.getByText('action:member.*')).toBeInTheDocument();
+    await expect.element(screen.getByLabelText('Signing secret')).toHaveValue('');
+    expect(document.body.innerHTML).not.toContain('whsec_test_secret');
+
+    const results = await axe.run(document.body, { rules: { region: { enabled: false } } });
+
+    expect(results.violations.map((violation) => violation.id)).toEqual([]);
+  });
+
+  it('show the fields of the destination chosen', async () => {
+    const screen = await openPage();
+
+    await screen.getByRole('combobox', { name: 'Destination' }).selectOptions('Amazon S3');
+    await expect.element(screen.getByLabelText('Bucket')).toBeInTheDocument();
+    await expect
+      .element(screen.getByLabelText('Secret access key'))
+      .toHaveAttribute('type', 'password');
+    await expect.element(screen.getByLabelText('URL')).not.toBeInTheDocument();
+  });
+
+  it('refuse a filter that does not parse, and create nothing', async () => {
+    const screen = await openPage();
+
+    await createWebhook(screen, 'members');
+    await expect.element(screen.getByText(/no free-text search/)).toBeInTheDocument();
+    await expect.element(screen.getByText('No streams yet.')).toBeInTheDocument();
+  });
+
+  it('pause and resume a stream, and send a test that fails', async () => {
+    const screen = await openPage();
+
+    await createWebhook(screen);
+
+    const table = screen.getByRole('table', { name: 'Log streams' });
+
+    await table.getByRole('button', { name: 'Pause' }).click();
+    await expect.element(table.getByText('Paused', { exact: true })).toBeInTheDocument();
+    await table.getByRole('button', { name: 'Resume' }).click();
+    await expect.element(table.getByText('Delivering', { exact: true })).toBeInTheDocument();
+
+    await screen.getByRole('button', { name: 'Send a test' }).click();
+    await expect.element(screen.getByRole('table').getByRole('status')).toHaveTextContent(/.+/);
+    await expect.element(screen.getByText('Test delivered')).not.toBeInTheDocument();
+  });
+
+  it('remove a stream only after a second press', async () => {
+    const screen = await openPage();
+
+    await createWebhook(screen);
+    const table = screen.getByRole('table', { name: 'Log streams' });
+
+    await table.getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect.element(table.getByText('Webhook')).toBeInTheDocument();
+    await table.getByRole('button', { name: 'Remove for good' }).click();
+    await expect.element(screen.getByText('No streams yet.')).toBeInTheDocument();
+  });
+});

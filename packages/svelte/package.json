@@ -25,6 +25,11 @@
       "svelte": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./translations": {
+      "types": "./dist/translations.d.ts",
+      "svelte": "./dist/translations.js",
+      "default": "./dist/translations.js"
+    },
     "./kit": {
       "types": "./dist/kit.d.ts",
       "svelte": "./dist/kit.js",
@@ -34,7 +39,7 @@
   "files": [
     "dist",
     "!dist/**/*.spec.*",
-    "!dist/testing-*"
+    "!dist/_test"
   ],
   "scripts": {
     "build": "svelte-package --input src --output dist",

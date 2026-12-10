@@ -14,8 +14,8 @@ export default defineConfig({
     },
     include: ['src/**/*.spec.ts', 'src/**/*.spec.svelte.ts'],
     alias: {
-      '$app/state': new URL('./src/testing-app-state.svelte.ts', import.meta.url).pathname,
-      '$app/navigation': new URL('./src/testing-app-navigation.ts', import.meta.url).pathname,
+      '$app/state': new URL('./src/_test/app-state.svelte.ts', import.meta.url).pathname,
+      '$app/navigation': new URL('./src/_test/app-navigation.ts', import.meta.url).pathname,
     },
   },
 });

@@ -1,0 +1,101 @@
+<script lang="ts">
+  import type { FilterInputState } from '@auditeur/svelte';
+  import { Input } from '$lib/components/ui/input/index.js';
+
+  interface Props {
+    input: FilterInputState;
+    label: string;
+    placeholder?: string;
+    /** Shown under the input, and marks it invalid. */
+    error?: string | null;
+    /** On Enter, when no suggestion is highlighted. */
+    onapply?: () => void;
+  }
+
+  let { input, label, placeholder, error = null, onapply }: Props = $props();
+
+  const id = $props.id();
+  let open = $state(false);
+  const showSuggestions = $derived(open && input.suggestions.length > 0);
+
+  function caretOf(event: Event): void {
+    const field = event.currentTarget as HTMLInputElement;
+
+    input.caret = field.selectionStart ?? field.value.length;
+  }
+
+  function onkeydown(event: KeyboardEvent): void {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      open = true;
+      input.move(event.key === 'ArrowDown' ? 1 : -1);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+
+      if (showSuggestions && input.acceptHighlighted()) return;
+
+      open = false;
+      onapply?.();
+    } else if (event.key === 'Escape') {
+      open = false;
+      input.highlighted = -1;
+    }
+  }
+</script>
+
+<div class="relative flex flex-col gap-1.5">
+  <label for="{id}-input" class="sr-only">{label}</label>
+  <Input
+    id="{id}-input"
+    role="combobox"
+    autocomplete="off"
+    spellcheck={false}
+    class="font-mono text-sm"
+    {placeholder}
+    aria-expanded={showSuggestions}
+    aria-controls="{id}-suggestions"
+    aria-autocomplete="list"
+    aria-activedescendant={input.highlighted >= 0 ? `${id}-option-${input.highlighted}` : undefined}
+    aria-invalid={error !== null}
+    aria-describedby={error === null ? undefined : `${id}-error`}
+    value={input.text}
+    oninput={(event: Event) => {
+      const field = event.currentTarget as HTMLInputElement;
+
+      input.setText(field.value, field.selectionStart ?? field.value.length);
+      open = true;
+    }}
+    onclick={caretOf}
+    onkeyup={caretOf}
+    onfocus={() => (open = true)}
+    onblur={() => (open = false)}
+    {onkeydown}
+  />
+
+  <ul
+    id="{id}-suggestions"
+    role="listbox"
+    aria-label={label}
+    hidden={!showSuggestions}
+    class="bg-popover text-popover-foreground absolute top-10 z-20 w-full rounded-md border p-1 shadow-md"
+  >
+    {#each input.suggestions as suggestion, index (suggestion.insert)}
+      <li
+        id="{id}-option-{index}"
+        role="option"
+        aria-selected={index === input.highlighted}
+        class="aria-selected:bg-accent cursor-pointer rounded-sm px-2 py-1 font-mono text-sm"
+        onmousedown={(event: MouseEvent) => {
+          event.preventDefault();
+          input.accept(suggestion);
+        }}
+      >
+        {suggestion.label}
+      </li>
+    {/each}
+  </ul>
+
+  {#if error !== null}
+    <p id="{id}-error" class="text-destructive text-sm">{error}</p>
+  {/if}
+</div>

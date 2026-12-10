@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AuditSource } from 'auditeur';
+import { entry, manualSource } from './_test/source.ts';
 import { AuditLogState } from './audit-log.svelte.ts';
-import { entry, manualSource } from './testing-source.ts';
 
 function page(ids: string[], nextCursor: string | null = null) {
   return { entries: ids.map(entry), nextCursor };
