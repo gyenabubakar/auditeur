@@ -6,6 +6,7 @@
   "scripts": {
     "build": "node scripts/write-registry.ts && prettier --write registry.json --log-level=error && shadcn-svelte registry build ./registry.json --output dist/r",
     "test": "vitest run",
+    "test:install": "node scripts/install-test.ts",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json",
     "storybook": "storybook dev --port 6006",
     "storybook:build": "storybook build --output-dir dist/storybook"
