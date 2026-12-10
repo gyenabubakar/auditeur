@@ -46,7 +46,8 @@ which layers you run.
 ## Keys
 
 - **The KEK** (the key-encryption key) protects personal data. Whoever holds it and the database
-  can read personal data. It does not affect integrity.
+  can read personal data. It does not affect integrity. If it may have leaked,
+  [rotate it](../postgres/rotating-the-kek.md).
 - **The signing key** protects integrity. Keep it in a secret manager, give it only to the sealer
   and the purge job, and rotate it by adding a new `current` key and keeping the old public key.
 - A stolen signing key lets the thief sign rewritten history. Anchors still catch any rewrite of

@@ -1,5 +1,5 @@
 import { AuditConfigError } from 'auditeur';
-import type { DatabaseAdapter, KeyStore, MutationWatch } from 'auditeur';
+import type { DatabaseAdapter, MutationWatch } from 'auditeur';
 import { namesFor } from '~/sql/names.ts';
 import { mutationWatcher } from '~/watch/watcher.ts';
 import type { PostgresDriver, SqlExecutor } from '~/executor.ts';
@@ -29,7 +29,7 @@ export interface PostgresAdapterOptions {
 
 export interface PostgresAdapter<Tx> extends DatabaseAdapter<Tx> {
   readonly names: Names;
-  keyStore(kek: Parameters<NonNullable<DatabaseAdapter<Tx>['keyStore']>>[0]): KeyStore<Tx>;
+  keyStore: NonNullable<DatabaseAdapter<Tx>['keyStore']>;
   /**
    * For tests, with `dev.auditedTables` set: throws, listing each change to an audited table
    * that had no audit entry in its transaction since the last call, with its stack.
@@ -214,13 +214,13 @@ export function postgresAdapter<Tx>(
       watcher.expectEveryMutationAudited();
     },
 
-    keyStore: (kek) =>
+    keyStore: (kek, readWith = []) =>
       sqlKeyStore(
         {
           names: n,
           executor: (tx) => (tx === null ? driver.pool : driver.inTransaction(tx as Tx)),
         },
-        kek,
+        { kek, readWith },
         options.keyStore,
       ),
   };

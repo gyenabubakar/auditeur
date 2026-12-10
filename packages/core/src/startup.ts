@@ -1,5 +1,5 @@
 import { checkPacks } from './compliance/index.ts';
-import { importKek } from './crypto.ts';
+import { DEFAULT_KEK_ID, importKek } from './crypto.ts';
 import { AuditConfigError } from './errors.ts';
 import { baseOf } from './events/index.ts';
 import type { AdapterCapabilities, DatabaseAdapter, KeyStore } from './adapter.ts';
@@ -18,6 +18,28 @@ export function checkKeys<Tx>(options: AuditeurOptions<Tx>): void {
   if ('kek' in keys) {
     if (typeof keys.kek !== 'string') throw new AuditConfigError('keys.kek must be a string');
 
+    const readWith = (keys as { readWith?: unknown }).readWith ?? [];
+
+    if (!Array.isArray(readWith)) {
+      throw new AuditConfigError('keys.readWith must be a list of { kek, kekId }');
+    }
+
+    const ids = [(keys as { kekId?: string }).kekId ?? DEFAULT_KEK_ID];
+
+    for (const other of readWith as unknown[]) {
+      const { kek, kekId } = (other ?? {}) as { kek?: unknown; kekId?: unknown };
+
+      if (typeof kek !== 'string' || typeof kekId !== 'string' || kekId === '') {
+        throw new AuditConfigError('keys.readWith must be a list of { kek, kekId }');
+      }
+
+      if (ids.includes(kekId)) {
+        throw new AuditConfigError(`keys: the KEK id ${kekId} is given twice`);
+      }
+
+      ids.push(kekId);
+    }
+
     if (keyHome(options).keyStore === undefined) {
       throw new AuditConfigError('This database adapter has no key store: pass keys as a KeyStore');
     }
@@ -34,7 +56,11 @@ export async function keyStoreOf<Tx>(options: AuditeurOptions<Tx>): Promise<KeyS
 
   if (!('kek' in keys)) return keys as KeyStore<unknown>;
 
-  return keyHome(options).keyStore!(await importKek(keys.kek, keys.kekId));
+  const readWith = await Promise.all(
+    (keys.readWith ?? []).map((other) => importKek(other.kek, other.kekId)),
+  );
+
+  return keyHome(options).keyStore!(await importKek(keys.kek, keys.kekId), readWith);
 }
 
 /** A pack that points at what the log cannot show is a setup error; a short retention, a warning. */

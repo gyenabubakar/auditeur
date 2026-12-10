@@ -23,7 +23,14 @@ export interface DatabaseCli {
 }
 
 export type LifecycleCommand =
-  'hold' | 'release' | 'erase' | 'redact' | 'purge' | 'retention' | 'export-subject';
+  | 'hold'
+  | 'release'
+  | 'erase'
+  | 'redact'
+  | 'purge'
+  | 'retention'
+  | 'export-subject'
+  | 'rewrap-keys';
 
 /** Where the CLI reads and writes. Tests replace it. */
 export interface CliIo {
@@ -196,12 +203,8 @@ function lifecycleCommands(cli: Command, io: CliIo, exit: Exit): void {
     ],
   ];
 
-  for (const [name, description, add] of commands) {
-    add(
-      databaseCommand(cli, { name, description })
-        .requiredOption('--tenant <id>', 'the tenant')
-        .requiredOption('--by <name>', 'who runs it, written into the entry it makes'),
-    ).action(async (options: CommandOptions) => {
+  function run(name: LifecycleCommand) {
+    return async (options: CommandOptions): Promise<void> => {
       const database = await io.database();
 
       if (database === null) {
@@ -214,8 +217,26 @@ function lifecycleCommands(cli: Command, io: CliIo, exit: Exit): void {
       }
 
       exit.code = await database.lifecycle(name, options);
-    });
+    };
   }
+
+  for (const [name, description, add] of commands) {
+    add(
+      databaseCommand(cli, { name, description })
+        .requiredOption('--tenant <id>', 'the tenant')
+        .requiredOption('--by <name>', 'who runs it, written into the entry it makes'),
+    ).action(run(name));
+  }
+
+  // Every tenant's keys at once, so no --tenant.
+  databaseCommand(cli, {
+    name: 'rewrap-keys',
+    description:
+      'After a KEK rotation, wrap every data key with AUDITEUR_KEK; AUDITEUR_PREVIOUS_KEK unwraps the old ones',
+  })
+    .requiredOption('--by <name>', 'who runs it, written into the entries it makes')
+    .option('--batch <n>', 'keys per batch, 1 to 10000 (default: 500)')
+    .action(run('rewrap-keys'));
 }
 
 function retentionOptions(command: Command): Command {

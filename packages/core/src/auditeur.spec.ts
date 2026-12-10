@@ -22,7 +22,7 @@ import {
   AuditTenantError,
   AuditValidationError,
 } from './errors.ts';
-import { defineEvent, pii, secret } from './events/index.ts';
+import { defineEvent, pii, secret, sensitive } from './events/index.ts';
 import { memoryAdapter } from './memory/adapter.ts';
 import { memoryKeyStore } from './memory/key-store.ts';
 import { sha256Hex } from './seal-hash.ts';
@@ -1015,6 +1015,66 @@ describe('sealing and health', () => {
         true,
       ),
     ).toThrow(AuditConfigError);
+  });
+});
+
+describe('rotating the KEK', () => {
+  it('checks readWith, and reads old keys through it once rewrapped', async () => {
+    const database = memoryAdapter();
+    const old = generateKek();
+    const fresh = generateKek();
+    // Encrypted under the entry's own key, so reading it needs that key.
+    const Noted = defineEvent('note.added', {
+      metadata: v.object({ note: v.string() }),
+      privacy: { 'metadata.note': sensitive() },
+    });
+    const tenant = { tenantId: 'acme', actor: { type: 'system' as const, name: 'ops' } };
+
+    function make(keys: AuditeurOptions<unknown>['keys']) {
+      return createInstance(
+        {
+          database,
+          events: [Noted],
+          keys,
+          authorize: () => ({ allow: true, sensitive: 'decrypt' }),
+        },
+        true,
+      );
+    }
+
+    expect(() => make({ kek: fresh, kekId: 'k2', readWith: [{ kek: old, kekId: 'k2' }] })).toThrow(
+      'the KEK id k2 is given twice',
+    );
+    expect(() => make({ kek: fresh, readWith: [{ kek: old }] as never })).toThrow(
+      'keys.readWith must be a list of { kek, kekId }',
+    );
+
+    const before = make({ kek: old, kekId: 'k1' });
+
+    await database.transaction((tx) =>
+      before.context.run(tenant, () => Noted.log({ tx, metadata: { note: 'hi' } })),
+    );
+
+    const rotating = make({ kek: fresh, kekId: 'k2', readWith: [{ kek: old, kekId: 'k1' }] });
+    const report = await rotating.context.run(tenant, () => rotating.rewrapKeys());
+
+    expect(report).toMatchObject({ kekId: 'k2', tenants: [{ tenantId: 'acme' }] });
+    await expect(rotating.rewrapKeys({ batchSize: 0 })).rejects.toThrow('batchSize');
+
+    // The old KEK can go: the new one alone reads the old entry, and writes new ones.
+    const after = make({ kek: fresh, kekId: 'k2' });
+    const page = await after.context.run(tenant, () =>
+      after.query({ filter: 'action:note.added' }),
+    );
+
+    expect(page.entries[0]!.metadata).toEqual({ note: 'hi' });
+    await database.transaction((tx) =>
+      after.context.run(tenant, () => Noted.log({ tx, metadata: { note: 'again' } })),
+    );
+    // Without the new KEK, the old instance cannot read keys any more.
+    await expect(
+      before.context.run(tenant, () => before.query({ filter: 'action:note.added' })),
+    ).rejects.toThrow('which this instance was not given');
   });
 });
 

@@ -108,6 +108,7 @@ your transaction as `tx`.
 
 `AUDITEUR_KEK` is 32 random bytes in base64url, from `generateKek()`. Keep it out of the
 database, in your secret store. It wraps every data key, so losing it loses every encrypted value.
+To replace it, see [rotating the KEK](rotating-the-kek.md).
 
 ## 3. Seal
 

@@ -37,7 +37,9 @@ export function generateKek(): string {
   return toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 }
 
-export async function importKek(kek: string, id = 'kek_1'): Promise<KeyEncryptionKey> {
+export const DEFAULT_KEK_ID = 'kek_1';
+
+export async function importKek(kek: string, id = DEFAULT_KEK_ID): Promise<KeyEncryptionKey> {
   let bytes: Uint8Array<ArrayBuffer>;
 
   try {
@@ -80,6 +82,34 @@ export function unwrapDataKey(
   return crypto.subtle.unwrapKey('raw', wrapped, kek.key, 'AES-KW', spec.algorithm, false, [
     ...spec.usages,
   ]);
+}
+
+/** The KEK a data key is wrapped with now, and the one to wrap it with. */
+export interface Rewrap {
+  from: KeyEncryptionKey;
+  to: KeyEncryptionKey;
+}
+
+/** The same data key, wrapped with `keks.to` in place of `keks.from`, for a KEK rotation. */
+export async function rewrapDataKey(
+  keks: Rewrap,
+  wrapped: Uint8Array<ArrayBuffer>,
+  kind: DataKeyKind,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const { from, to } = keks;
+  const spec = KEY_ALGORITHMS[kind];
+  // Extractable only here, so it can be wrapped again; it is never returned.
+  const key = await crypto.subtle.unwrapKey(
+    'raw',
+    wrapped,
+    from.key,
+    'AES-KW',
+    spec.algorithm,
+    true,
+    [...spec.usages],
+  );
+
+  return new Uint8Array(await crypto.subtle.wrapKey('raw', key, to.key, 'AES-KW'));
 }
 
 function additionalData(context: EncryptionContext, kid: string): Uint8Array<ArrayBuffer> {

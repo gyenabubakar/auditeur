@@ -125,7 +125,28 @@ export const AuditLogSubjectExported = defineInternalEvent('audit_log.subject_ex
   metadata: ANY_METADATA,
 });
 
+/** `{ kekId, count }`: how many of the tenant's keys one batch moved to the KEK `kekId`. */
+export const AuditLogKeysRewrapped = defineInternalEvent('audit_log.keys_rewrapped', {
+  label: {
+    en: 'Encryption keys rewrapped',
+    de: 'Schlüssel neu verpackt',
+    fr: 'Clés de chiffrement réencapsulées',
+    es: 'Claves de cifrado reenvueltas',
+    'pt-BR': 'Chaves de criptografia reencapsuladas',
+    ja: '暗号鍵の再ラップ',
+    'zh-CN': '加密密钥已重新封装',
+    it: 'Chiavi di crittografia reincapsulate',
+    nl: 'Versleutelingssleutels opnieuw verpakt',
+    ko: '암호화 키 재래핑됨',
+    ar: 'تمت إعادة تغليف مفاتيح التشفير',
+    he: 'מפתחות ההצפנה נעטפו מחדש',
+  },
+  standalone: true,
+  metadata: ANY_METADATA,
+});
+
 export const LIFECYCLE_EVENTS = [
+  AuditLogKeysRewrapped,
   AuditLogHoldPlaced,
   AuditLogHoldReleased,
   DataErased,

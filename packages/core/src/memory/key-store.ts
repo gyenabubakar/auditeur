@@ -1,6 +1,14 @@
-import { createDataKey, unwrapDataKey } from '~/crypto.ts';
+import { createDataKey, rewrapDataKey, unwrapDataKey } from '~/crypto.ts';
+import { AuditConfigError } from '~/errors.ts';
 import { ulid } from '~/ulid.ts';
-import type { DataKey, KeyEncryptionKey, KeySet, KeyStore, TenantKeyScope } from '~/adapter.ts';
+import type {
+  DataKey,
+  KeyEncryptionKey,
+  KeySet,
+  KeyStore,
+  RewrapBatch,
+  TenantKeyScope,
+} from '~/adapter.ts';
 import type { DataKeyKind } from '~/crypto.ts';
 import { MemoryTx, waitFor } from './tx.ts';
 
@@ -33,6 +41,9 @@ export interface MemoryKeyStore extends KeyStore<unknown> {
   destroyWhere(tenantId: string, test: (key: KeyOwner) => boolean): string[];
   /** Removes the keys that `test` picks, destroyed or not. */
   deleteWhere(tenantId: string, test: (key: KeyOwner) => boolean): void;
+  /** The same keys, wrapping new ones with `kek`: another instance's view of this store. */
+  using(kek: KeyEncryptionKey, readWith: readonly KeyEncryptionKey[]): MemoryKeyStore;
+  rewrap(limit: number, after: string | null): Promise<RewrapBatch>;
 }
 
 const KID_PREFIX: Record<KeyScope, string> = {
@@ -43,14 +54,33 @@ const KID_PREFIX: Record<KeyScope, string> = {
   index: 'ik',
 };
 
+/** The keys themselves, shared by every view of one store, as a database table is. */
+interface KeyTable {
+  keys: Map<string, StoredKey>;
+  named: Map<string, NamedEntry>;
+  unwrapped: Map<string, Promise<DataKey | null>>;
+}
+
 /**
  * Keeps data keys in memory, wrapped with the KEK, as a database store would. A key created
- * in a memory adapter transaction is dropped if that transaction rolls back.
+ * in a memory adapter transaction is dropped if that transaction rolls back. `readWith`: other
+ * KEKs that keys may still be wrapped with, during a rotation.
  */
-export function memoryKeyStore(kek: KeyEncryptionKey): MemoryKeyStore {
-  const keys = new Map<string, StoredKey>();
-  const named = new Map<string, NamedEntry>();
-  const unwrapped = new Map<string, Promise<DataKey | null>>();
+export function memoryKeyStore(
+  kek: KeyEncryptionKey,
+  readWith: readonly KeyEncryptionKey[] = [],
+): MemoryKeyStore {
+  return viewOf({ keys: new Map(), named: new Map(), unwrapped: new Map() }, kek, readWith);
+}
+
+function viewOf(
+  table: KeyTable,
+  kek: KeyEncryptionKey,
+  readWith: readonly KeyEncryptionKey[],
+): MemoryKeyStore {
+  const { keys, named, unwrapped } = table;
+  // This instance's KEKs only: another instance's are not its to use.
+  const keks = new Map([kek, ...readWith].map((known) => [known.id, known]));
 
   async function create(tx: unknown, owner: KeyOwner): Promise<DataKey> {
     const kid = `${KID_PREFIX[owner.scope]}_${ulid()}`;
@@ -78,7 +108,16 @@ export function memoryKeyStore(kek: KeyEncryptionKey): MemoryKeyStore {
 
       if (found === undefined) break;
 
-      if (found.tx === null || found.tx === own || found.tx.state === 'committed') return found.key;
+      if (found.tx === null || found.tx === own || found.tx.state === 'committed') {
+        const key = await found.key;
+        const stored = keys.get(storeKey(wanted.tenantId, key.kid));
+
+        // Shared with other instances: this one must have the key's KEK, as a database read
+        // would need it to unwrap.
+        if (stored !== undefined) kekOf(stored, keks);
+
+        return key;
+      }
 
       // Created by a transaction still open: wait for it, as Postgres makes a second
       // creator wait on the unique index. If it rolls back, its key is gone.
@@ -133,12 +172,17 @@ export function memoryKeyStore(kek: KeyEncryptionKey): MemoryKeyStore {
       return { subjects: new Map(subjects), tenant: new Map(tenant), entry };
     },
 
-    getKey(tenantId, kid) {
+    async getKey(tenantId, kid) {
       const id = storeKey(tenantId, kid);
+      const stored = keys.get(id);
+
+      // The cache is shared: check this instance has the key's KEK before using it.
+      if (stored !== undefined && stored.wrapped !== null) kekOf(stored, keks);
+
       let key = unwrapped.get(id);
 
       if (key === undefined) {
-        key = unwrap(keys.get(id), kek);
+        key = unwrap(keys.get(id), keks);
         unwrapped.set(id, key);
       }
 
@@ -177,6 +221,37 @@ export function memoryKeyStore(kek: KeyEncryptionKey): MemoryKeyStore {
       return destroyed;
     },
 
+    using: (current, others) => viewOf(table, current, others),
+
+    async rewrap(limit, after) {
+      const counts = new Map<string, number>();
+      const ids = [...keys.keys()]
+        .filter((id) => after === null || id > after)
+        .sort()
+        .filter((id) => keys.get(id)!.wrapped !== null && keys.get(id)!.kekId !== kek.id)
+        .slice(0, limit);
+      const due = ids.map((id) => keys.get(id)!);
+
+      for (const stored of due) {
+        const from = kekOf(stored, keks);
+        const before = stored.wrapped!;
+        const wrapped = await rewrapDataKey({ from, to: kek }, before, kindOf(stored.scope));
+
+        // Destroyed or rewrapped by another run while this one awaited: leave it.
+        if (stored.wrapped !== before) continue;
+
+        stored.wrapped = wrapped;
+        stored.kekId = kek.id;
+        counts.set(stored.tenantId, (counts.get(stored.tenantId) ?? 0) + 1);
+      }
+
+      return {
+        kekId: kek.id,
+        next: ids.length === limit ? ids.at(-1)! : null,
+        tenants: Array.from(counts, (pair) => ({ tenantId: pair[0], count: pair[1] })),
+      };
+    },
+
     deleteWhere(tenantId, test) {
       for (const [id, stored] of pick(tenantId, test)) {
         forget(id, stored);
@@ -188,11 +263,26 @@ export function memoryKeyStore(kek: KeyEncryptionKey): MemoryKeyStore {
 
 async function unwrap(
   stored: StoredKey | undefined,
-  kek: KeyEncryptionKey,
+  keks: ReadonlyMap<string, KeyEncryptionKey>,
 ): Promise<DataKey | null> {
   if (stored === undefined || stored.wrapped === null) return null;
 
-  return { kid: stored.kid, key: await unwrapDataKey(kek, stored.wrapped, kindOf(stored.scope)) };
+  return {
+    kid: stored.kid,
+    key: await unwrapDataKey(kekOf(stored, keks), stored.wrapped, kindOf(stored.scope)),
+  };
+}
+
+function kekOf(stored: StoredKey, keks: ReadonlyMap<string, KeyEncryptionKey>): KeyEncryptionKey {
+  const kek = keks.get(stored.kekId);
+
+  if (kek === undefined) {
+    throw new AuditConfigError(
+      `Key ${stored.kid} is wrapped with KEK ${stored.kekId}, which this instance was not given`,
+    );
+  }
+
+  return kek;
 }
 
 function kindOf(scope: KeyScope): DataKeyKind {

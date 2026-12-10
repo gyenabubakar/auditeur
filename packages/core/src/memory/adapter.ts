@@ -38,7 +38,7 @@ export interface MemoryAdapterOptions {
 export interface MemoryAdapter extends DatabaseAdapter<MemoryTx> {
   /** Runs `fn` in a transaction: commits when it resolves, rolls back when it throws. */
   transaction<T>(fn: (tx: MemoryTx) => Promise<T>): Promise<T>;
-  keyStore(kek: KeyEncryptionKey): KeyStore<MemoryTx>;
+  keyStore(kek: KeyEncryptionKey, readWith?: readonly KeyEncryptionKey[]): KeyStore<MemoryTx>;
   /** Every committed entry, in every tenant, oldest first. For tests. */
   entries(): StoredEntry[];
   /**
@@ -82,7 +82,7 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
   /** `tenant \0 email HMAC \0 subject`, as the Postgres subjects table holds them. */
   const directory = new Set<string>();
   const refs = new Map<string, readonly SubjectRef[]>();
-  const keyStores = new Map<string, MemoryKeyStore>();
+  let keyStore: MemoryKeyStore | undefined;
   /** Committed outbox entries, oldest first. */
   const outbox: IntakeEntry[] = [];
   // Each tenant's chain head lock: the end of the queue of those holding or waiting for it,
@@ -326,7 +326,7 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
     refs,
     directory,
     byIdempotencyKey,
-    keyStores: () => [...keyStores.values()],
+    keyStores: () => (keyStore === undefined ? [] : [keyStore]),
     record: (recorded) => lifecycleRecord(recorded),
   });
 
@@ -716,16 +716,12 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
       };
     },
 
-    // One store per KEK, shared by every instance on this adapter, as a database's table is.
-    keyStore(kek) {
-      let store = keyStores.get(kek.id);
+    // One store, shared by every instance on this adapter, as a database's table is; each
+    // instance wraps new keys with its own KEK.
+    keyStore(kek, readWith = []) {
+      keyStore ??= memoryKeyStore(kek, readWith);
 
-      if (store === undefined) {
-        store = memoryKeyStore(kek);
-        keyStores.set(kek.id, store);
-      }
-
-      return store as KeyStore<MemoryTx>;
+      return keyStore.using(kek, readWith) as KeyStore<MemoryTx>;
     },
   };
 

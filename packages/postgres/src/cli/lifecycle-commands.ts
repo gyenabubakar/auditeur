@@ -8,7 +8,8 @@ import type { Connection } from './connect.ts';
 /** What every lifecycle command takes. */
 export interface LifecycleOptions extends CommandOptions {
   schema?: string;
-  tenant: string;
+  /** Every command but `rewrap-keys`, which covers every tenant. */
+  tenant?: string;
   /** Who runs it, for the entry it writes: a person or a ticket, such as `ops:jane`. */
   by: string;
   retention?: string;
@@ -17,8 +18,9 @@ export interface LifecycleOptions extends CommandOptions {
 
 /**
  * Builds an instance from the environment: AUDITEUR_KEK (each command writes an entry, some
- * of it encrypted), AUDITEUR_KEK_ID when the app names its KEK, and, for purge,
- * AUDITEUR_SIGNING_KEY and AUDITEUR_SIGNING_KEY_ID.
+ * of it encrypted), AUDITEUR_KEK_ID when the app names its KEK, AUDITEUR_PREVIOUS_KEK and
+ * AUDITEUR_PREVIOUS_KEK_ID during a rotation, and, for purge, AUDITEUR_SIGNING_KEY and
+ * AUDITEUR_SIGNING_KEY_ID.
  */
 function instanceFor(options: LifecycleOptions, db: Connection, io: Io): Auditeur<unknown> {
   const kek = io.env.AUDITEUR_KEK;
@@ -26,6 +28,18 @@ function instanceFor(options: LifecycleOptions, db: Connection, io: Io): Auditeu
   if (kek === undefined || kek === '') {
     throw new AuditConfigError('Set AUDITEUR_KEK: this command writes an entry to the log');
   }
+
+  const previous = io.env.AUDITEUR_PREVIOUS_KEK;
+  const previousId = io.env.AUDITEUR_PREVIOUS_KEK_ID;
+  const rotating = previous !== undefined && previous !== '';
+
+  if (rotating && (previousId === undefined || previousId === '')) {
+    throw new AuditConfigError(
+      'Set AUDITEUR_PREVIOUS_KEK_ID too: the id the app gave the previous KEK, such as kek_1',
+    );
+  }
+
+  const readWith = rotating ? { readWith: [{ kek: previous, kekId: previousId! }] } : {};
 
   const privateKey = io.env.AUDITEUR_SIGNING_KEY;
   const keyId = io.env.AUDITEUR_SIGNING_KEY_ID;
@@ -41,7 +55,7 @@ function instanceFor(options: LifecycleOptions, db: Connection, io: Io): Auditeu
     ),
     events: [],
     // The app's KEK id, if it set one: keys wrapped under it are refused under any other id.
-    keys: kekId === undefined || kekId === '' ? { kek } : { kek, kekId },
+    keys: kekId === undefined || kekId === '' ? { kek, ...readWith } : { kek, kekId, ...readWith },
     ...(signs ? { signing: { current: { keyId, privateKey } } } : {}),
     ...(retention === undefined ? {} : { retention }),
   });
@@ -86,7 +100,7 @@ export async function runLifecycle(
   const { db, io } = connection;
   const audit = instanceFor(options, db, io);
   const context = {
-    tenantId: options.tenant,
+    ...(options.tenant === undefined ? {} : { tenantId: options.tenant }),
     actor: { type: 'system' as const, name: options.by },
   };
 
@@ -146,6 +160,18 @@ export async function runLifecycle(
         }
 
         if (report.cleanedUp > 0) io.out(`Cleaned up after ${report.cleanedUp} purges.\n`);
+
+        return 0;
+      }
+
+      case 'rewrap-keys': {
+        const batch = options.batch === undefined ? undefined : Number(options.batch);
+        const report = await audit.rewrapKeys(batch === undefined ? {} : { batchSize: batch });
+        const total = report.tenants.reduce((sum, tenant) => sum + tenant.count, 0);
+
+        io.out(
+          `Rewrapped ${total} keys in ${report.tenants.length} tenants with ${report.kekId}.\n`,
+        );
 
         return 0;
       }

@@ -581,6 +581,32 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
       await expect(erase(await as('auditeur_writer'))).rejects.toThrow(/permission denied/);
       expect((await erase(await as('auditeur_eraser'))).kidsDestroyed).toHaveLength(1);
     });
+
+    it('rewraps keys as the eraser; the writer cannot', async () => {
+      const db = await fresh(database);
+      const n = namesFor(db.schema);
+      const next = generateKek();
+
+      await db.admin.query(rolesSql(n));
+      await writeRoleChanges(db, 1);
+
+      async function as(role: string) {
+        const login = await fresh(database, { role, migrate: false });
+
+        return auditeur({
+          database: postgresAdapter(login.driver, db.options),
+          events: EVENTS,
+          keys: { kek: next, kekId: 'kek_2', readWith: [{ kek: KEK, kekId: 'kek_1' }] },
+        });
+      }
+
+      function rewrap(audit: Awaited<ReturnType<typeof as>>) {
+        return audit.context.run(CONTEXT, () => audit.rewrapKeys());
+      }
+
+      await expect(rewrap(await as('auditeur_writer'))).rejects.toThrow(/permission denied/);
+      expect((await rewrap(await as('auditeur_eraser'))).tenants[0]!.count).toBeGreaterThan(0);
+    });
   });
 });
 

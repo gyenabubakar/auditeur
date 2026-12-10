@@ -42,11 +42,12 @@ grant insert on {{seals}} to auditeur_sealer;
 grant select, insert, update on {{heads}} to auditeur_sealer;
 grant select, insert on {{checkpoints}}, {{receipts}}, {{certificates}} to auditeur_sealer;
 
--- Privacy requests: places and releases holds, erases people and redacts entries. Each writes
--- its own entry, so it has the app's rights too. It destroys keys; it never deletes an entry.
+-- Privacy requests and keys: places and releases holds, erases people and redacts entries,
+-- and rewraps keys after a KEK rotation. Each writes its own entry, so it has the app's rights
+-- too. It destroys and rewraps keys; it never deletes an entry.
 grant auditeur_writer to auditeur_eraser;
 grant insert, update (released_by, released_at) on {{holds}} to auditeur_eraser;
-grant update (wrapped, destroyed_at) on {{keys}} to auditeur_eraser;
+grant update (kek_id, wrapped, destroyed_at) on {{keys}} to auditeur_eraser;
 grant delete on {{subjects}} to auditeur_eraser;
 grant select, insert on {{erasures}} to auditeur_eraser;
 

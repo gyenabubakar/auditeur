@@ -43,6 +43,25 @@ select kid from {{keys}}
 where tenant_id = $1 and scope = 'subject' and subject_id = $2
 order by created_at, kid
 
+-- name: rewrap_due
+-- Live keys under a KEK other than $1, at most $2, after the key ($3, $4) in primary key order,
+-- so each batch goes on from the last instead of searching the table again.
+select tenant_id, kid, scope, kek_id, encode(wrapped, 'base64') as wrapped
+from {{keys}}
+where (tenant_id, kid) > ($3, $4) and wrapped is not null and kek_id <> $1
+order by tenant_id, kid
+limit $2
+
+-- name: rewrap
+-- Wraps keys with the KEK $1. $2: a JSON list of { tenant_id, kid, before, after } in base64.
+-- A key whose wrapped value is no longer `before` (destroyed, or rewrapped by another run) is
+-- left alone, so a destroyed key never comes back.
+update {{keys}} k
+set kek_id = $1, wrapped = decode(x.after, 'base64')
+from json_to_recordset($2::json) as x(tenant_id text, kid text, before text, after text)
+where k.tenant_id = x.tenant_id and k.kid = x.kid and k.wrapped = decode(x.before, 'base64')
+returning k.tenant_id
+
 -- name: destroy
 -- $1: tenant, $2: a JSON list of kids.
 update {{keys}} set wrapped = null, destroyed_at = clock_timestamp()

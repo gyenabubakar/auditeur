@@ -61,6 +61,8 @@ import type {
   ReleaseOptions,
   RetentionOptions,
   RetentionReport,
+  RewrapOptions,
+  RewrapReport,
   SubjectExportOptions,
 } from './lifecycle/index.ts';
 import type { Resolvers } from './pipeline/index.ts';
@@ -73,6 +75,11 @@ export interface KekOptions {
   kek: string;
   /** Names the KEK, so it can be rotated later. Defaults to `kek_1`. */
   kekId?: string;
+  /**
+   * Other KEKs, by id, that keys may still be wrapped with: they unwrap keys, and never wrap
+   * new ones. For a rotation; `rewrapKeys()` moves every key to `kek`.
+   */
+  readWith?: readonly { kek: string; kekId: string }[];
 }
 
 export interface DevOptions {
@@ -319,6 +326,12 @@ export interface Auditeur<Tx> extends AuditWriter<Tx>, AuditReader {
   retentionReport(options?: { tenantId?: string }): Promise<RetentionReport>;
   /** Everything about one person, as JSON, for their access request. */
   exportForSubject(options: SubjectExportOptions): AsyncIterable<string>;
+  /**
+   * After a KEK rotation: wraps every data key with `keys.kek`, so the KEKs in
+   * `keys.readWith` can be dropped. Logs each batch in each tenant it touched. Safe to run
+   * again: it picks up where it stopped.
+   */
+  rewrapKeys(options?: RewrapOptions): Promise<RewrapReport>;
   /** A tenant's log streams: where its sealed entries are delivered. Each change is logged. */
   readonly streams: Streams;
   /**

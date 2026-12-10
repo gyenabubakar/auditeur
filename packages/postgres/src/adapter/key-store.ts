@@ -1,4 +1,4 @@
-import { AuditConfigError, createDataKey, unwrapDataKey } from 'auditeur';
+import { AuditConfigError, createDataKey, rewrapDataKey, unwrapDataKey } from 'auditeur';
 import type {
   DataKey,
   DataKeyKind,
@@ -30,6 +30,12 @@ export interface SqlKeyStoreOptions {
   cacheTtlMs?: number;
 }
 
+/** The KEK new keys are wrapped with, and others that old keys may still be wrapped with. */
+export interface StoreKeks {
+  kek: KeyEncryptionKey;
+  readWith?: readonly KeyEncryptionKey[];
+}
+
 export interface KeyStoreConnection {
   names: Names;
   /** Runs SQL in the given transaction, or outside any when `tx` is `null`. */
@@ -54,10 +60,26 @@ interface WantedKey {
  */
 export function sqlKeyStore(
   db: KeyStoreConnection,
-  kek: KeyEncryptionKey,
+  given: StoreKeks,
   options: SqlKeyStoreOptions = {},
 ): KeyStore<unknown> {
   const n = db.names;
+  const kek = given.kek;
+  const keks = new Map([kek, ...(given.readWith ?? [])].map((known) => [known.id, known]));
+
+  /** The KEK a row's key is wrapped with: the current one, or one in `readWith`. */
+  function kekFor(row: Row): KeyEncryptionKey {
+    const found = keks.get(row.kek_id!);
+
+    if (found === undefined) {
+      throw new AuditConfigError(
+        `Key ${row.kid} is wrapped with KEK ${row.kek_id}, but this instance has ${[...keks.keys()].join(', ')}`,
+      );
+    }
+
+    return found;
+  }
+
   const ttl = options.cacheTtlMs ?? 60_000;
   // Reads: committed keys only, for `ttl`.
   const cache = new Map<string, Cached>();
@@ -74,7 +96,7 @@ export function sqlKeyStore(
         unwrappedByWrapped.delete(unwrappedByWrapped.keys().next().value!);
       }
 
-      key = unwrapRow(row, kek);
+      key = unwrapRow(row, kekFor);
       unwrappedByWrapped.set(id, key);
       key.catch(() => unwrappedByWrapped.delete(id));
     }
@@ -192,6 +214,48 @@ export function sqlKeyStore(
 
       return rows.map((row) => row.kid!);
     },
+
+    async rewrap(limit, after) {
+      const exec = db.executor(null);
+      const [fromTenant, fromKid] = after === null ? ['', ''] : (JSON.parse(after) as string[]);
+      const due = await exec.query(KEYS(n, 'rewrap_due'), [kek.id, limit, fromTenant, fromKid]);
+      const changes = await Promise.all(
+        due.map(async (row) => ({
+          tenant_id: row.tenant_id,
+          kid: row.kid,
+          before: row.wrapped,
+          after: toBase64(
+            await rewrapDataKey(
+              { from: kekFor(row), to: kek },
+              fromBase64(row.wrapped!),
+              kindOf(row.scope as KeyScope),
+            ),
+          ),
+        })),
+      );
+      let done: Row[] = [];
+
+      if (changes.length > 0) {
+        done = await exec.query(KEYS(n, 'rewrap'), [kek.id, JSON.stringify(changes)]);
+      }
+
+      const counts = new Map<string, number>();
+
+      for (const row of done) counts.set(row.tenant_id!, (counts.get(row.tenant_id!) ?? 0) + 1);
+
+      const last = due.at(-1);
+      let next: string | null = null;
+
+      if (due.length === limit && last !== undefined) {
+        next = JSON.stringify([last.tenant_id, last.kid]);
+      }
+
+      return {
+        kekId: kek.id,
+        next,
+        tenants: Array.from(counts, (pair) => ({ tenantId: pair[0], count: pair[1] })),
+      };
+    },
   };
 }
 
@@ -209,15 +273,13 @@ async function newKey(kek: KeyEncryptionKey, scope: KeyScope) {
   };
 }
 
-async function unwrapRow(row: Row, kek: KeyEncryptionKey): Promise<DataKey | null> {
+async function unwrapRow(
+  row: Row,
+  kekFor: (row: Row) => KeyEncryptionKey,
+): Promise<DataKey | null> {
   if (row.wrapped === null) return null;
 
-  if (row.kek_id !== kek.id) {
-    throw new AuditConfigError(
-      `Key ${row.kid} is wrapped with KEK ${row.kek_id}, but this instance has ${kek.id}`,
-    );
-  }
-
+  const kek = kekFor(row);
   const scope = row.scope as KeyScope;
   let key: CryptoKey;
 

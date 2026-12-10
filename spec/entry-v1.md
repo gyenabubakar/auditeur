@@ -249,7 +249,7 @@ Postgres, the column default is `date_trunc('milliseconds', clock_timestamp())`.
 - `action` MUST match `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`, and SHOULD be in the past tense,
   such as `member.role_updated`.
 - These actions are reserved for entries auditeur writes itself:
-  - `audit_log.*`: reads, exports, holds and purges of the log
+  - `audit_log.*`: reads, exports, holds and purges of the log, and rewraps of its keys
   - `data.erased` and `data.redacted`: erasures and redactions. Other `data.*` actions, such as
     `data.exported`, are the app's own.
 - Each change to what the log keeps writes one entry, in the same transaction as the change:
@@ -261,6 +261,10 @@ Postgres, the column default is `date_trunc('milliseconds', clock_timestamp())`.
     with the entry's own key.
   - `audit_log.purged` (`purgeId`, `tier`, `before`, `count`), and
     `audit_log.subject_exported` (`affectedUser` as in `data.erased`; `count`, `complete`).
+- A KEK rotation writes `audit_log.keys_rewrapped` (`kekId`, `count`) in each tenant whose keys
+  a batch rewrapped, after that batch commits. The keys may be in another store than the
+  entries, so it is not in the same transaction: a failure between the two leaves keys
+  rewrapped with no entry. Rewrapping changes no entry and no value a reader sees.
 - Each read of the log writes one entry, as the reader, in the tenant read:
   - `audit_log.viewed`, for `query()`, with `metadata` `{ filter, order, count }`. One entry per
     reader, filter, order and 10 minutes: its `idempotencyKey` is made from those four.

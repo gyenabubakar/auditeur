@@ -278,6 +278,23 @@ export interface KeyStore<Tx = unknown> {
   destroy(tenantId: string, kids: string[]): Promise<void>;
   /** Every key a subject has had, destroyed ones too: for a subject export. */
   subjectKids(tenantId: string, subjectId: string): Promise<string[]>;
+  /**
+   * Wraps the next `limit` live keys that are under another KEK with the current one, from
+   * `after` (`null`: the start), in a fixed order. A key that changed or was destroyed
+   * meanwhile is left alone. Throws `AuditConfigError` for a key under a KEK this store was
+   * not given.
+   */
+  rewrap?(limit: number, after: string | null): Promise<RewrapBatch>;
+}
+
+/** What one `KeyStore.rewrap` call did. */
+export interface RewrapBatch {
+  /** The KEK the keys are now wrapped with: the store's current one. */
+  kekId: string;
+  /** Where the next call starts, or `null` when no key is left. */
+  next: string | null;
+  /** How many it rewrapped in each tenant. */
+  tenants: { tenantId: string; count: number }[];
 }
 
 /** While active, erase, redact and purge leave the entries a hold covers alone. */
@@ -725,5 +742,6 @@ export interface DatabaseAdapter<Tx = unknown> {
    */
   watchMutations?(watch: MutationWatch): void;
   /** A key store kept in the same database, used when the app passes `keys: { kek }`. */
-  keyStore?(kek: KeyEncryptionKey): KeyStore<Tx>;
+  /** `readWith`: other KEKs it unwraps keys with, and never wraps new ones with. */
+  keyStore?(kek: KeyEncryptionKey, readWith?: readonly KeyEncryptionKey[]): KeyStore<Tx>;
 }

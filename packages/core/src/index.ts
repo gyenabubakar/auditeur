@@ -94,7 +94,7 @@ export type {
 } from './events/index.ts';
 export { diff } from './diff.ts';
 export type { DiffOptions, DiffResult, Jsonify } from './diff.ts';
-export { createDataKey, generateKek, importKek, unwrapDataKey } from './crypto.ts';
+export { createDataKey, generateKek, importKek, rewrapDataKey, unwrapDataKey } from './crypto.ts';
 export type { DataKeyKind } from './crypto.ts';
 export type { EncryptedValue, MaskedSecret } from './crypto.ts';
 export {
@@ -238,6 +238,7 @@ export type {
   RedactResult,
   ReleaseHoldRequest,
   ResolvedFilter,
+  RewrapBatch,
   ScanOptions,
   SealOptions,
   SealResult,
@@ -264,6 +265,8 @@ export type {
   ReleaseOptions,
   RetentionOptions,
   RetentionReport,
+  RewrapOptions,
+  RewrapReport,
   SubjectExportOptions,
   TierPurge,
 } from './lifecycle/index.ts';

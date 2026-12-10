@@ -46,6 +46,7 @@ import {
   redact,
   releaseHold,
   retentionReport,
+  rewrapKeys,
 } from './lifecycle/index.ts';
 import { createWriter } from './pipeline/writer.ts';
 import { INTERNAL_EVENTS, normalizeFilter } from './query/index.ts';
@@ -320,6 +321,15 @@ export function createInstance<Tx>(
       erasureCertificate(lifecycleDeps, certificateOptions),
     retentionReport: (reportOptions) => retentionReport(lifecycleDeps, reportOptions),
     exportForSubject: (exportOptions) => exportForSubject(lifecycleDeps, exportOptions),
+    rewrapKeys: (rewrapOptions) =>
+      rewrapKeys(
+        {
+          keyStore,
+          actor: () => currentStore()?.context.actor,
+          log: (context, event, input) => writes.bind(context).log(event, input as never),
+        },
+        rewrapOptions,
+      ),
     streams,
     deliver: (deliverOptions) => deliver(deliveryDeps(), deliverOptions),
     startDelivery: (loopOptions = {}) =>

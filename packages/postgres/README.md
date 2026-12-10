@@ -29,6 +29,7 @@ await db.transaction(async (tx) => {
 - [Running the sealer](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/sealer.md)
 - [Hardening with roles](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/roles.md)
 - [Backups and crypto-shredding](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/backups.md)
+- [Rotating the KEK](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/rotating-the-kek.md)
 - [Performance](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/performance.md)
 - [Erasure and access requests](https://github.com/gyenabubakar/auditeur/blob/main/docs/privacy/requests.md)
 - [Legal holds](https://github.com/gyenabubakar/auditeur/blob/main/docs/privacy/holds.md)

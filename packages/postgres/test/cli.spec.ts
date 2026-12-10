@@ -255,5 +255,48 @@ describe.skipIf(DATABASES.length === 0)('the CLI on Postgres', () => {
       expect(await run(['retention', ...as, ...retention], ops)).toBe(0);
       expect(cli.lines.at(-1)).toMatch(/^standard: keeps 1d, 4 entries, oldest /);
     });
+
+    it('rewraps every key with the new KEK, and needs the previous KEK id', async () => {
+      const db = await scratch(database, { binding: 'pg', placement: 'schema' });
+
+      open.push(db);
+
+      const old = generateKek();
+      const next = generateKek();
+      const audit = auditeur({
+        database: postgresAdapter(db.driver, db.options),
+        events: EVENTS,
+        keys: { kek: old },
+      });
+
+      await audit.context.run(CONTEXT, () =>
+        db.transaction((tx) => audit.log(RoleChanged, roleChange(tx))),
+      );
+
+      const cli = io(db);
+      const env = {
+        ...cli.env,
+        AUDITEUR_KEK: next,
+        AUDITEUR_KEK_ID: 'kek_2',
+        AUDITEUR_PREVIOUS_KEK: old,
+      };
+
+      const as = ['--schema', db.schema, '--by', 'ops:jo'];
+
+      await expect(run(['rewrap-keys', ...as], { ...cli, env })).rejects.toThrow(
+        /AUDITEUR_PREVIOUS_KEK_ID/,
+      );
+
+      const ops = { ...cli, env: { ...env, AUDITEUR_PREVIOUS_KEK_ID: 'kek_1' } };
+
+      expect(await run(['rewrap-keys', ...as, '--batch', '1'], ops)).toBe(0);
+      expect(cli.lines.at(-1)).toMatch(/^Rewrapped [1-9]\d* keys in 1 tenants with kek_2\.$/);
+
+      const { rows } = await db.admin.query(
+        `select distinct kek_id from ${db.schema}.auditeur_keys where wrapped is not null`,
+      );
+
+      expect(rows).toEqual([{ kek_id: 'kek_2' }]);
+    });
   });
 });

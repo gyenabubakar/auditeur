@@ -28,4 +28,6 @@ export type {
   TierPurge,
 } from './lifecycle.ts';
 export { checkRetention } from './retention.ts';
+export { rewrapKeys } from './rewrap.ts';
+export type { RewrapOptions, RewrapReport } from './rewrap.ts';
 export type { RetentionOptions } from './retention.ts';
