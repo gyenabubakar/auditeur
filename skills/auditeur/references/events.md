@@ -1,0 +1,97 @@
+# Events
+
+Full guide: [the event catalog](https://github.com/gyenabubakar/auditeur/blob/main/docs/catalog.md).
+
+## The catalog
+
+Ready-made events, with schemas, privacy markers, and labels and descriptions in 12 languages.
+The action name is the export name in snake case: `ApiKeyUsedDenied` is `api_key.used_denied`.
+
+| Import                          | Events                                                                                                                                                                                                                                                                                                                |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auditeur/events/auth`          | `AuthLoginSucceeded`, `AuthLoginFailed`, `AuthLoginBlocked`, `AuthLogout`, `AuthMfaEnabled`, `AuthMfaDisabled`, `AuthMfaBackupCodesRegenerated`, `AuthPasswordChanged`, `AuthSessionsRevoked`, `AuthEmailChanged`, `AuthAccountLinked`, `AuthAccountUnlinked`, `AuthUserCreated`, `AuthUserDeleted`, `AuthSsoEnabled` |
+| `auditeur/events/users`         | `UserRoleUpdated`, `UserBanned`, `UserUnbanned`                                                                                                                                                                                                                                                                       |
+| `auditeur/events/members`       | `MemberInvited`, `MemberInvitationRejected`, `MemberInvitationCanceled`, `MemberJoined`, `MemberRoleUpdated`, `MemberRemoved`, `MemberSupportNoteAdded`                                                                                                                                                               |
+| `auditeur/events/teams`         | `TeamCreated`, `TeamUpdated`, `TeamDeleted`, `TeamMemberAdded`, `TeamMemberRemoved`                                                                                                                                                                                                                                   |
+| `auditeur/events/roles`         | `RoleCreated`, `RoleUpdated`, `RoleDeleted`                                                                                                                                                                                                                                                                           |
+| `auditeur/events/api-keys`      | `ApiKeyCreated`, `ApiKeyScopesUpdated`, `ApiKeyRevoked`, `ApiKeyUsedDenied`                                                                                                                                                                                                                                           |
+| `auditeur/events/impersonation` | `ImpersonationStarted`, `ImpersonationEnded`                                                                                                                                                                                                                                                                          |
+| `auditeur/events/workspace`     | `WorkspaceCreated`, `WorkspaceRenamed`, `WorkspaceOwnerTransferred`, `WorkspaceSettingsUpdated`, `WorkspaceDeleted`                                                                                                                                                                                                   |
+| `auditeur/events/data`          | `DataExported`, `DataImported`                                                                                                                                                                                                                                                                                        |
+| `auditeur/events/incident`      | `IncidentAcknowledged`, `IncidentResolved`                                                                                                                                                                                                                                                                            |
+
+An event's inputs (its `target`, `affectedUser`, `changes` and `metadata`) are in its type:
+hover it, or read its definition in `node_modules/auditeur`. The type checker refuses a missing
+or wrong field.
+
+## Defining an event
+
+When no catalog event fits, define one with any [Standard Schema](https://standardschema.dev)
+library the app already uses (zod, valibot, arktype):
+
+```ts
+import { d, defineEvent, pii, sensitive } from 'auditeur';
+import { z } from 'zod';
+
+export const PlanChanged = defineEvent('billing.plan_changed', {
+  target: 'subscription',
+  changes: z.object({ plan: z.string(), seats: z.number() }),
+  metadata: z.object({ billingEmail: z.string(), note: z.string().optional() }),
+  privacy: {
+    'metadata.billingEmail': pii('actor'),
+    'metadata.note': sensitive(),
+  },
+  label: { en: 'Plan changed' },
+  describe: { en: (e) => d`${e.actor} changed the plan of ${e.target}` },
+});
+```
+
+- **The action** is `area.verb_past`, lowercase, with at least one dot: `billing.plan_changed`.
+- **`target`** names the type of thing acted on. Set `targetIsPerson: true` when it is a person,
+  so its name is encrypted under their key.
+- **`affectedUser`**: `'required'` or `'optional'` when the event is about a person other than
+  the actor.
+- **`changes`** holds the fields that changed, logged as `{ before, after }`. zod and arktype
+  schemas let a side hold only the changed fields. With valibot, wrap the schema with
+  `toStandardJsonSchema()` from `@valibot/to-json-schema`, or pass whole records.
+- **`standalone: true`** for an event with no write of its own, such as a refused attempt; its
+  `.log()` then needs no `tx`.
+- **`label`** and **`describe`** are what a reader sees. Build sentences with the `d` tag, so the
+  actor and target stay parts a UI can link.
+
+## Privacy markers
+
+Map a path under `changes.` or `metadata.` to one marker:
+
+| Marker                                       | For                                                                               |
+| -------------------------------------------- | --------------------------------------------------------------------------------- |
+| `pii('actor' \| 'affectedUser' \| 'target')` | data about that person; unreadable everywhere once they are erased                |
+| `sensitive()`                                | free text an admin may need to redact entry by entry                              |
+| `secret()`                                   | tokens and passwords; never stored (`{ mask: 'fingerprint' }` keeps a keyed hash) |
+
+The actor's, target's and affected user's names and emails are handled already. Mark the
+personal data you add in `changes` and `metadata`.
+
+## Changing a catalog event
+
+`extend()` changes only the label, the description or the retention tier, and keeps the action
+name, so the default alerts and compliance packs still find it:
+
+```ts
+export const RoleUpdated = MemberRoleUpdated.extend({ tier: 'critical' });
+```
+
+A `tier` must be listed in `retention.tiers` of `auditeur()`. To change fields, copy the event
+into the app instead.
+
+## Integrations
+
+- **better-auth**: the plugin from `auditeur/integrations/better-auth` logs sign-ins, sign-ups,
+  password and email changes, sessions and linked accounts. Register `betterAuthEvents(plugins)`
+  in `events`. See [better-auth](https://github.com/gyenabubakar/auditeur/blob/main/docs/integrations/better-auth.md).
+- **Stripe** and **Polar**: `fromStripeEvent(event)` and `fromPolarEvent(event, { id })` turn a
+  webhook event into `.log()` input. See
+  [Stripe](https://github.com/gyenabubakar/auditeur/blob/main/docs/integrations/stripe.md) and
+  [Polar](https://github.com/gyenabubakar/auditeur/blob/main/docs/integrations/polar.md).
+- **AI agents**: actions an agent takes use the `agent` actor. See
+  [AI agents](https://github.com/gyenabubakar/auditeur/blob/main/docs/integrations/ai-agents.md).

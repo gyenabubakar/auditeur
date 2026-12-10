@@ -1,0 +1,322 @@
+import { preloadFile, preloadMultiFileDiff } from '@pierre/diffs/ssr';
+import Slugger from 'github-slugger';
+import { toString } from 'hast-util-to-string';
+import { createTwoslasher } from 'twoslash';
+import { visit } from 'unist-util-visit';
+import type { SupportedLanguages } from '@pierre/diffs';
+import type { Element, Root as HastRoot, Text } from 'hast';
+import type { Root as MdastRoot } from 'mdast';
+import { renderIcon } from './icons';
+
+/**
+ * Errors thrown while rendering pages. Astro's content loader only logs a page that fails to render and
+ * carries on, so a wrong `// @errors` code would still give a "successful" build.
+ * astro.config.mjs fails the build when this list isn't empty.
+ */
+export const markdownErrors: string[] = [];
+
+/** Wraps a remark or rehype plugin so the errors it throws are also recorded in `markdownErrors`. */
+export function reportErrors<Plugin extends (...args: any[]) => any>(plugin: Plugin): Plugin {
+  return function (this: unknown, ...options: unknown[]) {
+    const transform = plugin.apply(this, options);
+    // Some plugins (remark-directive) only set up the parser and return no transform.
+    if (typeof transform !== 'function') return transform;
+
+    return async (tree: unknown, file: { path?: string }) => {
+      try {
+        return await transform(tree, file);
+      } catch (error) {
+        const firstLine = String((error as Error).message)
+          .split('\n')
+          .find((line) => line.trim());
+        markdownErrors.push(`${file.path ?? 'a page'}: ${firstLine}`);
+        throw error;
+      }
+    };
+  } as Plugin;
+}
+
+/**
+ * Gives h2/h3 a copy-link button on their left: a hash that fades in on heading hover,
+ * turns into a link icon on button hover, and copies the section URL on click (see base.astro).
+ *
+ * Astro assigns heading ids after user plugins run but keeps ids that are already set, so ids are
+ * set here with the same slugger Astro uses; the "On this page" list stays in sync.
+ */
+export function rehypeHeadingAnchors() {
+  const icons = [
+    renderIcon('ph-hash', { weight: 'bold' }, 'anchor-hash'),
+    renderIcon('ph-link', { weight: 'bold' }, 'anchor-link'),
+    renderIcon('ph-check', { weight: 'bold' }, 'anchor-done'),
+  ].join('');
+
+  return (tree: HastRoot) => {
+    const slugger = new Slugger();
+    visit(tree, 'element', (node: Element) => {
+      if (!/^h[1-6]$/.test(node.tagName)) return;
+
+      const id =
+        typeof node.properties.id === 'string' ? node.properties.id : slugger.slug(toString(node));
+      node.properties.id = id;
+      if (node.tagName !== 'h2' && node.tagName !== 'h3') return;
+
+      node.properties.className = [...((node.properties.className as string[]) ?? []), 'anchored'];
+      node.children.unshift({
+        type: 'element',
+        tagName: 'a',
+        properties: {
+          href: `#${id}`,
+          className: ['heading-anchor'],
+          ariaLabel: 'Copy link to this section',
+          dataTooltip: 'Click to copy',
+          dataPagefindIgnore: '',
+        },
+        children: [{ type: 'raw', value: icons } as any],
+      });
+    });
+  };
+}
+
+const CALLOUTS = new Set(['note', 'tip', 'warning', 'danger']);
+
+/** `:::note` / `:::tip` / `:::warning` / `:::danger` → <aside class="callout" data-kind="..."> */
+export function remarkCallouts() {
+  return (tree: MdastRoot) => {
+    visit(tree, (node: any) => {
+      if (node.type !== 'containerDirective' || !CALLOUTS.has(node.name)) return;
+
+      const label = node.children[0]?.data?.directiveLabel ? node.children.shift() : null;
+      node.data = {
+        hName: 'aside',
+        hProperties: { className: ['callout'], 'data-kind': node.name },
+      };
+
+      if (label) {
+        label.data = {
+          hName: 'p',
+          hProperties: { className: ['callout-title'] },
+        };
+        node.children.unshift(label);
+      }
+    });
+  };
+}
+
+const EXT: Record<string, string> = {
+  ts: 'ts',
+  typescript: 'ts',
+  tsx: 'tsx',
+  js: 'js',
+  javascript: 'js',
+  jsx: 'jsx',
+  json: 'json',
+  sh: 'sh',
+  bash: 'sh',
+  shell: 'sh',
+  sql: 'sql',
+  md: 'md',
+  css: 'css',
+  html: 'html',
+  yaml: 'yaml',
+  yml: 'yaml',
+  toml: 'toml',
+  txt: 'txt',
+  text: 'txt',
+};
+
+const THEME = { dark: 'pierre-dark', light: 'pierre-light' } as const;
+
+/** Splits "+ added / - removed / (space) kept" lines into the old and new file. */
+function splitDiff(source: string) {
+  const oldLines: string[] = [];
+  const newLines: string[] = [];
+
+  for (const line of source.split('\n')) {
+    const marker = line[0];
+    const text = line.slice(1);
+    if (marker !== '+') oldLines.push(text);
+    if (marker !== '-') newLines.push(text);
+  }
+
+  return {
+    before: `${oldLines.join('\n')}\n`,
+    after: `${newLines.join('\n')}\n`,
+  };
+}
+
+let twoslasher: ReturnType<typeof createTwoslasher> | undefined;
+
+function escapeHtml(text: string) {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/**
+ * Runs the TypeScript compiler over a snippet.
+ * `// ^?` under an identifier shows its inferred type; `// @errors: 2322` marks an error the page expects.
+ * Any other compiler error fails the build, so example code can't quietly stop type-checking.
+ *
+ * Pierre has no Shiki-transformer hook, so results go in through its line annotations: each annotated line
+ * gets a `<slot name="annotation-N">` below it in the shadow DOM, filled by the elements returned here.
+ */
+function typecheck(source: string, lang: string) {
+  twoslasher ??= createTwoslasher();
+  const result = twoslasher(source, lang);
+  const notes = new Map<number, string[]>();
+
+  function note(line: number, html: string) {
+    notes.set(line, [...(notes.get(line) ?? []), html]);
+  }
+
+  for (const query of result.queries) {
+    note(
+      query.line + 1,
+      `<div class="twoslash-query" style="--column:${query.character}"><code>${escapeHtml(query.text ?? '')}</code></div>`,
+    );
+  }
+
+  for (const error of result.errors) {
+    note(
+      error.line + 1,
+      `<div class="twoslash-error" style="--column:${error.character}"><code>${escapeHtml(error.text)}</code><span>ts(${error.code})</span></div>`,
+    );
+  }
+
+  const slots = [...notes].map(
+    ([line, html]) =>
+      `<div slot="annotation-${line}" class="twoslash-notes">${html.join('')}</div>`,
+  );
+
+  return {
+    code: result.code.replace(/\n$/, ''),
+    annotations: [...notes.keys()].map((lineNumber) => ({ lineNumber })),
+    slots: slots.join(''),
+  };
+}
+
+/** A code block for a page outside content/ (the home page), rendered like the ones in markdown. */
+export async function renderCodeBlock(source: string, lang: string, title?: string) {
+  const options = {
+    theme: THEME,
+    themeType: 'system',
+    disableFileHeader: !title,
+    overflow: 'scroll',
+  } as const;
+  const file = {
+    name: title ?? `snippet.${EXT[lang] ?? 'txt'}`,
+    contents: source,
+    lang: EXT[lang] as SupportedLanguages,
+  };
+  const rendered = await preloadFile({ file, options });
+
+  return `<div class="code-block" data-lang="${lang}"><diffs-container><template shadowrootmode="open">${rendered.prerenderedHTML}</template></diffs-container><button type="button" class="copy-code" aria-label="Copy code" data-code="${escapeHtml(source).replace(/"/g, '&quot;')}">Copy</button></div>`;
+}
+
+/**
+ * Replaces fenced code blocks with @pierre/diffs output, pre-rendered into a
+ * declarative shadow root so it needs no client JS.
+ * Meta: ```ts title="task.ts"  — the title becomes the file header.
+ *       ```ts diff              — each line starts with "+", "-" or a space; rendered as a diff.
+ *       ```ts twoslash          — type-checked; `// ^?` shows inferred types (see typecheck()).
+ */
+export function rehypePierre() {
+  return async (tree: HastRoot) => {
+    const jobs: Promise<void>[] = [];
+    visit(tree, 'element', (node: Element, index, parent) => {
+      if (node.tagName !== 'pre' || !parent || index === undefined) return;
+
+      const code = node.children[0] as Element | undefined;
+      if (code?.tagName !== 'code') return;
+
+      const lang =
+        (code.properties.className as string[] | undefined)
+          ?.find((className) => className.startsWith('language-'))
+          ?.slice(9) ?? 'txt';
+      const meta = String((code.data as any)?.meta ?? code.properties.metastring ?? '');
+      const title = meta.match(/title="([^"]+)"/)?.[1];
+      const source = (code.children as Text[])
+        .map((child) => child.value)
+        .join('')
+        .replace(/\n$/, '');
+      const isDiff = /(^|\s)diff(\s|$)/.test(meta);
+
+      const name = title ?? `snippet.${EXT[lang] ?? 'txt'}`;
+      // Pierre guesses the language from the file name, and a title like "audit.ts (the setup)" defeats it.
+      const highlight =
+        EXT[lang] && EXT[lang] !== 'txt' ? { lang: EXT[lang] as SupportedLanguages } : {};
+      const shared = {
+        theme: THEME,
+        themeType: 'system',
+        disableFileHeader: !title,
+        overflow: 'scroll',
+      } as const;
+
+      let contents = source;
+      let render: Promise<{ prerenderedHTML: string }>;
+      let slots = '';
+
+      if (isDiff) {
+        const { before, after } = splitDiff(source);
+        contents = after.trimEnd();
+        render = preloadMultiFileDiff({
+          oldFile: { name, contents: before, ...highlight },
+          newFile: { name, contents: after, ...highlight },
+          options: {
+            ...shared,
+            diffStyle: 'unified',
+            // Coloured bars left of the line numbers instead of +/- characters.
+            diffIndicators: 'bars',
+            // Whole-line colour only; no highlighting of the changed words inside a line.
+            lineDiffType: 'none',
+            // Show the changed lines with 3 lines around them, and fold the unchanged lines between and after
+            // into a "N unchanged lines" row.
+            expandUnchanged: false,
+            parseDiffOptions: { context: 3 },
+            hunkSeparators: 'line-info-basic',
+            // The page is static, so Pierre's expand arrow would do nothing: keep only the label.
+            unsafeCSS: '[data-expand-button] { display: none; }',
+          },
+        });
+      } else if (/(^|\s)twoslash(\s|$)/.test(meta) && (lang === 'ts' || lang === 'tsx')) {
+        const checked = typecheck(source, lang);
+        contents = checked.code;
+        slots = checked.slots;
+        render = preloadFile({
+          file: { name, contents, ...highlight },
+          options: shared,
+          annotations: checked.annotations,
+        });
+      } else {
+        render = preloadFile({ file: { name, contents, ...highlight }, options: shared });
+      }
+
+      jobs.push(
+        render.then(({ prerenderedHTML }) => {
+          parent.children[index] = {
+            type: 'element',
+            tagName: 'div',
+            properties: { className: ['code-block'], dataLang: lang },
+            children: [
+              {
+                type: 'raw',
+                value: `<diffs-container><template shadowrootmode="open">${prerenderedHTML}</template>${slots}</diffs-container>`,
+              } as any,
+              {
+                type: 'element',
+                tagName: 'button',
+                properties: {
+                  className: ['copy-code'],
+                  type: 'button',
+                  ariaLabel: 'Copy code',
+                  dataCode: contents,
+                  dataPagefindIgnore: '',
+                },
+                children: [{ type: 'text', value: 'Copy' }],
+              },
+            ],
+          };
+        }),
+      );
+    });
+    await Promise.all(jobs);
+  };
+}

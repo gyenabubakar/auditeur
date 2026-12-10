@@ -1,0 +1,83 @@
+---
+import { renderIcon } from '$lib/icons';
+import { site } from '$site';
+import type { Chapter } from '$lib/course';
+import Icon from './icon.astro';
+import Logo from './logo.astro';
+import Search from './search.svelte';
+import ThemeToggle from './theme-toggle.svelte';
+
+interface Props {
+  chapters: Chapter[];
+  /** "course" = the sidebar + lesson layout: shows the menu button and reserves the scrollbar gutter. */
+  frame?: 'page' | 'course';
+}
+
+const { chapters, frame = 'page' } = Astro.props;
+const searchChapters = chapters.map(({ title, href, label, pages, entry }) => ({
+  title,
+  href,
+  label,
+  icon: entry.data.icon
+    ? renderIcon(entry.data.icon, entry.data.iconify, 'size-[15px] shrink-0 text-muted-foreground')
+    : '',
+  pages: pages.map((page) => ({ title: page.title, href: page.href, label: page.label })),
+}));
+const inCourse = frame === 'course';
+---
+
+<!-- In the course, the content area below owns the scrollbar; reserving the same gutter here keeps the two columns aligned. -->
+<header
+  class:list={[
+    'sticky top-0 z-40 border-b bg-background/80 backdrop-blur-md',
+    frame === 'course' && 'shrink-0 overflow-y-hidden scrollbar-gutter-stable',
+  ]}
+>
+  <div class="mx-auto flex h-14 max-w-368 items-center gap-4 px-4 lg:pr-6 lg:pl-5">
+    {inCourse && (
+      <button
+        type="button"
+        data-open-sidebar
+        class="grid size-8 place-items-center text-muted-foreground hover:bg-muted lg:hidden"
+        aria-label="Open docs menu"
+      >
+        <Icon name="ph-list" iconify={{ weight: 'regular' }} class="size-4.5" />
+      </button>
+    )}
+    <Logo />
+    <span class="ml-2 hidden h-4 w-px bg-border md:block" aria-hidden="true"></span>
+    <nav class="hidden items-center gap-1 text-sm md:flex">
+      {chapters[0] && (
+        <a
+          href={chapters[0].href}
+          class="px-2.5 py-1.5 text-muted-foreground transition-colors hover:text-foreground"
+        >
+          Docs
+        </a>
+      )}
+      <a
+        href={`${site.repo}/blob/${site.branch}/spec/entry-v1.md`}
+        target="_blank"
+        rel="noopener"
+        class="inline-flex items-center gap-1 px-2.5 py-1.5 text-muted-foreground transition-colors hover:text-foreground"
+      >
+        Spec <Icon name="ph-arrow-up-right" iconify={{ weight: 'bold' }} class="size-3" />
+      </a>
+    </nav>
+    <div class="ml-auto flex items-center gap-1.5">
+      <Search client:idle chapters={searchChapters} />
+      <ThemeToggle client:load />
+      {site.repo && (
+        <a
+          href={site.repo}
+          target="_blank"
+          rel="noopener"
+          class="grid size-8 place-items-center text-muted-foreground hover:bg-muted hover:text-foreground"
+          aria-label="GitHub"
+        >
+          <Icon name="ph-github-logo" class="size-4.25" />
+        </a>
+      )}
+    </div>
+  </div>
+</header>

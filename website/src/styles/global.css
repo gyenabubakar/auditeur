@@ -1,0 +1,1585 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn-svelte/tailwind.css';
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/merriweather';
+@import '@fontsource/dm-mono/400.css';
+@import '@fontsource/dm-mono/500.css';
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Brand colours.
+ *   A → blue, E → green (the primary accent), R → violet.
+ */
+:root {
+  --ch-a: oklch(0.6 0.13 245);
+  --ch-e: oklch(0.56 0.14 158);
+  --ch-r: oklch(0.58 0.18 295);
+  --grid-line: oklch(0.18 0.01 250 / 7%);
+
+  --background: oklch(0.992 0.002 250);
+  --foreground: oklch(0.2 0.015 255);
+  --card: oklch(1 0 0);
+  --card-foreground: var(--foreground);
+  --popover: oklch(1 0 0);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.2 0.015 255);
+  --primary-foreground: oklch(0.985 0.002 250);
+  --secondary: oklch(0.96 0.005 250);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.965 0.005 250);
+  --muted-foreground: oklch(0.5 0.015 255);
+  --accent: oklch(0.955 0.007 250);
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.2 0.015 255 / 11%);
+  --input: oklch(0.2 0.015 255 / 14%);
+  --ring: var(--ch-e);
+  --radius: 0;
+  --chart-1: var(--ch-a);
+  --chart-2: var(--ch-e);
+  --chart-3: var(--ch-r);
+  --chart-4: oklch(0.556 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --sidebar: var(--background);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--ch-e);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+}
+
+.dark {
+  --ch-a: oklch(0.76 0.12 245);
+  --ch-e: oklch(0.76 0.15 158);
+  --ch-r: oklch(0.72 0.15 295);
+  --grid-line: oklch(1 0 0 / 5%);
+
+  --background: oklch(0.16 0.008 255);
+  --foreground: oklch(0.95 0.004 250);
+  --card: oklch(0.19 0.008 255);
+  --card-foreground: var(--foreground);
+  --popover: oklch(0.19 0.008 255);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.95 0.004 250);
+  --primary-foreground: oklch(0.16 0.008 255);
+  --secondary: oklch(0.23 0.008 255);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.22 0.008 255);
+  --muted-foreground: oklch(0.68 0.012 255);
+  --accent: oklch(0.24 0.01 255);
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 9%);
+  --input: oklch(1 0 0 / 13%);
+  --sidebar: var(--background);
+}
+
+@theme inline {
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'DM Mono', ui-monospace, monospace;
+  --font-heading: 'Merriweather Variable', ui-serif, Georgia, serif;
+  --color-ch-a: var(--ch-a);
+  --color-ch-e: var(--ch-e);
+  --color-ch-r: var(--ch-r);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans antialiased;
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  /* Always reserve the scrollbar's space so pages don't shift sideways when some scroll and others don't. */
+  html {
+    scrollbar-gutter: stable;
+  }
+  /* In-page links like "/#curriculum" glide instead of jumping. */
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+  /* Course pages scroll inside [data-content-scroll] instead, below the top bar. */
+  html:has([data-app-shell]) {
+    overflow: hidden;
+    scrollbar-gutter: auto;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  /* Mouse and trackpad only, so touch devices keep pull-to-refresh. */
+  @media (pointer: fine) {
+    html,
+    body {
+      overscroll-behavior-y: none;
+    }
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-heading);
+    letter-spacing: -0.01em;
+  }
+  /* Chrome and Safari: square thumb inset from a hairline track. */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+    border-left: 1px solid var(--border);
+  }
+  ::-webkit-scrollbar-track:horizontal {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: color-mix(in oklab, var(--foreground) 22%, transparent);
+    background-clip: content-box;
+    border: 3px solid transparent;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in oklab, var(--foreground) 45%, transparent);
+  }
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  /*
+	 * Sidebar: overflow-y: scroll keeps the track (and its hairline) drawn even when nothing overflows;
+	 * the thumb stays hidden until the pointer is over the sidebar.
+	 */
+  /*
+	 * Chrome doesn't reliably repaint the thumb when only the parent's :hover changes (it can stay stale,
+	 * e.g. after an HMR restyle, until the track itself is hovered). A change of the element's `color` always
+	 * repaints, so the thumb paints in currentColor and hover changes the color. The nav inside resets it.
+	 */
+  [data-sidebar-scroll] {
+    color: transparent;
+    transition: color 0.2s;
+  }
+  [data-sidebar-scroll]:hover {
+    color: color-mix(in oklab, var(--foreground) 22%, transparent);
+  }
+  [data-sidebar-scroll]::-webkit-scrollbar-thumb {
+    background-color: currentColor;
+  }
+  [data-sidebar-scroll]::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in oklab, var(--foreground) 45%, transparent);
+  }
+  /* Firefox has no scrollbar pseudo-elements. Chrome would drop the rules above if these were set for it too. */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in oklab, var(--foreground) 22%, transparent) transparent;
+    }
+    [data-sidebar-scroll]:not(:hover) {
+      scrollbar-color: transparent transparent;
+    }
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--ch-e) 30%, transparent);
+  }
+}
+
+/*
+ * Astro's ClientRouter runs each navigation as a view transition. The sidebar marker has its own
+ * view-transition-name, so it slides from the old lesson to the new one.
+ */
+::view-transition-group(lesson-marker) {
+  animation-duration: 0.35s;
+  animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@utility label-mono {
+  @apply font-mono text-[11px] tracking-[0.12em] text-muted-foreground uppercase;
+}
+
+/* Grid-paper backdrop used behind illustrations. */
+@utility grid-paper {
+  background-image:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 32px 32px;
+  background-position: -1px -1px;
+}
+
+/* Small "+" marks on the corners of framed sections. */
+@utility frame-corners {
+  position: relative;
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    width: 9px;
+    height: 9px;
+    pointer-events: none;
+    background:
+      linear-gradient(var(--foreground), var(--foreground)) center / 1px 100% no-repeat,
+      linear-gradient(var(--foreground), var(--foreground)) center / 100% 1px no-repeat;
+    opacity: 0.35;
+  }
+  &::before {
+    top: -5px;
+    left: -5px;
+  }
+  &::after {
+    bottom: -5px;
+    right: -5px;
+  }
+}
+
+/* ---------- Lesson content ---------- */
+
+.prose {
+  @apply text-[15.5px] leading-7 text-foreground/90;
+
+  & > * + * {
+    @apply mt-5;
+  }
+  & h2 {
+    @apply mt-12 scroll-mt-8 text-2xl font-semibold tracking-tight text-foreground;
+  }
+  & h3 {
+    @apply mt-9 scroll-mt-8 text-lg font-semibold tracking-tight text-foreground;
+  }
+  & h2 + *,
+  & h3 + * {
+    @apply mt-3;
+  }
+  & a:not(.heading-anchor) {
+    @apply font-medium text-foreground underline decoration-ch-e/50 underline-offset-4 hover:decoration-ch-e;
+  }
+  & strong {
+    @apply font-semibold text-foreground;
+  }
+  & ul {
+    @apply list-disc pl-5 marker:text-muted-foreground;
+  }
+  & ol {
+    @apply list-decimal pl-5 marker:text-muted-foreground;
+  }
+  & li + li {
+    @apply mt-1.5;
+  }
+  & :not(pre) > code {
+    @apply rounded-md border bg-muted px-1.5 py-0.5 font-mono text-[0.85em] text-foreground;
+  }
+  & blockquote {
+    @apply border-l-2 border-ch-e/60 pl-4 text-muted-foreground italic;
+  }
+  & hr {
+    @apply my-10;
+  }
+  & table {
+    @apply w-full text-sm;
+  }
+  & th {
+    @apply border-b py-2 pr-4 text-left font-medium;
+  }
+  & td {
+    @apply border-b py-2 pr-4 align-top;
+  }
+}
+
+/* Heading copy-link button (added by rehypeHeadingAnchors in src/lib/markdown.ts). */
+.anchored {
+  position: relative;
+}
+.heading-anchor {
+  position: absolute;
+  top: 50%;
+  right: 100%;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-right: 0.35rem;
+  translate: 4px -50%;
+  color: var(--muted-foreground);
+  opacity: 0;
+  transition:
+    opacity 0.2s,
+    translate 0.2s cubic-bezier(0.2, 0.8, 0.2, 1),
+    color 0.15s;
+  & svg {
+    grid-area: 1 / 1;
+    width: 1rem;
+    height: 1rem;
+    transition:
+      opacity 0.15s,
+      scale 0.15s;
+  }
+  & .anchor-link,
+  & .anchor-done {
+    opacity: 0;
+    scale: 0.8;
+  }
+}
+.anchored:hover .heading-anchor,
+.heading-anchor:focus-visible {
+  opacity: 1;
+  translate: 0 -50%;
+}
+.heading-anchor:hover {
+  color: var(--ch-e);
+  & .anchor-hash {
+    opacity: 0;
+    scale: 0.8;
+  }
+  & .anchor-link {
+    opacity: 1;
+    scale: 1;
+  }
+}
+/*
+ * "Click to copy" tooltip above the button; says "Copied" after a click.
+ * Pure CSS copy of the shadcn tooltip (src/lib/components/ui/tooltip): same padding, type, colours,
+ * fade + zoom-in and arrow. The anchors are build-time HTML, so a Svelte tooltip per heading would be dead weight.
+ */
+.heading-anchor::before,
+.heading-anchor::after {
+  position: absolute;
+  left: 50%;
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    opacity 0.15s,
+    scale 0.15s,
+    translate 0.15s;
+}
+/* Left-aligned with the button so it extends over the heading, not under the sidebar. */
+.heading-anchor::after {
+  content: attr(data-tooltip);
+  bottom: calc(100% + 8px);
+  left: 0;
+  translate: 0 4px;
+  scale: 0.95;
+  transform-origin: bottom left;
+  padding: 0.375rem 0.75rem;
+  white-space: nowrap;
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1rem;
+  color: var(--background);
+  background: var(--foreground);
+}
+/* Arrow */
+.heading-anchor::before {
+  content: '';
+  bottom: calc(100% + 4px);
+  width: 0.625rem;
+  height: 0.625rem;
+  translate: -50% 4px;
+  rotate: 45deg;
+  background: var(--foreground);
+}
+.heading-anchor:hover::before,
+.heading-anchor:focus-visible::before {
+  opacity: 1;
+  translate: -50% 0;
+}
+.heading-anchor:hover::after,
+.heading-anchor:focus-visible::after {
+  opacity: 1;
+  scale: 1;
+  translate: 0 0;
+}
+/* After a click the heading scrolls away from the cursor, so hover can't be relied on: stay visible while copied. */
+.heading-anchor[data-copied] {
+  opacity: 1;
+  translate: 0 -50%;
+  &::before {
+    opacity: 1;
+    translate: -50% 0;
+  }
+  &::after {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+  }
+}
+.heading-anchor[data-copied] {
+  color: var(--ch-a);
+  & .anchor-hash,
+  & .anchor-link {
+    opacity: 0;
+    scale: 0.8;
+  }
+  & .anchor-done {
+    opacity: 1;
+    scale: 1;
+  }
+}
+/* No hover on touch screens, and no room in the narrow gutter. */
+@media (hover: none), (max-width: 640px) {
+  .heading-anchor {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .heading-anchor,
+  .heading-anchor svg,
+  .heading-anchor::before,
+  .heading-anchor::after {
+    transition: none;
+  }
+}
+
+.callout {
+  --c: var(--muted-foreground);
+  @apply rounded-lg border px-4 py-3 text-[14.5px] leading-6;
+  border-color: color-mix(in oklab, var(--c) 35%, transparent);
+  background: color-mix(in oklab, var(--c) 7%, transparent);
+  & > * + * {
+    @apply mt-2;
+  }
+  &[data-kind='tip'] {
+    --c: var(--ch-a);
+  }
+  &[data-kind='warning'] {
+    --c: oklch(0.75 0.15 80);
+  }
+  &[data-kind='danger'] {
+    --c: var(--ch-e);
+  }
+  &[data-kind='note'] {
+    --c: var(--ch-r);
+  }
+  &::before {
+    @apply block label-mono;
+    content: attr(data-kind);
+    color: var(--c);
+  }
+  & .callout-title {
+    @apply mt-1 font-semibold text-foreground;
+  }
+}
+
+.code-block {
+  @apply relative overflow-hidden rounded-lg border;
+  & diffs-container {
+    display: block;
+    --diffs-font-family: var(--font-mono);
+    --diffs-header-font-family: var(--font-sans);
+    --diffs-font-size: 13px;
+    --diffs-line-height: 21px;
+    --diffs-light-bg: var(--card);
+    --diffs-dark-bg: var(--card);
+  }
+  /* Above Pierre's file name bar (which sits on its own layer), and short enough for a one-line block. */
+  & .copy-code {
+    @apply absolute top-1.5 right-1.5 z-10 flex h-6 items-center rounded-md border bg-background/80 px-2 label-mono opacity-0 backdrop-blur transition-opacity;
+  }
+  /* "Editable" next to the file name of a ```ts run``` block (markdown.ts puts it in Pierre's header slot). */
+  & .editable-badge {
+    @apply ml-2 rounded-full px-2 py-px align-middle text-[11px] font-medium lowercase;
+    color: var(--background);
+    background: var(--ch-r);
+  }
+  &:hover .copy-code,
+  & .copy-code:focus-visible {
+    @apply opacity-100;
+  }
+}
+
+/* ```ts run``` blocks (src/lib/runner/blocks.ts): buttons on the file name bar, an output log under the code. */
+.code-block.runnable {
+  transition: box-shadow 0.15s;
+  & diffs-container {
+    cursor: text;
+  }
+  &[data-editing]:focus-within {
+    box-shadow: 0 0 0 1px var(--ch-e);
+  }
+  /* The bar's own buttons take the copy button's corner. */
+  & .copy-code {
+    display: none;
+  }
+  & .runner-bar {
+    @apply absolute top-2 right-2 z-10 flex items-center gap-1.5 text-xs;
+  }
+  & .runner-icon {
+    font-size: 14px;
+  }
+  & .runner-run {
+    @apply inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-foreground px-2.5 font-medium text-background transition-opacity hover:opacity-85 disabled:cursor-default disabled:opacity-40;
+  }
+  & .runner-reset {
+    @apply inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-foreground px-2.5 font-medium text-background transition-opacity hover:opacity-85;
+  }
+  & .runner-hint {
+    @apply mr-1 text-[11px] text-muted-foreground max-sm:hidden;
+  }
+  /* After a run, its result replaces the hint. */
+  & .runner-status:not(:empty) + .runner-hint {
+    display: none;
+  }
+  & .runner-status {
+    @apply mr-1 font-mono text-[11px] text-muted-foreground;
+    &[data-state='done'] {
+      color: var(--ch-a);
+    }
+    &[data-state='failed'] {
+      color: var(--ch-e);
+    }
+    &[data-state='running']::before {
+      content: '';
+      @apply mr-1.5 inline-block size-1.5 animate-pulse rounded-full bg-current align-middle;
+    }
+  }
+  & .runner-output {
+    @apply max-h-72 overflow-auto border-t px-4 py-3 font-mono text-[12.5px] leading-relaxed;
+  }
+  & .runner-line {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    &[data-kind='warn'] {
+      color: oklch(0.7 0.15 75);
+    }
+    &[data-kind='error'] {
+      color: var(--ch-e);
+    }
+    &[data-kind='debug'],
+    &[data-kind='empty'] {
+      @apply text-muted-foreground;
+    }
+  }
+}
+
+/* :::predict quizzes (src/lib/interactive/quiz.ts). */
+/* A stop sign for the reader: an accent frame, a label, and lettered answers to pick from. */
+.quiz {
+  @apply my-8 rounded-xl p-5 sm:p-6;
+  border: 1px solid color-mix(in oklab, var(--ch-r) 45%, transparent);
+  background: color-mix(in oklab, var(--ch-r) 6%, var(--background));
+  box-shadow: 0 1px 0 color-mix(in oklab, var(--ch-r) 25%, transparent);
+  counter-reset: answer;
+  /* While it grows after an answer (quiz.ts), the new text stays inside the box. */
+  overflow: clip;
+  overflow-clip-margin: 4px;
+  &::before {
+    content: 'Quick check';
+    @apply mb-2 flex items-center gap-2 label-mono;
+    color: var(--ch-r);
+  }
+  &[data-answered]::before {
+    content: 'Quick check · answered';
+  }
+  & .quiz-question {
+    @apply mt-0 mb-4 text-[17px] font-semibold text-foreground;
+  }
+  & .code-block {
+    @apply my-4;
+  }
+  /* Guess first: the Run button shows once the reader has answered (the answer runs the code for them). */
+  &:not([data-answered]) .runner-bar {
+    display: none;
+  }
+  /* The code is the question: read-only (blocks.ts), so nothing says it can be edited or reset. */
+  & .code-block.runnable diffs-container {
+    cursor: default;
+  }
+  & .editable-badge,
+  & .runner-hint,
+  & .runner-reset {
+    display: none;
+  }
+  /* The output's space is there from the start, so the answers don't move down when the code runs. */
+  /* At least one line tall, also while a run starts and the box is empty, so nothing under it moves. */
+  & .runner-output {
+    min-height: calc(1lh + 1.5rem + 1px);
+  }
+  &:not([data-answered]) .runner-output:empty::before {
+    content: 'Pick an answer to see what it prints.';
+    @apply text-muted-foreground;
+  }
+  & .quiz-answers {
+    @apply mt-4 grid gap-2 sm:grid-cols-2;
+  }
+  & .quiz-answer {
+    /*
+      Letter and text share one row, top-aligned so the letter sits by the first line. The row is centered in the
+      card, so a short answer next to a long one sits in the middle instead of leaving space under it.
+    */
+    @apply grid cursor-pointer grid-cols-[auto_1fr] content-center items-start gap-3 rounded-lg border bg-background px-3.5 py-3 text-left text-[15px] text-foreground transition-[border-color,box-shadow,translate];
+    counter-increment: answer;
+    &::before {
+      content: counter(answer, upper-alpha);
+      /* Lined up with the first line of the answer (24px badge, 28px line). */
+      @apply mt-0.5 grid size-6 shrink-0 place-items-center rounded-md border font-mono text-xs text-muted-foreground transition-colors;
+    }
+    &:not([aria-disabled='true']):hover {
+      border-color: var(--ch-r);
+      box-shadow: 0 0 0 3px color-mix(in oklab, var(--ch-r) 15%, transparent);
+      translate: 0 -1px;
+      &::before {
+        color: var(--background);
+        background: var(--ch-r);
+        border-color: var(--ch-r);
+      }
+    }
+    &:focus-visible {
+      outline: 2px solid var(--ch-r);
+      outline-offset: 2px;
+    }
+    &[aria-disabled='true'] {
+      @apply cursor-default;
+    }
+    &[data-state='correct']::before {
+      content: '✓';
+      color: var(--background);
+      background: var(--ch-a);
+      border-color: var(--ch-a);
+    }
+    &[data-state='wrong']::before {
+      content: '✕';
+      color: var(--background);
+      background: var(--ch-e);
+      border-color: var(--ch-e);
+    }
+    &[data-state='correct'] {
+      border-color: var(--ch-a);
+      background: color-mix(in oklab, var(--ch-a) 12%, var(--background));
+    }
+    &[data-state='wrong'] {
+      border-color: var(--ch-e);
+      background: color-mix(in oklab, var(--ch-e) 10%, var(--background));
+    }
+    &[aria-disabled='true']:not([data-state]) {
+      @apply opacity-60;
+    }
+  }
+  & .quiz-result {
+    @apply mt-4 flex flex-wrap items-center justify-between gap-3 font-medium;
+    & p {
+      @apply m-0;
+    }
+    &[data-state='correct'] {
+      color: var(--ch-a);
+    }
+    &[data-state='wrong'] {
+      color: var(--ch-e);
+    }
+  }
+  & .quiz-retry {
+    @apply inline-flex h-8 items-center rounded-md bg-foreground px-3 text-sm font-medium text-background transition-opacity hover:opacity-85;
+  }
+  & .quiz-explanation > :first-child {
+    @apply mt-2;
+  }
+  & .quiz-explanation > :last-child {
+    @apply mb-0;
+  }
+}
+
+/* :::types explorers (src/lib/interactive/type-explorer.ts). */
+/* One box: steps on top, the code, then the type spelled out. */
+.type-explorer {
+  @apply my-8 overflow-hidden rounded-lg border;
+  & .type-head {
+    @apply flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-3 py-2;
+  }
+  & .type-steps {
+    @apply flex flex-wrap items-center gap-1;
+    & button {
+      @apply inline-flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground;
+      &[aria-selected='true'] {
+        @apply bg-background text-foreground shadow-xs ring-1 ring-border;
+      }
+    }
+    /* "1 → 2": the steps are a sequence. */
+    & button + button::before {
+      content: '→';
+      @apply mr-1 -ml-1 text-muted-foreground/60;
+    }
+    & .step-number {
+      @apply grid size-4.5 place-items-center rounded-full bg-muted font-mono text-[10px];
+    }
+    & [aria-selected='true'] .step-number {
+      @apply bg-foreground text-background;
+    }
+  }
+  & .type-next {
+    @apply h-7 rounded-md bg-foreground px-2.5 text-xs font-medium text-background transition-opacity hover:opacity-85;
+    &::after {
+      content: ' →';
+    }
+    &[data-last]::after {
+      content: ' ↺';
+    }
+  }
+  & > .code-block {
+    @apply my-0 rounded-none border-0;
+  }
+  & .type-panel {
+    @apply border-t bg-muted/40 px-4 py-3;
+  }
+  & .type-title {
+    @apply mb-3 flex flex-wrap items-baseline gap-x-2 text-sm text-foreground/85;
+    & > code:first-child,
+    & > code:not(.type-signature) {
+      @apply font-mono text-foreground;
+    }
+  }
+  & .type-signature {
+    @apply font-mono text-[12.5px] text-foreground;
+  }
+  & .type-slots {
+    @apply grid gap-2 sm:grid-cols-3;
+  }
+  & .type-slot {
+    @apply rounded-md border bg-background px-3 py-2.5;
+    &[data-channel='A'] {
+      --slot-color: var(--ch-a);
+    }
+    &[data-channel='E'] {
+      --slot-color: var(--ch-e);
+    }
+    &[data-channel='R'] {
+      --slot-color: var(--ch-r);
+    }
+  }
+  /* The value is what matters: it gets the strongest contrast. The colour is only a small dot by the label. */
+  & .type-slot-label {
+    @apply mb-1.5 flex items-center gap-1.5 text-xs text-muted-foreground;
+    &::before {
+      content: '';
+      @apply size-2 rounded-full;
+      background: var(--slot-color);
+    }
+  }
+  & .type-slot-parts {
+    @apply flex flex-wrap gap-1.5 font-mono text-[14px] font-medium text-foreground;
+  }
+  & .part {
+    @apply rounded-sm;
+    &.none {
+      @apply font-sans text-sm font-normal text-foreground/80;
+    }
+    &[data-new] {
+      @apply px-1;
+      background: color-mix(in oklab, var(--slot-color) 18%, transparent);
+      box-shadow: inset 0 -1.5px var(--slot-color);
+      animation: part-in 0.4s ease-out;
+      &::after {
+        content: 'new';
+        @apply ml-1.5 rounded-full px-1 align-middle font-sans text-[9px] font-semibold uppercase;
+        color: var(--background);
+        background: var(--slot-color);
+      }
+    }
+  }
+}
+@keyframes part-in {
+  from {
+    transform: translateY(4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .type-explorer .part[data-new] {
+    animation: none;
+  }
+}
+
+/* :::code-stack (and every :::motion): code blocks joined into one box. */
+.code-stack {
+  @apply overflow-hidden rounded-lg border;
+  & > .code-block {
+    @apply m-0 rounded-none border-0;
+  }
+  & > .code-block + .code-block {
+    @apply border-t;
+  }
+}
+
+.motion {
+  @apply my-6 space-y-3;
+  & .code-block {
+    transition:
+      box-shadow 0.3s,
+      opacity 0.3s;
+  }
+  & .code-block[data-motion]::after {
+    content: attr(data-motion-label);
+    @apply absolute top-2.5 right-3 z-10 rounded-full px-2 py-0.5 label-mono;
+    background: var(--block-color);
+    color: var(--background);
+  }
+  /* The first block's name bar holds the buttons; its label sits just left of them (width set by motion.ts). */
+  & .code-block:first-child[data-motion]::after {
+    right: calc(var(--bar-width, 0px) + 1.25rem);
+  }
+  & .code-block:first-child .copy-code {
+    display: none;
+  }
+  & .code-block[data-motion='wait'] {
+    opacity: 0.55;
+    --block-color: var(--muted-foreground);
+  }
+  & .code-block[data-motion='run'] {
+    --block-color: var(--ch-r);
+    box-shadow: inset 0 0 0 2px var(--ch-r);
+  }
+  & .code-block[data-motion='done'] {
+    --block-color: var(--ch-a);
+    box-shadow: inset 0 0 0 2px var(--ch-a);
+  }
+  & .code-block[data-motion='fail'] {
+    --block-color: var(--ch-e);
+    box-shadow: inset 0 0 0 2px var(--ch-e);
+  }
+}
+/*
+  The table's place is set by place() in motion.ts: under the code ("below", also the default), or to the right of
+  it, outside the lesson column ("side"), drawn over the "On this page" list. "data-tucked" (the tab on the code's
+  edge) slides it back behind the code.
+*/
+.motion-body {
+  position: relative;
+  display: grid;
+  gap: 0.75rem;
+  & > .code-stack {
+    position: relative;
+    min-width: 0;
+  }
+  /*
+    Beside the code (wide screens only): both above the fixed "On this page" column, the code above the table so
+    the table can hide behind it. Only then, so on phones the code stays under the menu's backdrop (z-40).
+  */
+  &[data-place='side'] > .code-stack {
+    z-index: 41;
+  }
+  &[data-place='side'] > .motion-table {
+    position: absolute;
+    z-index: 40;
+    top: 0;
+    /* As tall as the code, or taller when its dice need the room. */
+    min-height: calc(100% - 14px);
+    left: calc(100% + 1rem + 7px);
+    width: calc(15rem - 14px);
+    flex-direction: column;
+    flex-wrap: nowrap;
+    justify-content: space-around;
+    transition:
+      translate 0.5s cubic-bezier(0.3, 0.7, 0.4, 1),
+      opacity 0.5s;
+  }
+  &[data-place='side'][data-tucked] > .motion-table {
+    translate: calc(-100% - 1rem - 14px);
+    opacity: 0;
+  }
+  /* A tab on the code's right edge: hides the table behind the code, or brings it back. */
+  & > .motion-table-toggle {
+    display: none;
+  }
+  &[data-place='side'] > .motion-table-toggle {
+    position: absolute;
+    z-index: 42;
+    top: 50%;
+    left: 100%;
+    display: grid;
+    place-items: center;
+    width: 1.25rem;
+    height: 3rem;
+    translate: -50% -50%;
+    border-radius: 999px;
+    font-size: 1rem;
+    line-height: 1;
+    color: var(--background);
+    background: var(--foreground);
+    box-shadow: 0 2px 8px oklch(0 0 0 / 30%);
+    transition: opacity 0.15s;
+    &:hover {
+      opacity: 0.85;
+    }
+  }
+}
+.motion-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+/* Above every block's file name bar (Pierre's header sits on its own layer), so arrows aren't cut by it. */
+.motion-stack-layer {
+  z-index: 20;
+}
+.motion-row {
+  position: absolute;
+  inset-inline: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 0.5rem;
+  transition:
+    top 0.4s ease,
+    background-color 0.3s;
+  &[data-state='wait'] {
+    background: color-mix(in oklch, var(--fiber, var(--muted-foreground)) 12%, transparent);
+    box-shadow: inset 3px 0 var(--muted-foreground);
+    animation: motion-pulse 1.4s ease-in-out infinite;
+  }
+  &[data-state='done'] {
+    background: color-mix(in oklch, var(--ch-a) 10%, transparent);
+  }
+  &[data-state='fail'] {
+    background: color-mix(in oklch, var(--ch-e) 18%, transparent);
+    box-shadow: inset 3px 0 var(--ch-e);
+    animation: motion-shake 0.35s;
+  }
+  &[data-state='stop'] {
+    background:
+      linear-gradient(var(--muted-foreground), var(--muted-foreground)) 2.5rem 50% /
+        calc(100% - 3rem) 1px no-repeat,
+      color-mix(in oklch, var(--background) 55%, transparent);
+  }
+}
+.motion-tags {
+  display: flex;
+  gap: 0.25rem;
+}
+.motion-tag {
+  @apply rounded-full px-1.5 label-mono;
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--background);
+  background: var(--muted-foreground);
+  &.fiber {
+    background: var(--fiber);
+  }
+  /* Badges often show values from the code, so they keep their case. */
+  &.badge {
+    background: var(--foreground);
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 11px;
+  }
+  &.state {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  [data-state='done'] > * > &.state {
+    background: var(--ch-a);
+    &::before {
+      content: '✓';
+      animation: motion-pop 0.3s cubic-bezier(0.3, 1.6, 0.5, 1);
+    }
+  }
+  [data-state='fail'] > * > &.state {
+    background: var(--ch-e);
+    &::before {
+      content: '✕';
+    }
+  }
+}
+.motion-spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--foreground);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: motion-spin 0.7s linear infinite;
+}
+@keyframes motion-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+@keyframes motion-pop {
+  from {
+    scale: 0;
+  }
+}
+@keyframes motion-sweep {
+  from {
+    background-position: -100% 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+/* The line a fiber is on. It glides to the next line, so the reader can follow the move. */
+.motion-beam {
+  position: absolute;
+  inset-inline: 0;
+  background: color-mix(in oklch, var(--fiber) 16%, transparent);
+  box-shadow: inset 3px 0 var(--fiber);
+  transition:
+    top 0.45s cubic-bezier(0.3, 0.7, 0.4, 1),
+    height 0.45s cubic-bezier(0.3, 0.7, 0.4, 1);
+  animation: motion-fade 0.3s;
+  /* Still working: a band of light sweeps across the line until it's done. */
+  &[data-running] {
+    background-image: linear-gradient(
+      90deg,
+      transparent,
+      color-mix(in oklch, var(--fiber) 28%, transparent),
+      transparent
+    );
+    background-size: 50% 100%;
+    background-repeat: no-repeat;
+    animation:
+      motion-fade 0.3s,
+      motion-sweep 1.6s ease-in-out infinite;
+  }
+  /* A dot in the gutter; fibers on the same line sit side by side. */
+  &::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: calc(4px + var(--slot, 0) * 7px);
+    width: 7px;
+    height: 7px;
+    translate: 0 -50%;
+    border-radius: 50%;
+    background: var(--fiber);
+    box-shadow: 0 0 0 2px var(--card);
+    transition: left 0.3s;
+  }
+}
+.motion-jump {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  color: var(--ch-e);
+  & path:not(marker path) {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    animation: motion-draw 0.6s ease-out forwards;
+  }
+}
+/* `mark`: an outlined word, so it's clear what a step is about. */
+.motion-mark {
+  position: absolute;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1.5px var(--ch-e);
+  background: color-mix(in oklch, var(--ch-e) 10%, transparent);
+  animation: motion-fade 0.25s;
+  transition:
+    left 0.3s,
+    top 0.3s,
+    width 0.3s;
+}
+.motion-jump-label {
+  position: absolute;
+  translate: 0 -50%;
+  @apply rounded-full px-1.5 label-mono;
+  /* It names code (an error tag), so keep its case. */
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 11px;
+  color: var(--background);
+  background: var(--ch-e);
+  animation: motion-fade 0.3s 0.4s both;
+}
+/* A value travelling between lines (`send`). It shows the value as the code writes it, so no uppercase. */
+.motion-token {
+  position: absolute;
+  z-index: 1;
+  translate: 0 -50%;
+  @apply rounded-md px-1.5;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  color: var(--background);
+  background: var(--ch-a);
+  box-shadow: 0 4px 10px -2px oklch(0 0 0 / 35%);
+}
+.motion-path {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  & path {
+    fill: none;
+    stroke: var(--ch-a);
+    stroke-width: 1.5;
+    stroke-dasharray: 0.015 0.015;
+    opacity: 0.7;
+  }
+}
+.motion-time {
+  padding: 1.75rem 0.75rem 3rem;
+  &:empty {
+    display: none;
+  }
+}
+.motion-track {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.motion-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--ch-r);
+  transition: width 0.6s ease;
+}
+.motion-now {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: var(--card);
+  box-shadow: 0 0 0 2px var(--ch-r);
+  transition: left 0.6s ease;
+  &::after {
+    content: attr(data-label);
+    position: absolute;
+    bottom: 18px;
+    left: 50%;
+    translate: -50%;
+    @apply label-mono;
+    color: var(--ch-r);
+  }
+}
+.motion-tick {
+  position: absolute;
+  top: 10px;
+  translate: -50%;
+  @apply label-mono;
+  font-size: 10px;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  &:nth-of-type(even) {
+    top: 26px;
+  }
+  &[data-edge='start'] {
+    translate: 0;
+    &::before {
+      margin-left: 0;
+    }
+  }
+  &[data-edge='end'] {
+    translate: -100%;
+    text-align: right;
+    &::before {
+      margin-right: 0;
+    }
+  }
+  &::before {
+    content: '';
+    display: block;
+    width: 1px;
+    height: 6px;
+    margin: -14px auto 8px;
+    background: currentColor;
+  }
+  &[data-past] {
+    color: var(--foreground);
+  }
+}
+.motion-bar {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  /*
+    The logo's orange, so these don't look like a code block's white Run button. Next is filled (it's what the
+    reader presses most), Back is outlined.
+  */
+  & button {
+    @apply inline-flex h-7 w-8 items-center justify-center rounded-md transition-opacity hover:opacity-85;
+    color: var(--ch-e);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ch-e) 55%, transparent);
+    &.motion-next {
+      color: var(--background);
+      background: var(--ch-e);
+      box-shadow: none;
+    }
+    & svg {
+      @apply size-3.5;
+    }
+    &:disabled {
+      @apply opacity-30;
+    }
+  }
+}
+/* Before the first step Next says "Start"; on the last step it turns into "start again". */
+.motion-bar .motion-next {
+  &[data-mode='start'] {
+    @apply w-auto gap-1.5 px-2.5 text-xs font-medium;
+  }
+  &:not([data-mode='start']) :is(.icon-start, .label-start),
+  &:not([data-mode='next']) .icon-next,
+  &:not([data-mode='restart']) .icon-restart {
+    display: none;
+  }
+}
+.motion-counter {
+  @apply mr-1 label-mono text-muted-foreground;
+}
+.motion-note-layer {
+  z-index: 15;
+}
+/* The step's sentence, on the line it's about (motion.ts renderNote), with a small arrow pointing at the line. */
+.motion-note {
+  position: absolute;
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  width: max-content;
+  pointer-events: auto;
+  @apply rounded-lg px-3 py-2 text-[13px] leading-snug font-medium shadow-lg;
+  color: var(--background);
+  background: var(--ch-a);
+  animation: motion-note-in 0.35s cubic-bezier(0.3, 0.7, 0.4, 1) both;
+  &::before {
+    content: '';
+    position: absolute;
+    border: 6px solid transparent;
+  }
+  &[data-side='right'] {
+    translate: 0 -50%;
+    &::before {
+      top: var(--arrow-y, 50%);
+      right: 100%;
+      translate: 0 -50%;
+      border-right-color: var(--ch-a);
+    }
+  }
+  &[data-side='below']::before {
+    bottom: 100%;
+    left: 1rem;
+    border-bottom-color: var(--ch-a);
+  }
+  &[data-side='above']::before {
+    top: 100%;
+    left: 1rem;
+    border-top-color: var(--ch-a);
+  }
+  /* Outside the code (motion.ts place()): on the right, or on the left when the table has the right. */
+  &:is([data-side='right-out'], [data-side='left-out']) {
+    z-index: 41;
+    width: calc(15rem - 14px);
+    translate: 0 -50%;
+    &::before {
+      top: var(--arrow-y, 50%);
+      translate: 0 -50%;
+    }
+  }
+  &[data-side='right-out'] {
+    left: calc(100% + 1rem + 7px);
+    &::before {
+      right: 100%;
+      border-right-color: var(--ch-a);
+    }
+  }
+  &[data-side='left-out'] {
+    right: calc(100% + 1rem + 7px);
+    &::before {
+      left: 100%;
+      border-left-color: var(--ch-a);
+    }
+  }
+}
+@keyframes motion-note-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .motion-note {
+    animation: none;
+  }
+}
+
+/* The green table next to a motion figure's code: real dice and value chips. */
+.motion-table {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: space-around;
+  gap: 1.5rem 2rem;
+  padding: 1.25rem 1.5rem;
+  border-radius: 10px;
+  background: radial-gradient(ellipse at 50% 40%, oklch(0.5 0.1 155), oklch(0.33 0.08 160));
+  box-shadow:
+    inset 0 2px 12px oklch(0 0 0 / 45%),
+    0 0 0 6px oklch(0.38 0.06 50),
+    0 0 0 7px oklch(0.28 0.05 50);
+  margin: 7px;
+}
+/* The die on the left, its name and values beside it: short enough that two seats fit next to a small stack. */
+.motion-seat {
+  display: grid;
+  grid-template: 'die name' auto 'die chips' auto / auto 1fr;
+  align-items: center;
+  gap: 0.375rem 1rem;
+  & .die-stage {
+    grid-area: die;
+  }
+  & .motion-chips {
+    grid-area: chips;
+    min-height: 2rem;
+  }
+}
+.motion-seat-name {
+  grid-area: name;
+  @apply label-mono;
+  color: oklch(0.92 0.03 150);
+}
+.die-stage {
+  position: relative;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  perspective: 400px;
+}
+.die-tilt {
+  transform: rotateX(-22deg) rotateY(28deg);
+  transform-style: preserve-3d;
+}
+.die {
+  --s: 48px;
+  position: relative;
+  width: var(--s);
+  height: var(--s);
+  transform-style: preserve-3d;
+  & .face {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template: repeat(3, 1fr) / repeat(3, 1fr);
+    padding: 7px;
+    border-radius: 9px;
+    background: radial-gradient(circle at 30% 25%, white, oklch(0.92 0.01 80) 70%);
+    box-shadow: inset 0 0 6px oklch(0 0 0 / 18%);
+    backface-visibility: hidden;
+  }
+  & .pip {
+    margin: 2px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 40% 35%, oklch(0.35 0.02 60), oklch(0.12 0 0));
+  }
+  & .front {
+    transform: translateZ(calc(var(--s) / 2));
+  }
+  & .back {
+    transform: rotateY(180deg) translateZ(calc(var(--s) / 2));
+  }
+  & .right {
+    transform: rotateY(90deg) translateZ(calc(var(--s) / 2));
+  }
+  & .left {
+    transform: rotateY(-90deg) translateZ(calc(var(--s) / 2));
+  }
+  & .top {
+    transform: rotateX(90deg) translateZ(calc(var(--s) / 2));
+  }
+  & .bottom {
+    transform: rotateX(-90deg) translateZ(calc(var(--s) / 2));
+  }
+}
+.die-shadow {
+  position: absolute;
+  inset: auto 4px -10px;
+  height: 10px;
+  border-radius: 50%;
+  background: oklch(0 0 0 / 40%);
+  filter: blur(4px);
+}
+.motion-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.motion-chip {
+  display: grid;
+  place-items: center;
+  min-width: 2rem;
+  height: 2rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: oklch(0.2 0.02 60);
+  background: radial-gradient(circle at 35% 30%, oklch(0.97 0.03 90), oklch(0.85 0.06 80));
+  box-shadow:
+    0 3px 0 oklch(0.6 0.08 70),
+    0 6px 10px oklch(0 0 0 / 35%);
+  &[data-new] {
+    animation: motion-drop 0.35s cubic-bezier(0.3, 1.6, 0.5, 1);
+  }
+}
+@keyframes motion-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+@keyframes motion-shake {
+  25% {
+    translate: -3px;
+  }
+  75% {
+    translate: 3px;
+  }
+}
+@keyframes motion-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes motion-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes motion-drop {
+  from {
+    transform: translateY(-16px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .motion *,
+  .motion .code-block {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Pierre's :host rule says `color-scheme: light dark`; an outer rule on the host wins, so the site toggle controls it. */
+html:not(.dark) diffs-container {
+  color-scheme: light;
+}
+html.dark diffs-container {
+  color-scheme: dark;
+}
+
+/*
+ * Twoslash results (src/lib/markdown.ts → typecheck()), slotted under their line. Same font and size as the
+ * code, so `--column` in ch lines each note up under the identifier or error it belongs to.
+ */
+.twoslash-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0 8px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.twoslash-query,
+.twoslash-error {
+  position: relative;
+  width: fit-content;
+  max-width: calc(100% - var(--column) * 1ch);
+  margin-left: calc(var(--column) * 1ch);
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--ch-a);
+  background: var(--muted);
+  white-space: pre-wrap;
+}
+/* A `// ^?` result: a tooltip pinned under the identifier it describes, easy to see in both themes. */
+.twoslash-query {
+  margin-top: 6px;
+  border: 1px solid color-mix(in oklab, var(--ch-a) 55%, transparent);
+  border-radius: 6px;
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--ch-a) 16%, var(--card));
+  box-shadow: 0 4px 14px -6px oklch(0 0 0 / 35%);
+  &::before {
+    content: '';
+    position: absolute;
+    top: -5px;
+    left: 8px;
+    width: 8px;
+    height: 8px;
+    rotate: 45deg;
+    border-top: 1px solid color-mix(in oklab, var(--ch-a) 55%, transparent);
+    border-left: 1px solid color-mix(in oklab, var(--ch-a) 55%, transparent);
+    background: inherit;
+  }
+}
+.twoslash-error {
+  display: flex;
+  gap: 10px;
+  border-left-color: var(--ch-e);
+  background: color-mix(in oklab, var(--ch-e) 8%, var(--card));
+}
+.twoslash-error span {
+  color: var(--muted-foreground);
+}
+
+/* Token colors for the landing's hand-written snippets (src/components/landing/hl.ts). */
+.tk-k {
+  color: var(--ch-r);
+}
+.tk-s {
+  color: var(--ch-a);
+}
+.tk-t {
+  color: color-mix(in oklab, var(--ch-e) 80%, var(--foreground));
+}
+.tk-n {
+  color: var(--ch-e);
+}
+.tk-c {
+  color: var(--muted-foreground);
+  font-style: italic;
+}

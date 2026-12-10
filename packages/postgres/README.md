@@ -25,6 +25,8 @@ await db.transaction(async (tx) => {
 ```
 
 - [Setting up Postgres](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/setup.md)
+- [Drizzle](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/drizzle.md)
+- [node-postgres](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/node-postgres.md)
 - [The write path](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/write-path.md)
 - [Running the sealer](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/sealer.md)
 - [Hardening with roles](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/roles.md)

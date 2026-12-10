@@ -1,0 +1,553 @@
+---
+import Footer from '$components/footer.astro';
+import EraseArt from '$components/home/erase-art.astro';
+import IntegrityArt from '$components/home/integrity-art.astro';
+import LogPreview from '$components/home/log-preview.svelte';
+import Icon from '$components/icon.astro';
+import TopBar from '$components/top-bar.astro';
+import Base from '$layouts/base.astro';
+import { getCourse } from '$lib/course';
+import { renderCodeBlock } from '$lib/markdown';
+import { site } from '$site';
+
+const chapters = await getCourse();
+const install = 'npm install auditeur @auditeur/postgres';
+
+/** Turns `name` in the copy below into inline code. The copy is ours, so it needs no escaping. */
+const inlineCode = (text: string) =>
+  text.replace(/`([^`]+)`/g, '<code class="font-mono text-[0.9em] text-foreground">$1</code>');
+
+const steps = [
+  {
+    title: 'Define the event',
+    text: 'Use Zod, Valibot or ArkType. `pii()` encrypts personal data, `sensitive()` can be redacted later, and `secret()` is never stored.',
+    code: await renderCodeBlock(
+      `import { d, defineEvent, pii, secret, sensitive } from 'auditeur';
+import { z } from 'zod';
+
+export const WebhookCreated = defineEvent('webhook.created', {
+  target: 'webhook',
+  metadata: z.object({
+    url: z.string(),
+    signingSecret: z.string(),
+    ownerEmail: z.string(),
+    note: z.string().optional(),
+  }),
+  privacy: {
+    'metadata.signingSecret': secret({ mask: 'fingerprint' }),
+    'metadata.ownerEmail': pii('actor'),
+    'metadata.note': sensitive(),
+  },
+  label: { en: 'Webhook created' },
+  describe: {
+    en: (e) => d\`\${e.actor} added the webhook \${e.target}\`,
+  },
+});`,
+      'ts',
+      'events.ts',
+    ),
+  },
+  {
+    title: 'Register it',
+    text: 'List your events. Logging one that is not listed fails in your tests, not in an audit.',
+    code: await renderCodeBlock(
+      `import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { WebhookCreated } from './events';
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [WebhookCreated, MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});`,
+      'ts',
+      'audit.ts',
+    ),
+  },
+  {
+    title: 'Log it in the transaction',
+    text: 'Pass `tx`. If the change rolls back, so does the entry. A wrong field is a type error.',
+    code: await renderCodeBlock(
+      `await db.transaction(async (tx) => {
+  await tx.insert(webhooks).values({ id, url, signingSecret });
+
+  await WebhookCreated.log({
+    tx,
+    target: { id, name: url },
+    metadata: { url, signingSecret, ownerEmail: user.email },
+  });
+});`,
+      'ts',
+      'webhooks.ts',
+    ),
+  },
+];
+
+const eraseCode = await renderCodeBlock(
+  `// A person asks to be forgotten
+await audit.erase({
+  subjectId: 'usr_456',
+  requestRef: 'DSR-889',
+});`,
+  'ts',
+  'privacy.ts',
+);
+
+const catalog = [
+  ['auth', 'Sign-ins, MFA, passwords, sessions, SSO'],
+  ['members', 'Invitations, roles, removals'],
+  ['teams', 'Teams and who is in them'],
+  ['roles', 'Custom roles and their permissions'],
+  ['users', 'App-wide roles and bans'],
+  ['api-keys', 'Keys created, scoped, revoked and refused'],
+  ['impersonation', 'Support staff acting as a user'],
+  ['workspace', 'Renames, owner transfers, settings'],
+  ['data', 'Exports and imports'],
+  ['incident', 'Alerts acknowledged and resolved'],
+];
+
+const integrations = [
+  {
+    icon: 'si-betterauth',
+    name: 'better-auth',
+    text: 'A plugin that logs sign-ins, sign-ups, password changes, sessions, 2FA, admin and organization actions.',
+    href: '/docs/integrations/better-auth/',
+  },
+  {
+    icon: 'si-stripe',
+    name: 'Stripe',
+    text: '`fromStripeEvent()` turns a webhook into an entry. A retried webhook is logged once.',
+    href: '/docs/integrations/stripe/',
+  },
+  {
+    icon: 'brand-polar',
+    name: 'Polar',
+    text: '`fromPolarEvent()` does the same for Polar webhooks.',
+    href: '/docs/integrations/polar/',
+  },
+  {
+    icon: 'si-modelcontextprotocol',
+    name: 'AI agents and MCP',
+    text: '`agentActor()` records the agent and who it acts for. `toolCallInput()` logs MCP tool calls.',
+    href: '/docs/integrations/ai-agents/',
+  },
+];
+
+// The skill lives in skills/auditeur at the repo root; `npx skills add` finds it there once it is pushed.
+const agentPrompt = `Add audit logging to this app with Auditeur.
+
+1. Install the Auditeur skill: npx skills add gyenabubakar/auditeur
+2. Follow it to install auditeur and @auditeur/postgres, create the tables and run the sealer.
+3. Find every place this app changes something an admin or an auditor would ask about: sign-ins, members and roles, API keys, billing, settings and data exports.
+4. Show me the list of events you plan to log, and wait for my OK.
+5. Log each one in the same transaction as its change, then turn on unaudited-change detection in development for those tables and run the tests.`;
+
+// Brand colours from Simple Icons. Bun and Deno are black, and Drizzle's lime vanishes on white, so they follow the text colour.
+const runsOn = [
+  { icon: 'si-postgresql', name: 'Postgres 15–18', color: 'text-[#4169E1]' },
+  { icon: 'si-drizzle', name: 'Drizzle', color: 'text-foreground dark:text-[#C5F74F]' },
+  { icon: 'si-nodedotjs', name: 'Node', color: 'text-[#5FA04E]' },
+  { icon: 'si-bun', name: 'Bun', color: 'text-foreground' },
+  { icon: 'si-deno', name: 'Deno', color: 'text-foreground' },
+  { icon: 'si-cloudflareworkers', name: 'Cloudflare Workers', color: 'text-[#F38020]' },
+  { icon: 'si-svelte', name: 'Svelte', color: 'text-[#FF3E00]' },
+];
+
+const agents = [
+  { icon: 'si-claude', name: 'Claude Code' },
+  { icon: 'si-openai', name: 'Codex' },
+  { icon: 'si-cursor', name: 'Cursor' },
+  { icon: 'si-githubcopilot', name: 'GitHub Copilot' },
+  { icon: 'si-googlegemini', name: 'Gemini CLI' },
+  { icon: 'si-windsurf', name: 'Windsurf' },
+];
+
+const answers = [
+  {
+    question: 'Do you keep an audit log of user and admin activity?',
+    answer:
+      'Yes. Each entry is written in the same transaction as its change.',
+    href: '/docs/getting-started/catalog/',
+  },
+  {
+    question: 'Can your own staff change or delete entries?',
+    answer:
+      'No. The app can only insert, and every entry is chained, signed and copied out of reach.',
+    href: '/docs/integrity/threat-model/',
+  },
+  {
+    question: 'How would we know if something was removed?',
+    answer:
+      'Export a range and check it offline with our public keys. A missing or changed entry breaks the chain.',
+    href: '/docs/integrity/verify/',
+  },
+  {
+    question: 'Can our admins see and export our log?',
+    answer:
+      'Yes. They get a page with filters, saved questions, CSV export and before-and-after views, in 12 languages.',
+    href: '/docs/ui/',
+  },
+  {
+    question: 'Can you send it to our SIEM?',
+    answer:
+      'Yes. Each customer can stream their entries to Datadog, Splunk, S3, OpenTelemetry or a signed webhook.',
+    href: '/docs/delivery/streams/',
+    logos: ['si-datadog', 'si-splunk', 'si-amazons3', 'si-opentelemetry'],
+  },
+  {
+    question: "Can you delete a person's data when they ask?",
+    answer:
+      'Yes. Erasing a person destroys their key, so their data is unreadable everywhere, and the chain still verifies.',
+    href: '/docs/privacy/requests/',
+  },
+];
+
+const frameworks = [
+  {
+    name: 'SOC 2',
+    href: '/docs/compliance/soc2/',
+    controls: [
+      ['CC6.1', 'Sign-in'],
+      ['CC6.2', 'Giving and removing access'],
+      ['CC6.3', 'Least privilege'],
+      ['CC7.2', 'Unusual activity'],
+    ],
+  },
+  {
+    name: 'ISO 27001',
+    href: '/docs/compliance/iso27001/',
+    controls: [
+      ['A.5.15', 'Access control'],
+      ['A.8.2', 'Privileged access rights'],
+      ['A.8.15', 'Logging'],
+      ['A.8.16', 'Monitoring activities'],
+    ],
+  },
+  {
+    name: 'HIPAA',
+    href: '/docs/compliance/hipaa/',
+    controls: [
+      ['164.312(b)', 'Audit controls'],
+      ['164.312(a)(1)', 'Access control'],
+      ['164.312(d)', 'Authentication'],
+      ['164.308(a)(5)', 'Log-in monitoring'],
+    ],
+  },
+  {
+    name: 'GDPR',
+    href: '/docs/compliance/gdpr/',
+    controls: [
+      ['Art. 15', 'Right of access'],
+      ['Art. 17', 'Right to erasure'],
+      ['Art. 30', 'Records of processing'],
+      ['Art. 32', 'Security of processing'],
+    ],
+  },
+];
+
+const docs = chapters[0]?.href ?? '/';
+---
+
+<Base>
+  <TopBar chapters={chapters} />
+
+  <main class="mx-auto max-w-6xl border-x">
+    <section class="border-b px-6 pt-16 pb-10 sm:px-10 lg:pt-24">
+      <div class="mx-auto max-w-3xl text-center">
+        <h1 class="font-heading text-[2.6rem] leading-[1.08] font-bold tracking-[-0.025em] text-balance sm:text-[3.6rem]">
+          {site.tagline}
+        </h1>
+        <div class="mx-auto mt-6 max-w-xl">
+          <p class="text-lg leading-7 font-medium text-balance">
+            Open-source, tamper-evident and verifiable. Built for SOC 2, ISO 27001, HIPAA and GDPR.
+          </p>
+          <p class="mt-3 leading-7 text-balance text-muted-foreground">
+            Each entry is written in the same transaction as its change, then chained and signed. Your customers get a
+            log they can search and export.
+          </p>
+        </div>
+      </div>
+
+      <div class="mt-10 flex flex-wrap items-center justify-center gap-3">
+        <div class="flex h-11 max-w-full items-center border bg-card font-mono text-[13px]">
+          <span class="pl-4 text-muted-foreground select-none">$</span>
+          <code class="truncate px-2.5">{install}</code>
+          <button
+            type="button"
+            class="copy-code h-full border-l px-3.5 font-sans text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+            data-code={install}
+          >
+            Copy
+          </button>
+        </div>
+        <a
+          href={docs}
+          class="inline-flex h-11 items-center bg-foreground px-5 text-sm font-medium text-background transition-opacity hover:opacity-90"
+        >
+          Read the docs
+        </a>
+        <a
+          href={site.repo}
+          target="_blank"
+          rel="noopener"
+          class="inline-flex h-11 items-center gap-2 border px-4 text-sm font-medium transition-colors hover:bg-muted"
+        >
+          <Icon name="si-github" class="size-4" /> GitHub
+        </a>
+      </div>
+
+      <div class="mt-14">
+        <LogPreview client:load />
+      </div>
+    </section>
+
+    <section class="border-b px-6 py-5 sm:px-10" aria-label="Runs on">
+      <ul class="flex flex-wrap items-center justify-center gap-x-8 gap-y-3 text-sm text-muted-foreground">
+        {runsOn.map((item) => (
+          <li class="flex items-center gap-2">
+            <Icon name={item.icon} class:list={['size-4', item.color]} />
+            {item.name}
+          </li>
+        ))}
+      </ul>
+    </section>
+
+    <section class="border-b bg-muted/40 px-6 py-20 sm:px-10">
+      <div class="grid gap-10 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-14">
+        <div>
+          <h2 class="font-heading text-3xl leading-tight font-bold tracking-tight text-balance">
+            Let your coding agent set it up
+          </h2>
+          <p class="mt-4 leading-7 text-muted-foreground">
+            Paste this into your agent. It finds what to log, checks the list with you, then writes the code.
+          </p>
+          <ul class="mt-7 grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
+            {agents.map((agent) => (
+              <li class="flex items-center gap-2.5">
+                <Icon name={agent.icon} class="size-4.5 shrink-0" />
+                {agent.name}
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div class="min-w-0 border bg-card">
+          <div class="flex items-center justify-between border-b px-4 py-2.5">
+            <span class="text-xs font-medium text-muted-foreground">Prompt</span>
+            <button
+              type="button"
+              class="copy-code inline-flex h-7 items-center border px-3 text-xs font-medium transition-colors hover:bg-muted"
+              data-code={agentPrompt}
+            >
+              Copy
+            </button>
+          </div>
+          <pre class="overflow-x-auto px-4 py-4 font-mono text-[12.5px] leading-[1.7] whitespace-pre-wrap">{agentPrompt}</pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="border-b px-6 py-20 sm:px-10">
+      <div class="max-w-2xl">
+        <h2 class="font-heading text-3xl leading-tight font-bold tracking-tight text-balance">
+          Log it where the change happens
+        </h2>
+        <p class="mt-4 leading-7 text-muted-foreground">
+          Define an event once, then log it inside your own transaction, in your own Postgres.
+        </p>
+      </div>
+
+      <ol class="mt-12 border-t">
+        {steps.map((step, index) => (
+          <li class="grid gap-6 border-b py-10 lg:grid-cols-[minmax(0,0.75fr)_minmax(0,1.25fr)] lg:gap-14">
+            <div>
+              <span class="font-mono text-xs text-ch-e">Step {index + 1}</span>
+              <h3 class="mt-2 font-heading text-xl font-bold tracking-tight">{step.title}</h3>
+              <p class="mt-3 text-[15px] leading-7 text-muted-foreground" set:html={inlineCode(step.text)} />
+            </div>
+            <div class="min-w-0" set:html={step.code} />
+          </li>
+        ))}
+      </ol>
+
+      <div class="mt-14 grid gap-10 lg:grid-cols-[minmax(0,0.75fr)_minmax(0,1.25fr)] lg:gap-14">
+        <div>
+          <h3 class="font-heading text-xl font-bold tracking-tight">Or start from the built-in events</h3>
+          <p class="mt-3 text-[15px] leading-7 text-muted-foreground">
+            48 events for common SaaS actions, with privacy and labels in 12 languages already set. Use, extend or
+            copy them.
+          </p>
+          <a href="/docs/getting-started/catalog/" class="mt-5 inline-block text-sm font-medium underline underline-offset-4 decoration-border hover:decoration-foreground">
+            See every event
+          </a>
+        </div>
+        <ul class="grid border-t border-l sm:grid-cols-2">
+          {catalog.map(([module, about]) => (
+            <li class="border-r border-b px-4 py-3">
+              <code class="font-mono text-[12.5px]">auditeur/events/{module}</code>
+              <p class="mt-0.5 text-[13px] text-muted-foreground">{about}</p>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <p class="mt-12 text-sm leading-6 text-muted-foreground">
+        In development, Auditeur flags any change to an audited table that logged nothing.{' '}
+        <a href="/docs/postgres/unaudited-changes/" class="text-foreground underline underline-offset-4 decoration-border hover:decoration-foreground">Unaudited changes</a>
+      </p>
+    </section>
+
+    <section class="border-b px-6 py-20 sm:px-10">
+      <div class="max-w-2xl">
+        <h2 class="font-heading text-3xl leading-tight font-bold tracking-tight text-balance">
+          Works with what you already use
+        </h2>
+        <p class="mt-4 leading-7 text-muted-foreground">
+          A few lines each, using the same built-in events.
+        </p>
+      </div>
+      <div class="mt-12 grid border-t border-l sm:grid-cols-2 lg:grid-cols-4">
+        {integrations.map((item) => (
+          <a href={item.href} class="group flex flex-col border-r border-b p-5 transition-colors hover:bg-muted/50">
+            <span class="flex items-center gap-2.5">
+              {item.icon && <Icon name={item.icon} class="size-5" />}
+              <span class="font-heading text-lg font-bold">{item.name}</span>
+            </span>
+            <p class="mt-3 text-sm leading-6 text-muted-foreground" set:html={inlineCode(item.text)} />
+            <span class="mt-auto pt-5 text-sm font-medium underline decoration-border underline-offset-4 group-hover:decoration-foreground">
+              Set it up
+            </span>
+          </a>
+        ))}
+      </div>
+    </section>
+
+    <section class="border-b px-6 py-20 sm:px-10">
+      <div class="max-w-2xl">
+        <h2 class="font-heading text-3xl leading-tight font-bold tracking-tight text-balance">
+          Nobody can quietly change it, including you
+        </h2>
+        <p class="mt-4 leading-7 text-muted-foreground">
+          Your app can only add entries. A separate sealer chains and signs them, and copies each signature where
+          nobody can overwrite it.
+        </p>
+      </div>
+      <div class="mt-10">
+        <IntegrityArt />
+      </div>
+      <p class="mt-6 max-w-2xl text-sm leading-6 text-muted-foreground">
+        Anyone with your public keys can check it offline with{' '}
+        <code class="font-mono text-[0.92em] text-foreground">npx auditeur verify --bundle</code>. See the{' '}
+        <a href="/docs/integrity/threat-model/" class="text-foreground underline underline-offset-4 decoration-border hover:decoration-foreground">threat model</a>.
+      </p>
+    </section>
+
+    <section class="grid gap-10 border-b px-6 py-20 sm:px-10 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:items-center lg:gap-14">
+      <div>
+        <h2 class="font-heading text-3xl leading-tight font-bold tracking-tight text-balance">
+          Erase a person, keep the proof
+        </h2>
+        <p class="mt-4 leading-7 text-muted-foreground">
+          Each person's data has its own key. Erasing them destroys it, so their data can't be read anywhere, and the
+          chain still verifies.
+        </p>
+        <div class="mt-6" set:html={eraseCode} />
+        <p class="mt-6 text-sm leading-6 text-muted-foreground">
+          Legal holds block erasure during a lawsuit. Old entries are purged on a schedule, with a signed record.
+        </p>
+      </div>
+      <EraseArt />
+    </section>
+
+    <section class="border-b px-6 py-20 sm:px-10">
+      <div class="max-w-2xl">
+        <h2 class="font-heading text-3xl leading-tight font-bold tracking-tight text-balance">
+          Answers for the security questionnaire
+        </h2>
+        <p class="mt-4 leading-7 text-muted-foreground">
+          What enterprise customers ask before they sign, and what you can answer.
+        </p>
+      </div>
+      <dl class="mt-12 border-t">
+        {answers.map((item) => (
+          <div class="grid gap-x-12 gap-y-2 border-b py-6 md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+            <dt class="font-heading text-[17px] leading-snug font-semibold text-balance">{item.question}</dt>
+            <dd class="text-[15px] leading-7 text-muted-foreground">
+              {item.answer}{' '}
+              <a href={item.href} class="text-foreground underline underline-offset-4 decoration-border hover:decoration-foreground">
+                Read how
+              </a>
+              {item.logos && (
+                <span class="mt-3 flex gap-4 text-foreground/70" aria-hidden="true">
+                  {item.logos.map((logo) => <Icon name={logo} class="size-5" />)}
+                </span>
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+
+    <section class="border-b px-6 py-20 sm:px-10">
+      <div class="max-w-2xl">
+        <h2 class="font-heading text-3xl leading-tight font-bold tracking-tight text-balance">
+          Evidence your auditor can follow
+        </h2>
+        <p class="mt-4 leading-7 text-muted-foreground">
+          Compliance packs map events to controls. Export one as CSVs with a README your auditor can follow. Passing
+          the audit is still on you.
+        </p>
+      </div>
+      <div class="mt-12 grid border-t border-l sm:grid-cols-2 lg:grid-cols-4">
+        {frameworks.map((framework) => (
+          <div class="flex flex-col border-r border-b p-5">
+            <h3 class="font-heading text-lg font-bold">{framework.name}</h3>
+            <dl class="mt-4 grid gap-y-3 text-sm">
+              {framework.controls.map(([id, about]) => (
+                <div>
+                  <dt class="font-mono text-[12px] text-ch-e">{id}</dt>
+                  <dd class="text-muted-foreground">{about}</dd>
+                </div>
+              ))}
+            </dl>
+            <a href={framework.href} class="mt-auto pt-6 text-sm font-medium underline underline-offset-4 decoration-border hover:decoration-foreground">
+              Every {framework.name} control
+            </a>
+          </div>
+        ))}
+      </div>
+    </section>
+
+    <section class="px-6 py-20 sm:px-10">
+      <h2 class="flex items-center gap-3 font-heading text-3xl leading-tight font-bold tracking-tight">
+        <Icon name="si-postgresql" class="size-8 text-[#4169E1]" /> Start with Postgres
+      </h2>
+      <p class="mt-4 max-w-2xl leading-7 text-muted-foreground">
+        Auditeur is in alpha: expect breaking changes before 1.0. Kysely, Prisma, postgres.js, and audit log blocks for
+        React and Vue are next. See the{' '}
+        <a href="https://github.com/users/gyenabubakar/projects/5" target="_blank" rel="noopener" class="text-foreground underline underline-offset-4 decoration-border hover:decoration-foreground">roadmap</a>.
+      </p>
+      <div class="mt-8 flex flex-wrap items-center gap-3">
+        <div class="flex h-11 max-w-full items-center border bg-card font-mono text-[13px]">
+          <span class="pl-4 text-muted-foreground select-none">$</span>
+          <code class="truncate px-2.5">{install}</code>
+          <button
+            type="button"
+            class="copy-code h-full border-l px-3.5 font-sans text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+            data-code={install}
+          >
+            Copy
+          </button>
+        </div>
+        <a
+          href={docs}
+          class="inline-flex h-11 items-center bg-foreground px-5 text-sm font-medium text-background transition-opacity hover:opacity-90"
+        >
+          Read the docs
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <Footer />
+</Base>

@@ -56,4 +56,5 @@ pgAdapter(pool, { prepare: false });
 ```
 
 Drizzle's own driver cannot run raw queries as named statements, so the Drizzle binding is
-slower by about half a millisecond per write. See [performance](performance.md).
+slower by about 0.8 ms per write. See [performance](performance.md), and the pages for
+[Drizzle](drizzle.md) and [node-postgres](node-postgres.md).

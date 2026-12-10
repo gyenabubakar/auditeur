@@ -104,7 +104,8 @@ export const audit = auditeur({
 ```
 
 With node-postgres, use `pgAdapter(pool)` from `@auditeur/postgres/pg`, and pass the client of
-your transaction as `tx`.
+your transaction as `tx`. Each driver has a page: [Drizzle](drizzle.md) and
+[node-postgres](node-postgres.md).
 
 `AUDITEUR_KEK` is 32 random bytes in base64url, from `generateKek()`. Keep it out of the
 database, in your secret store. It wraps every data key, so losing it loses every encrypted value.

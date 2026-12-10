@@ -30,6 +30,15 @@
       "entry": ["src/lib/utils.ts", "src/lib/registry/*/index.ts"],
       "ignore": ["src/lib/components/ui/**"],
     },
+    "website": {
+      // shadcn-svelte writes the ui components, so their exports are its own.
+      "ignore": ["src/lib/components/ui/**"],
+      // The Cloudflare deploy configs are read by the cf and wrangler CLIs; src/lib/og.ts reads the static
+      // @fontsource files from node_modules by path.
+      "entry": ["cloudflare.config.ts", "wrangler.config.ts"],
+      "ignoreDependencies": ["@fontsource/geist", "@fontsource/merriweather"],
+      "ignoreExportsUsedInFile": true,
+    },
     "packages/postgres": {
       // The build names its entries itself (dist/pg.js is src/pg/index.ts), so list them.
       "entry": [

@@ -1,0 +1,297 @@
+---
+import Icon from '$components/icon.astro';
+
+/*
+ * The integrity path, drawn: chained entries, the signed checkpoint over the newest one, and the copies kept where
+ * nobody can change them. The hashes follow on from each other: each row's "prev" is the row above's hash.
+ */
+const rows = [
+  { sequence: 4818, hash: '7ab3d61c', prev: 'e2958b7f' },
+  { sequence: 4819, hash: 'c07e2f9a', prev: '7ab3d61c' },
+  { sequence: 4820, hash: '41d08ac9', prev: 'c07e2f9a' },
+  { sequence: 4821, hash: '9f3c51e0', prev: '41d08ac9' },
+];
+---
+
+<figure class="art grid-paper border bg-background" aria-label="Entries chained by hash, a signed checkpoint, and two anchored copies">
+  <div class="flow">
+    <div class="stage">
+      <p class="stage-name">Chained in Postgres</p>
+      <ol class="ledger">
+        {rows.map((row, index) => (
+          <li class:list={['ledger-row', index === rows.length - 1 && 'newest']}>
+            <span class="seq">#{row.sequence}</span>
+            <span class="hash">{row.hash}</span>
+            <span class="prev">prev {row.prev}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
+
+    <svg class="arrow" viewBox="0 0 48 12" aria-hidden="true">
+      <path d="M0 6h44" />
+      <path d="M39 1.5 45 6l-6 4.5" />
+    </svg>
+
+    <div class="stage">
+      <p class="stage-name">Signed by the sealer</p>
+      <div class="checkpoint">
+        <div class="checkpoint-head">
+          <span>Checkpoint</span>
+          <span class="seq">#4821</span>
+        </div>
+        <dl>
+          <dt>head</dt>
+          <dd>9f3c51e0b27d…</dd>
+          <dt>tenant</dt>
+          <dd>acme</dd>
+          <dt>key</dt>
+          <dd>sig_2026_12</dd>
+        </dl>
+        <svg class="stamp" viewBox="0 0 64 64" aria-hidden="true">
+          <circle cx="32" cy="32" r="29" />
+          <circle cx="32" cy="32" r="23" class="inner" />
+          <path d="m22 33 7 7 14-15" class="tick" />
+        </svg>
+      </div>
+      <p class="stage-note">The key lives with the sealer. Your app can't sign.</p>
+    </div>
+
+    <svg class="arrow" viewBox="0 0 48 12" aria-hidden="true">
+      <path d="M0 6h44" />
+      <path d="M39 1.5 45 6l-6 4.5" />
+    </svg>
+
+    <div class="stage">
+      <p class="stage-name">Copied out of reach</p>
+      <ul class="anchors">
+        <li>
+          <Icon name="si-amazons3" class="size-5" />
+          <span>
+            <b>Amazon S3</b>
+            <small>Object Lock, compliance mode</small>
+          </span>
+          <Icon name="ph-lock-simple" iconify={{ weight: 'fill' }} class="lock size-3.5" />
+        </li>
+        <li>
+          <Icon name="si-cloudflare" class="size-5" />
+          <span>
+            <b>Cloudflare R2</b>
+            <small>Bucket lock</small>
+          </span>
+          <Icon name="ph-lock-simple" iconify={{ weight: 'fill' }} class="lock size-3.5" />
+        </li>
+        <li>
+          <Icon name="ph-buildings" class="size-5" />
+          <span>
+            <b>Your customer</b>
+            <small>A webhook they run</small>
+          </span>
+        </li>
+      </ul>
+    </div>
+  </div>
+</figure>
+
+<style>
+  .art {
+    padding: 2rem 1.5rem;
+  }
+
+  .flow {
+    display: grid;
+    gap: 1.25rem;
+    align-items: center;
+    justify-items: center;
+  }
+
+  @media (min-width: 64rem) {
+    .art {
+      padding: 2.75rem 2.5rem;
+    }
+
+    .flow {
+      grid-template-columns: minmax(0, 1fr) 3rem minmax(0, 1fr) 3rem minmax(0, 1fr);
+      gap: 0.75rem;
+    }
+  }
+
+  .stage {
+    width: 100%;
+    max-width: 19rem;
+  }
+
+  .stage-name {
+    margin-bottom: 0.625rem;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted-foreground);
+  }
+
+  .stage-note {
+    margin-top: 0.625rem;
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+
+  .arrow {
+    width: 3rem;
+    fill: none;
+    stroke: var(--muted-foreground);
+    stroke-width: 1.25;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    opacity: 0.7;
+    rotate: 90deg;
+  }
+
+  @media (min-width: 64rem) {
+    .arrow {
+      rotate: none;
+    }
+  }
+
+  .ledger {
+    position: relative;
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  .ledger-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border);
+    background: var(--card);
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+
+  /* The link to the row above: its "prev" is that row's hash. */
+  .ledger-row + .ledger-row::before {
+    content: '';
+    position: absolute;
+    left: 1.6rem;
+    top: calc(-0.5rem - 1px);
+    height: 0.5rem;
+    border-left: 1.5px solid color-mix(in oklab, var(--ch-e) 55%, transparent);
+  }
+
+  .ledger-row.newest {
+    border-color: color-mix(in oklab, var(--ch-e) 50%, var(--border));
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ch-e) 10%, transparent);
+  }
+
+  .seq {
+    color: var(--muted-foreground);
+  }
+
+  .hash {
+    color: var(--foreground);
+  }
+
+  .prev {
+    grid-column: 2;
+    font-size: 11px;
+    color: var(--muted-foreground);
+  }
+
+  .checkpoint {
+    position: relative;
+    padding: 0.875rem 1rem 1rem;
+    border: 1px solid var(--border);
+    background: var(--card);
+    box-shadow:
+      4px 4px 0 -1px var(--background),
+      4px 4px 0 0 var(--border);
+  }
+
+  .checkpoint-head {
+    display: flex;
+    justify-content: space-between;
+    padding-bottom: 0.625rem;
+    margin-bottom: 0.625rem;
+    border-bottom: 1px dashed var(--border);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .checkpoint-head .seq {
+    font-family: var(--font-mono);
+    font-weight: 400;
+  }
+
+  .checkpoint dl {
+    display: grid;
+    grid-template-columns: 3.25rem 1fr;
+    row-gap: 0.3rem;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+  }
+
+  .checkpoint dt {
+    color: var(--muted-foreground);
+  }
+
+  .stamp {
+    position: absolute;
+    right: 0.75rem;
+    bottom: 0.625rem;
+    width: 3.25rem;
+    rotate: -12deg;
+    fill: none;
+    stroke: var(--ch-e);
+    opacity: 0.85;
+  }
+
+  .stamp circle {
+    stroke-width: 2;
+  }
+
+  .stamp .inner {
+    stroke-width: 1;
+    stroke-dasharray: 2 2.5;
+  }
+
+  .stamp .tick {
+    stroke-width: 3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .anchors {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  .anchors li {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.625rem 0.75rem;
+    border: 1px solid var(--border);
+    background: var(--card);
+  }
+
+  .anchors span {
+    display: grid;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .anchors b {
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .anchors small {
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+  }
+
+  .anchors :global(.lock) {
+    color: var(--ch-e);
+  }
+</style>

@@ -1,0 +1,17 @@
+---
+import LogoMark from './logo-mark.astro';
+
+interface Props {
+  class?: string;
+}
+
+const { class: className } = Astro.props;
+---
+
+<a
+  href="/"
+  class:list={['group inline-flex items-center gap-2 font-semibold tracking-tight', className]}
+>
+  <LogoMark size={24} />
+  <span class="font-heading text-[15px]">Auditeur</span>
+</a>

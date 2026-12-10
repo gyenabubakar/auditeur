@@ -10,6 +10,7 @@ playwright-report
 *.tsbuildinfo
 coverage
 .svelte-kit
+.astro
 
 # IDE
 .idea
