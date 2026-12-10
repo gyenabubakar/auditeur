@@ -70,6 +70,28 @@ test('the export comes from the +server.ts endpoint, as a CSV file', async ({ pa
   expect(csv).toContain('auth.login_succeeded');
 });
 
+test('an editor reads the log with personal data hidden, and a viewer cannot read it', async ({
+  page,
+}) => {
+  await signIn(page, 'grace@example.com');
+  await page.goto('/audit');
+  await expect(
+    page.getByRole('table', { name: 'Audit log' }).getByText('hidden').first(),
+  ).toBeVisible();
+
+  const exported = await page.request.post('/audit/export', { data: { format: 'csv' } });
+
+  expect(exported.status()).toBe(200);
+
+  await signIn(page, 'alan@example.com');
+  await page.goto('/audit');
+  await expect(page.getByText('Only admins and editors read the audit log')).toBeVisible();
+
+  const response = await page.request.post('/audit/export', { data: { format: 'csv' } });
+
+  expect(response.status()).toBe(403);
+});
+
 test('only an admin manages log streams', async ({ page }) => {
   await signIn(page, 'alan@example.com');
   await page.goto('/audit/streams');

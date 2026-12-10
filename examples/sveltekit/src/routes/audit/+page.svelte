@@ -2,6 +2,7 @@
   import type { AuditSource } from 'auditeur';
   import * as AuditLog from '#lib/components/audit-log/index.js';
   import { Badge } from '#lib/components/ui/badge/index.js';
+  import * as Card from '#lib/components/ui/card/index.js';
   import { auditPresets, readAudit } from './audit.remote.ts';
   import SyncFilter from './sync-filter.svelte';
   import type { PageProps } from './$types';
@@ -34,9 +35,11 @@
     <div class="flex flex-col gap-1">
       <h1 class="text-2xl font-semibold">Audit log</h1>
       <p class="text-muted-foreground text-sm">
-        Everything members did in Acme. Click an entry for its details.
+        Everything members did in Acme. Click an entry for its details. Editors see it with
+        personal data hidden.
       </p>
     </div>
+    {#if data.canRead}
     <div class="flex flex-wrap items-center gap-2 text-sm">
       {#if data.verified.ok}
         <Badge variant="secondary">
@@ -49,8 +52,16 @@
         <Badge variant="outline">{data.pending} waiting to be sealed</Badge>
       {/if}
     </div>
+    {/if}
   </header>
 
+  {#if !data.canRead}
+    <Card.Root>
+      <Card.Content class="text-muted-foreground text-sm">
+        Only admins and editors read the audit log.
+      </Card.Content>
+    </Card.Root>
+  {:else}
   <AuditLog.Root {source}>
     <SyncFilter />
     <AuditLog.Toolbar>
@@ -67,4 +78,5 @@
     <AuditLog.Detail />
     <AuditLog.Pagination />
   </AuditLog.Root>
+  {/if}
 </div>

@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import { readPermissionOf } from '#lib/server/audit/audit.ts';
 import { contextOf } from '#lib/server/members.ts';
 import { getRequestEvent } from '$app/server';
 import type { Member } from '#lib/server/members.ts';
@@ -12,7 +13,14 @@ export function signedInMember(): Member {
   return member;
 }
 
-/** Who reads or changes the log: every read and stream change is logged as theirs. */
-export function signedInContext() {
-  return contextOf(signedInMember());
+/**
+ * Who reads the log: every read is logged as theirs. `authorize` in `audit.ts` refuses a
+ * member who may not read; this answers them with a 403 first, not a server error.
+ */
+export function readerContext() {
+  const member = signedInMember();
+
+  if (!readPermissionOf(member.role).allow) error(403, 'Only admins and editors read the log');
+
+  return contextOf(member);
 }

@@ -17,14 +17,17 @@
   const log = getAuditLogContext();
   const view = getAuditLogView();
   const text = useText();
-  const entry = $derived(log.selected);
   const labels = $derived(text.detail);
 
-  /** The entry whose row gets the focus back once the sheet has closed. */
-  let returnTo: string | null = null;
+  /**
+   * The entry last shown: it stays in the sheet while the sheet slides closed, and its row gets
+   * the focus back once it has.
+   */
+  let shown = $state.raw<typeof log.selected>(null);
+  const entry = $derived(log.selected ?? shown);
 
-  $effect(() => {
-    if (entry) returnTo = entry.id;
+  $effect.pre(() => {
+    if (log.selected) shown = log.selected;
   });
 
   function close(): void {
@@ -34,9 +37,18 @@
   function focusRow(event: Event): void {
     event.preventDefault();
 
-    if (returnTo === null) return;
+    if (shown === null) return;
 
-    document.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(returnTo)}"]`)?.focus();
+    document.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(shown.id)}"]`)?.focus();
+  }
+
+  /** Metadata as JSON, with hidden values as their label, as everywhere else. */
+  function metadataText(metadata: Record<string, unknown>): string {
+    return JSON.stringify(metadata, labelHidden, 2);
+  }
+
+  function labelHidden(_key: string, value: unknown): unknown {
+    return isRedacted(value) ? `[${text.hidden[value.$redacted]}]` : value;
   }
 
   function sameRequest(requestId: string): void {
@@ -53,7 +65,7 @@
   {/if}
 {/snippet}
 
-<Sheet.Root open={entry !== null} onOpenChange={(open) => !open && close()}>
+<Sheet.Root open={log.selected !== null} onOpenChange={(open) => !open && close()}>
   <Sheet.Content class="w-full overflow-y-auto sm:max-w-xl" onCloseAutoFocus={focusRow}>
     {#if entry}
       <Sheet.Header>
@@ -138,7 +150,7 @@
       {#if Object.keys(entry.metadata).length > 0}
         <section class="flex flex-col gap-2 px-4 pb-4">
           <h3 class="text-sm font-medium">{labels.metadata}</h3>
-          <pre class="bg-muted overflow-x-auto rounded-md p-3 text-xs">{JSON.stringify(entry.metadata, null, 2)}</pre>
+          <pre class="bg-muted overflow-x-auto rounded-md p-3 text-xs">{metadataText(entry.metadata)}</pre>
         </section>
       {/if}
     {/if}

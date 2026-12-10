@@ -7,6 +7,7 @@ import { userEvent } from 'vitest/browser';
 import type { AuditSource } from 'auditeur';
 import AuditLogPage from '$lib/_test/audit-log-page.svelte';
 import { fixtureSource, longSource, pagedSource, stateSources } from '$lib/_test/fixture-source.js';
+import WrappedPage from '$lib/_test/wrapped-page.svelte';
 
 import '$lib/../app.css';
 
@@ -253,6 +254,71 @@ describe('the audit log blocks', () => {
       expect(document.activeElement?.getAttribute('data-index')).toBe('9999');
     });
     expect(document.querySelectorAll('[data-entry-id]').length).toBeLessThan(60);
+  });
+
+  it('follow the page, not a parent that clips overflow but never scrolls', async () => {
+    const source = await pagedSource(2000);
+    const query = vi.spyOn(source, 'query');
+    // Common in app layouts: makes overflow-y compute to auto, yet the div never scrolls.
+    const screen = await render(WrappedPage, { source, class: 'overflow-x-hidden' });
+
+    await expect.element(screen.getByRole('row').nth(1)).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(document.querySelectorAll('[data-entry-id]').length).toBeLessThan(60);
+  });
+
+  it('follow a parent box that scrolls, and load more at its end', async () => {
+    const source = await pagedSource(2000);
+    const query = vi.spyOn(source, 'query');
+    const screen = await render(WrappedPage, { source, class: 'h-96 overflow-y-auto' });
+    const box = screen.getByTestId('wrapper').element();
+
+    await expect.element(screen.getByRole('row').nth(1)).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(document.querySelectorAll('[data-entry-id]').length).toBeLessThan(40);
+
+    box.scrollTop = box.scrollHeight;
+    await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(2));
+  });
+
+  it('keep the row moved to with the keyboard below the sticky header', async () => {
+    const screen = await render(AuditLogPage, { source: await longSource(300) });
+
+    await expect.element(screen.getByText('300 entries')).toBeInTheDocument();
+    window.scrollTo(0, 3000);
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-index="80"]')).not.toBeNull();
+    });
+    document.querySelector<HTMLElement>('[data-index="80"]')!.focus();
+
+    for (let step = 0; step < 30; step += 1) {
+      await userEvent.keyboard('{ArrowUp}');
+
+      const row = document.activeElement!.getBoundingClientRect();
+      const header = document.querySelector('thead')!.getBoundingClientRect();
+
+      expect(row.top).toBeGreaterThanOrEqual(header.bottom - 1);
+    }
+  });
+
+  it('show hidden metadata values by their label', async () => {
+    const [entry] = (await (await fixtureSource()).query({ filter: {}, limit: 1 })).entries;
+    const source: AuditSource = {
+      query: async () => ({
+        entries: [{ ...entry!, metadata: { token: { $redacted: 'sensitive' }, plan: 'pro' } }],
+        nextCursor: null,
+      }),
+    };
+
+    const screen = await render(AuditLogPage, { source });
+
+    await screen.getByRole('row').nth(1).click();
+
+    const metadata = screen.getByRole('dialog').getByText(/"plan"/);
+
+    await expect.element(metadata).toHaveTextContent('"token": "[hidden]"');
   });
 });
 

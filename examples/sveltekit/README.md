@@ -13,16 +13,18 @@ Where to look:
   `auditeur/integrations/better-auth` writing sign-ups, sign-ins, failed sign-ins, sign-outs,
   password changes and ended sessions. Only the three example members can sign up, and each signs in as the member with the
   same email and id. `src/hooks.server.ts` puts that member in `locals`.
-- `src/lib/server/audit/`: the events, the instance, and `reader.ts`, which reads or changes
-  the log as the signed-in member.
+- `src/lib/server/audit/`: the events, the instance, and `reader.ts`, which reads the log as
+  the signed-in member. `authorize` in `audit.ts` decides who reads what: admins read
+  everything, editors read with personal data hidden, viewers read nothing.
 - `src/routes/audit/`: the audit log page, built from the shadcn-svelte blocks in
   `src/lib/components/` (installed with `shadcn-svelte add` from this repository's registry).
   `audit.remote.ts` reads pages through a remote function, and gives the presets: the app's
   pack, then SOC 2's. `export/+server.ts` streams the CSV export. The page also shows whether
   the chain verifies.
 - `src/routes/audit/streams/`: the log streams page, for admins, through remote functions.
-- `e2e/`: Playwright tests of both pages, on the built app. `pnpm test:e2e` (with the database
-  up and the app built) runs them.
+- `e2e/`: Playwright tests of both pages, on the built app. They sign the members up with a
+  test password, so run them on a fresh database, not the one you signed up on:
+  `DATABASE_URL=<a fresh, migrated database> pnpm test:e2e`, after `pnpm build`.
 - `src/lib/server/db/schema.ts`: the app's tables, with Auditeur's re-exported for drizzle-kit.
 - `drizzle/`: the migrations. `*_auditeur-triggers` was written by
   `auditeur generate --orm drizzle`.

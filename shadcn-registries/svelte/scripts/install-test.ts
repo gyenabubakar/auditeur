@@ -436,6 +436,10 @@ try {
     (app) => process.env.APP === undefined || process.env.APP === app.name,
   );
 
+  if (chosen.length === 0) {
+    throw new Error(`APP must be one of: ${apps.map((app) => app.name).join(', ')}`);
+  }
+
   for (const app of chosen) await testApp(app, registry);
 
   console.log(

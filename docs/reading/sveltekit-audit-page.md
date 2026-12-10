@@ -25,8 +25,9 @@ log streams blocks, for letting your customers send their log to their own tools
 
 The blocks read through an `AuditSource`: plain async functions, so the server side is up to
 you. Two ways follow. In both, the reader comes from the session, never from the browser, so
-every read is logged as theirs and `authorize` decides what they see. See
-[Reading from a browser](./browser.md) for the input schemas.
+every read is logged as theirs and [`authorize`](./querying.md#who-may-read-what) decides what
+they see: without one, everyone who reaches these routes reads everything, personal data
+included. See [Reading from a browser](./browser.md) for the input schemas.
 
 ### With remote functions
 
@@ -86,7 +87,10 @@ export async function POST({ request, locals }) {
 
   if (result.issues) error(400, result.issues[0]?.message ?? 'This export is not valid');
 
-  const reader = { tenantId: locals.user.orgId, actor: { type: 'user', user: locals.user } };
+  const reader = {
+    tenantId: locals.user.orgId,
+    actor: { type: 'user' as const, user: locals.user },
+  };
   const stream = await audit.bind(reader).exportStream(result.value);
   const type = result.value.format === 'csv' ? 'text/csv; charset=utf-8' : 'application/x-ndjson';
 
@@ -114,7 +118,10 @@ export async function POST({ request, locals }) {
 
   if (result.issues) error(400, result.issues[0]?.message ?? 'This query is not valid');
 
-  const reader = { tenantId: locals.user.orgId, actor: { type: 'user', user: locals.user } };
+  const reader = {
+    tenantId: locals.user.orgId,
+    actor: { type: 'user' as const, user: locals.user },
+  };
 
   return json(toDTOPage(await audit.bind(reader).query(result.value)));
 }

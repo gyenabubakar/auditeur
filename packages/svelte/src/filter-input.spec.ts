@@ -30,6 +30,15 @@ describe('FilterInputState', () => {
     expect(labels(input)).toEqual([]);
   });
 
+  it('suggests nothing inside a quoted value, and keys again after it', () => {
+    const input = new FilterInputState('actor:"Acme a');
+
+    expect(labels(input)).toEqual([]);
+
+    input.setText('actor:"Acme admin" act');
+    expect(labels(input)).toEqual(['actor:', 'actor_type:', 'action:']);
+  });
+
   it('replaces the word at the caret, and adds a space after a value', () => {
     const input = new FilterInputState('act created:2026-03');
 

@@ -1,11 +1,14 @@
 import { redirect } from '@sveltejs/kit';
-import { audit } from '#lib/server/audit/audit.ts';
+import { audit, readPermissionOf } from '#lib/server/audit/audit.ts';
 import { TENANT } from '#lib/server/members.ts';
 import type { RequestEvent } from './$types';
 
 /** The chain's state, shown over the log. The entries load in the page, through remote functions. */
 export async function load(event: RequestEvent) {
-  if (event.locals.member === null) redirect(303, '/login');
+  const { member } = event.locals;
+
+  if (member === null) redirect(303, '/login');
+  if (!readPermissionOf(member.role).allow) return { canRead: false as const };
 
   const [health, verified] = await Promise.all([
     audit.health(),
@@ -13,8 +16,8 @@ export async function load(event: RequestEvent) {
   ]);
 
   return {
+    canRead: true as const,
     pending: health.pending,
-    problems: health.problems,
     verified: {
       ok: verified.ok,
       checked: verified.checked,

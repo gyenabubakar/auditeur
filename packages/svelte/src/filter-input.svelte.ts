@@ -28,7 +28,7 @@ export class FilterInputState {
   highlighted = $state(-1);
   readonly error = $derived(parseError(this.text));
   readonly suggestions: FilterSuggestion[] = $derived(
-    suggestionsFor(wordAt(this.text, this.caret)),
+    insideQuotes(this.text, this.caret) ? [] : suggestionsFor(wordAt(this.text, this.caret)),
   );
 
   constructor(text = '') {
@@ -82,6 +82,11 @@ function parseError(text: string): string | null {
 
     throw error;
   }
+}
+
+/** Within a quoted value, such as `actor:"Acme a`, a word is part of the value, not a key. */
+function insideQuotes(text: string, caret: number): boolean {
+  return text.slice(0, caret).split('"').length % 2 === 0;
 }
 
 function wordAt(text: string, caret: number): Word {

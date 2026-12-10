@@ -13,14 +13,20 @@ type Scroller = Element | Window;
 type OnWindow = Virtualizer<Window, HTMLElement>;
 type OnElement = Virtualizer<Element, HTMLElement>;
 
-/** The nearest parent that scrolls, or the window when the page itself does. */
+/**
+ * The nearest parent that scrolls, or the window when the page itself does. A parent counts only
+ * once its content overflows it: `overflow-x: hidden` alone makes `overflow-y` compute to `auto`,
+ * on a parent that grows with the table and never scrolls.
+ */
 function scrollerOf(node: Element): Scroller {
   for (
     let parent = node.parentElement;
     parent && parent !== document.body;
     parent = parent.parentElement
   ) {
-    if (/auto|scroll|overlay/.test(getComputedStyle(parent).overflowY)) return parent;
+    const scrolls = /auto|scroll|overlay/.test(getComputedStyle(parent).overflowY);
+
+    if (scrolls && parent.scrollHeight > parent.clientHeight) return parent;
   }
 
   return window;
@@ -85,21 +91,34 @@ export class RowVirtualizer {
 
   /** Attach to the table body: finds what scrolls it, and keeps its offset current. */
   readonly attach = (body: HTMLElement): (() => void) => {
-    const scroller = scrollerOf(body);
+    // The sticky header covers the top of what scrolls: rows scrolled to stop below it.
+    const header = body.parentElement?.querySelector('thead');
+    // Content above the table, such as filter chips, moves it down; loaded rows can make a
+    // parent start to scroll.
+    const resize = new ResizeObserver(() => requestAnimationFrame(place));
     const place = () => {
+      const scroller = scrollerOf(body);
       const scrollMargin = offsetIn(body, scroller);
+      const scrollPaddingStart = header?.offsetHeight ?? 0;
+      const { options } = this.#virtualizer;
 
-      // Rows loading below do not move the table, so they set nothing and do not loop.
-      if (scrollMargin !== this.#virtualizer.options.scrollMargin) this.#set({ scrollMargin });
+      if (scroller !== this.#scroller) {
+        this.#scroller = scroller;
+        if (scroller instanceof Element) resize.observe(scroller);
+      } else if (
+        scrollMargin === options.scrollMargin &&
+        scrollPaddingStart === options.scrollPaddingStart
+      ) {
+        // Rows loading below do not move the table, so they set nothing and do not loop.
+        return;
+      }
+
+      this.#set({ scrollMargin, scrollPaddingStart });
     };
 
-    this.#scroller = scroller;
     place();
-
-    // Content above the table, such as filter chips, moves it down.
-    const resize = new ResizeObserver(() => requestAnimationFrame(place));
-
-    resize.observe(scroller instanceof Window ? document.documentElement : scroller);
+    resize.observe(document.documentElement);
+    resize.observe(body);
 
     const unmount = this.#virtualizer._didMount();
 
