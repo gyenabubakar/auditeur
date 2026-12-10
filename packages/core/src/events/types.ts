@@ -33,6 +33,29 @@ export interface AuditEvent<D extends EventDef = EventDef> extends EventHandle {
   stage(input: StageInput<D>): Promise<StagedEntry>;
   /** This event's entries only, with `changes` and `metadata` typed. */
   query(options?: QueryOptions): Promise<QueryPage<TypedView<D>>>;
+  /**
+   * The same event, with your own label, description or retention tier. It keeps the action
+   * name, schemas and privacy markers, so entries already stored still mean the same thing.
+   * Register it in place of this one (or beside it: yours wins); `log()` on either writes
+   * through yours.
+   */
+  extend(options: ExtendOptions<D>): AuditEvent<D>;
+}
+
+/** What `describe` gets: the read view, without the event's `secret()` fields. */
+type DescribeView<D extends EventDef> = D extends { describeInput: infer V } ? V : TypedView<D>;
+
+/** What `Event.extend()` may change. */
+export interface ExtendOptions<D extends EventDef = EventDef> {
+  /** Merged with the event's labels: yours wins for a locale both have. */
+  label?: Partial<Record<string, string>>;
+  /**
+   * Merged with the event's descriptions. `base` is the event's own sentence in that language,
+   * to build on: `` (e, base) => d`${base} (ticket ${e.metadata.ticket})` ``.
+   */
+  describe?: Partial<Record<string, (entry: DescribeView<D>, base: Description) => Description>>;
+  /** The retention tier, in place of the event's. */
+  tier?: string;
 }
 
 /** An event's options, with every default filled in. */

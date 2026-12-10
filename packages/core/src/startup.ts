@@ -1,6 +1,7 @@
 import { checkPacks } from './compliance/index.ts';
 import { importKek } from './crypto.ts';
 import { AuditConfigError } from './errors.ts';
+import { baseOf } from './events/index.ts';
 import type { AdapterCapabilities, DatabaseAdapter, KeyStore } from './adapter.ts';
 import type { AuditeurOptions, SealingMode } from './auditeur-types.ts';
 import type { PackCheck, PackProblem } from './compliance/index.ts';
@@ -121,6 +122,16 @@ export function checkIntegrityOptions(policy: CheckpointPolicy, anchors: readonl
 
     names.add(anchor.name);
   }
+}
+
+/**
+ * The app's events, without one that is extended in the same list, so an app can pass
+ * `[...betterAuthEvents(plugins), MyRoleUpdated]`.
+ */
+export function ownEvents<E extends EventHandle>(list: readonly E[]): E[] {
+  const extended = new Set(list.map(baseOf).filter((base, index) => base !== list[index]));
+
+  return list.filter((event) => !extended.has(event));
 }
 
 export function registerEvents(list: readonly EventHandle[]): Set<EventHandle> {

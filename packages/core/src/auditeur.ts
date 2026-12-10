@@ -23,7 +23,7 @@ import {
   testStream,
   updateStream,
 } from './delivery/index.ts';
-import { bindEvent } from './events/index.ts';
+import { baseOf, bindEvent } from './events/index.ts';
 import { health, NO_RETENTION } from './health.ts';
 import {
   checkSigningOptions,
@@ -56,6 +56,7 @@ import {
   checkSealing,
   checkStorage,
   keyStoreOf,
+  ownEvents,
   registerEvents,
   reportPacks,
   watchMutations,
@@ -99,13 +100,15 @@ export function createInstance<Tx>(
   replaceable: boolean,
 ): Auditeur<Tx> {
   const { database } = options;
-  checkRetention(options.retention, options.events);
+  const own = ownEvents(options.events);
+
+  checkRetention(options.retention, own);
 
   // Said once, by the sealer, which every setup runs: not by every short-lived instance.
   let retentionWarned = options.retention !== undefined || replaceable;
 
   const events = registerEvents([
-    ...options.events,
+    ...own,
     ...INTERNAL_EVENTS,
     ...LIFECYCLE_EVENTS,
     ...DELIVERY_EVENTS,
@@ -194,7 +197,7 @@ export function createInstance<Tx>(
     keyring,
     retention: options.retention,
     read: readDeps,
-    tiers: new Map(options.events.map((event) => [event.action, event.options.tier])),
+    tiers: new Map(own.map((event) => [event.action, event.options.tier])),
     context: () => currentStore()?.context,
     record: writes.record,
   };
@@ -349,7 +352,13 @@ export function createInstance<Tx>(
     },
   };
 
-  for (const event of options.events) bindEvent(event, runner, replaceable);
+  // An extended event's original is bound too: code that logs it, such as an integration,
+  // writes through the extension.
+  for (const event of own) {
+    bindEvent(event, runner, replaceable);
+
+    if (baseOf(event) !== event) bindEvent(baseOf(event), runner, replaceable);
+  }
 
   return instance;
 }

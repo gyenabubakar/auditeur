@@ -1,13 +1,14 @@
 import { AuditConfigError } from '~/errors.ts';
+import { inLocale, plainSentence } from '~/query/describe.ts';
 import type { JsonObject } from '~/canonicalize.ts';
 import type { AuditEntryView, ChangesView, Description } from '~/query/view.ts';
 import type { AnySchema, SchemaInput, SchemaOutput } from '~/schema.ts';
 import type { Changes, EventSource } from '~/types.ts';
-import { boundInstance } from './registry.ts';
+import { boundInstance, setBase } from './registry.ts';
 import type { AffectedUserMode, CoalesceOptions } from './inputs.ts';
 import type { PrivacyMarker, SecretMarker } from './markers.ts';
 import type { PrivacyPath } from './paths.ts';
-import type { AuditEvent, EventOptionsRuntime } from './types.ts';
+import type { AuditEvent, EventOptionsRuntime, ExtendOptions } from './types.ts';
 
 type OutputOf<S> = S extends AnySchema ? SchemaOutput<S> : never;
 
@@ -141,6 +142,7 @@ export function defineInternalEvent(
     deny: async () => refuse(),
     stage: async () => refuse(),
     query: async () => refuse(),
+    extend: () => refuse(),
   } as AuditEvent;
 }
 
@@ -180,20 +182,91 @@ export function defineEvent<
   affectedUser: U;
   source: S;
   standalone: A;
+  describeInput: DescribeInput<OutputOf<C>, OutputOf<M>, P>;
 }> {
   checkAction(action);
 
-  const runtime = runtimeOptions(action, options as Parameters<typeof runtimeOptions>[1]);
+  return handleOf(
+    action,
+    runtimeOptions(action, options as Parameters<typeof runtimeOptions>[1]),
+  ) as never;
+}
+
+function handleOf(action: string, options: EventOptionsRuntime): AuditEvent {
   const event: AuditEvent = {
     action,
-    options: runtime,
+    options,
     log: async (input) => boundInstance(event).log(event, input),
     deny: async (input) => boundInstance(event).deny(event, input),
     stage: async (input) => boundInstance(event).stage(event, input),
     query: async (input) => boundInstance(event).query(event, input) as never,
+    extend: (more) => extendEvent(event, more as ExtendOptions),
   };
 
-  return event as never;
+  return event;
+}
+
+const EXTENDABLE = new Set(['label', 'describe', 'tier']);
+
+type Render = EventOptionsRuntime['describe'][string];
+
+function extendEvent(base: AuditEvent, options: ExtendOptions): AuditEvent {
+  const { action } = base;
+  const others = Object.keys(options).filter((key) => !EXTENDABLE.has(key));
+
+  if (others.length > 0) {
+    throw new AuditConfigError(
+      `${action}: extend() changes only label, describe and tier, not ${others.join(', ')}. ` +
+        'For other fields, define your own event.',
+    );
+  }
+
+  const own = base.options;
+  const describe: Record<string, Render> = {};
+
+  for (const [locale, render] of Object.entries(checkedDescribe(action, options.describe))) {
+    const before = inLocale(own.describe, locale);
+
+    describe[locale] = (entry) =>
+      render(entry as never, before === undefined ? plainSentence(entry) : before(entry));
+  }
+
+  const event = handleOf(action, {
+    ...own,
+    label: { ...own.label, ...checkedLabel(action, options.label) },
+    describe: { ...own.describe, ...describe },
+    tier: options.tier ?? own.tier,
+  });
+
+  setBase(event, base);
+
+  return event;
+}
+
+function checkedDescribe(
+  action: string,
+  describe: Record<string, unknown> | undefined,
+): Record<string, (entry: never, base: Description) => Description> {
+  for (const [locale, render] of Object.entries(describe ?? {})) {
+    if (typeof render !== 'function') {
+      throw new AuditConfigError(`${action}: describe.${locale} must be a function`);
+    }
+  }
+
+  return (describe ?? {}) as Record<string, (entry: never, base: Description) => Description>;
+}
+
+function checkedLabel(
+  action: string,
+  label: Record<string, unknown> | undefined,
+): Record<string, string> {
+  for (const [locale, text] of Object.entries(label ?? {})) {
+    if (typeof text !== 'string' || text.trim() === '') {
+      throw new AuditConfigError(`${action}: label.${locale} must be a text, not empty`);
+    }
+  }
+
+  return (label ?? {}) as Record<string, string>;
 }
 
 function checkAction(action: string): void {
@@ -268,26 +341,15 @@ function runtimeOptions(
     }
   }
 
-  const describe = (options as { describe?: Record<string, unknown> }).describe ?? {};
-
-  for (const [locale, render] of Object.entries(describe)) {
-    if (typeof render !== 'function') {
-      throw new AuditConfigError(`${action}: describe.${locale} must be a function`);
-    }
-  }
-
-  const label = (options as { label?: Record<string, unknown> }).label ?? {};
-
-  for (const [locale, text] of Object.entries(label)) {
-    if (typeof text !== 'string' || text.trim() === '') {
-      throw new AuditConfigError(`${action}: label.${locale} must be a text, not empty`);
-    }
-  }
+  const { describe, label } = options as {
+    describe?: Record<string, unknown>;
+    label?: Record<string, unknown>;
+  };
 
   return {
     upcast,
-    describe: describe as EventOptionsRuntime['describe'],
-    label: label as EventOptionsRuntime['label'],
+    describe: checkedDescribe(action, describe) as EventOptionsRuntime['describe'],
+    label: checkedLabel(action, label),
     version,
     source: options.source ?? 'internal',
     target: options.target,

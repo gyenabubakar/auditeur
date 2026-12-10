@@ -1,6 +1,7 @@
 import { currentStore, newStore } from '~/context.ts';
 import { decodeEntry } from '~/decode.ts';
 import { AuditAdapterError, AuditConfigError, AuditError, AuditValidationError } from '~/errors.ts';
+import { baseOf } from '~/events/index.ts';
 import { ulid } from '~/ulid.ts';
 import type { DatabaseAdapter, InsertResult, KeyStore, Recorded } from '~/adapter.ts';
 import type { AuditeurOptions, AuditWriter, SealingMode } from '~/auditeur-types.ts';
@@ -51,16 +52,25 @@ export function createWriter<Tx>(deps: WriterDeps<Tx>): Writer<Tx> {
   const remote = options.storage?.remote;
   const warned = new Set<string>();
 
-  function checkEvent(event: EventHandle): void {
-    if (!events.has(event)) {
+  // From an extended event's original to the extension registered in its place.
+  const extensions = new Map(
+    [...events].filter((event) => baseOf(event) !== event).map((event) => [baseOf(event), event]),
+  );
+
+  /** The registered event that writes `event`: itself, or its extension. */
+  function registered(event: EventHandle): EventHandle {
+    const used = events.has(event) ? event : extensions.get(event);
+
+    if (used === undefined) {
       throw new AuditConfigError(`${event.action} is not in this instance's events`);
     }
+
+    return used;
   }
 
   async function prepareFor(request: Omit<PrepareRequest, 'defaultTenant'>): Promise<Prepared> {
-    checkEvent(request.event);
-
-    const prepared = await prepare({ ...request, defaultTenant: options.tenant?.default });
+    const event = registered(request.event);
+    const prepared = await prepare({ ...request, event, defaultTenant: options.tenant?.default });
 
     if (options.dev !== undefined && options.dev !== false) {
       for (const field of unmarkedFields(prepared)) {
@@ -167,7 +177,7 @@ export function createWriter<Tx>(deps: WriterDeps<Tx>): Writer<Tx> {
   function stagedOf(entry: StagedEntry): Prepared {
     if (!STAGED.has(entry)) throw new AuditValidationError('Pass entries returned by stage()');
 
-    checkEvent(entry.event);
+    registered(entry.event);
 
     return (entry as Staged).prepared;
   }
@@ -180,7 +190,7 @@ export function createWriter<Tx>(deps: WriterDeps<Tx>): Writer<Tx> {
     }
 
     return {
-      has: (event) => events.has(event),
+      has: (event) => events.has(event) || extensions.has(event),
       async log(event, input) {
         const prepared = await prepareFor({ event, input, mode: 'log', store: store() });
         const tx = (input as { tx?: unknown }).tx;

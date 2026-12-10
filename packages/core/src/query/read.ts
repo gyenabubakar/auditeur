@@ -5,7 +5,7 @@ import { AuditPermissionError, AuditTenantError, AuditValidationError } from '~/
 import type { DatabaseAdapter, KeyStore, QueryCursor, StoredEntry } from '~/adapter.ts';
 import type { DecodePermission } from '~/decode.ts';
 import type { AuditContext, EventHandle } from '~/events/index.ts';
-import { jsonDescription } from './describe.ts';
+import { inLocale, jsonDescription, plainSentence } from './describe.ts';
 import { formatFilter, normalizeFilter } from './filter.ts';
 import type { FilterAst, FilterInput } from './filter.ts';
 import type { AuditEntryView, Description } from './view.ts';
@@ -231,23 +231,6 @@ export async function viewOf(
   return view;
 }
 
-/**
- * The value for `locale` (`pt-BR`), else for its language (`pt`), else for another locale of
- * that language (`pt` finds `pt-BR`), else for English. Case does not matter: `pt-br` is `pt-BR`.
- */
-function inLocale<T>(values: Readonly<Record<string, T>>, locale: string): T | undefined {
-  const keys = Object.keys(values);
-  const wanted = locale.toLowerCase();
-  const language = wanted.split('-')[0]!;
-  const key =
-    keys.find((k) => k.toLowerCase() === wanted) ??
-    keys.find((k) => k.toLowerCase() === language) ??
-    keys.find((k) => k.toLowerCase().startsWith(`${language}-`)) ??
-    keys.find((k) => k === 'en');
-
-  return key === undefined ? undefined : values[key];
-}
-
 /** The event's short name in `locale` (or its language), else English, else the action as words. */
 function labelOf(action: string, event: EventHandle | undefined, locale: string): string {
   const label = event === undefined ? undefined : inLocale(event.options.label, locale);
@@ -305,15 +288,7 @@ function describe(
     }
   }
 
-  const parts: Description = [{ kind: 'actor', actor: view.actor }];
-
-  parts.push({ kind: 'text', text: ` — ${view.action}` });
-
-  if (view.target !== null) {
-    parts.push({ kind: 'text', text: ' — ' }, { kind: 'target', target: view.target });
-  }
-
-  return parts;
+  return plainSentence(view);
 }
 
 function encodeCursor(entry: StoredEntry, order: 'newest' | 'sequence'): string {

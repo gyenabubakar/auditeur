@@ -96,6 +96,8 @@ export interface EventDef {
   affectedUser: AffectedUserMode;
   source: EventSource;
   standalone: boolean;
+  /** What `describe` gets: the read view without the `secret()` fields. */
+  describeInput?: unknown;
 }
 
 type TargetField<D extends EventDef> = D['target'] extends string

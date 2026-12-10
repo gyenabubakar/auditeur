@@ -1,6 +1,13 @@
 import type { Json } from '~/canonicalize.ts';
 import type { Redacted } from '~/decode.ts';
-import type { ActorView, Description, DescriptionPart, TargetView, UserView } from './view.ts';
+import type {
+  ActorView,
+  AuditEntryView,
+  Description,
+  DescriptionPart,
+  TargetView,
+  UserView,
+} from './view.ts';
 
 const ACTOR_TYPES = new Set(['user', 'api_key', 'system', 'agent', 'impersonation', 'anonymous']);
 
@@ -17,10 +24,32 @@ export function d(strings: TemplateStringsArray, ...values: unknown[]): Descript
   for (const [index, text] of strings.entries()) {
     if (text !== '') parts.push({ kind: 'text', text });
 
-    if (index < values.length) parts.push(partOf(values[index]));
+    if (index >= values.length) continue;
+
+    const value = values[index];
+
+    if (isDescription(value)) parts.push(...value);
+    else parts.push(partOf(value));
   }
 
   return parts;
+}
+
+const PART_KINDS = new Set(['text', 'actor', 'target', 'user', 'value', 'redacted']);
+
+/** A whole sentence, such as the `base` an extended event's `describe` gets, goes in part by part. */
+function isDescription(value: unknown): value is Description {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every(
+      (part) =>
+        typeof part === 'object' &&
+        part !== null &&
+        PART_KINDS.has((part as { kind?: unknown }).kind as string) &&
+        Object.keys(part).length === 2,
+    )
+  );
 }
 
 function partOf(value: unknown): DescriptionPart {
@@ -58,6 +87,37 @@ export function jsonValue(value: unknown): Json {
   ) as string | undefined;
 
   return text === undefined ? null : (JSON.parse(text) as Json);
+}
+
+/**
+ * The value for `locale` (`pt-BR`), else for its language (`pt`), else for another locale of
+ * that language (`pt` finds `pt-BR`), else for English. Case does not matter: `pt-br` is `pt-BR`.
+ */
+export function inLocale<T>(values: Readonly<Record<string, T>>, locale: string): T | undefined {
+  const keys = Object.keys(values);
+  const wanted = locale.toLowerCase();
+  const language = wanted.split('-')[0]!;
+  const key =
+    keys.find((k) => k.toLowerCase() === wanted) ??
+    keys.find((k) => k.toLowerCase() === language) ??
+    keys.find((k) => k.toLowerCase().startsWith(`${language}-`)) ??
+    keys.find((k) => k === 'en');
+
+  return key === undefined ? undefined : values[key];
+}
+
+/** "actor — action — target", for an event with no description in any language. */
+export function plainSentence(view: AuditEntryView): Description {
+  const parts: Description = [
+    { kind: 'actor', actor: view.actor },
+    { kind: 'text', text: ` — ${view.action}` },
+  ];
+
+  if (view.target !== null) {
+    parts.push({ kind: 'text', text: ' — ' }, { kind: 'target', target: view.target });
+  }
+
+  return parts;
 }
 
 /** A description a `describe()` function returned, with every value as JSON. */

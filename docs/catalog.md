@@ -25,15 +25,42 @@ await MemberRoleUpdated.log({
 });
 ```
 
-## Use it or copy it
+## Use it, extend it or copy it
 
-The events are just files. Use them as they are, or copy one into your app and change it: swap
-the schema for zod or arktype, add fields, add a `tier`, rename it. A copy is your own event;
-keep its action name if you want the default alerts and compliance packs to find it.
+Use the events as they are, or `extend()` one to change its label, its description or its
+retention tier:
+
+```ts
+import { d } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+
+export const RoleUpdated = MemberRoleUpdated.extend({
+  tier: 'critical',
+  label: { en: 'Access changed', sw: 'Ufikiaji umebadilishwa' },
+  describe: {
+    // `base` is the catalog's sentence in that language: build on it, or ignore it.
+    en: (e, base) => d`${base} (was ${e.changes?.before?.role})`,
+  },
+});
+```
+
+- Labels and descriptions merge per language: yours wins where both have one, and the
+  catalog's other languages stay. A language only you have gets the English `base`.
+- The extension keeps the action name, the schemas and the privacy markers, so entries
+  already stored mean the same thing, and the alerts and compliance packs still find it.
+  `extend()` refuses anything else; to change fields, copy the event instead.
+- Register it in `events`, in place of the original or beside it (as in
+  `[...betterAuthEvents(plugins), RoleUpdated]`): the extension wins. Code that logs the
+  original, such as the better-auth integration, writes through your extension, with its tier.
+- You can extend an extension. Auditeur's own `audit_log.*` events cannot be extended.
+
+To change anything else, copy the event into your app: swap the schema for zod or arktype, add
+fields, rename it. A copy is your own event; keep its action name if you want the default
+alerts and compliance packs to find it.
 
 The catalog sets no retention `tier`. A tier must be listed in your `retention.tiers`, or
-startup fails, so the catalog cannot choose names for you. To put an event in a tier, copy it
-and add `tier: 'critical'` (or your own name). See [retention](privacy/retention.md).
+startup fails, so the catalog cannot choose names for you. To put an event in a tier, extend it
+with `tier: 'critical'` (or your own name). See [retention](privacy/retention.md).
 
 The schemas use [valibot](https://valibot.dev), which core depends on. `v.object()` keeps only
 the fields it declares, so a column passed by mistake is never stored.

@@ -21,19 +21,23 @@ export type {
 } from './inputs.ts';
 export { pii, secret, sensitive } from './markers.ts';
 export type {
+  PiiMarker,
   PiiSubject,
   PrivacyMarker,
+  SecretMarker,
+  SensitiveMarker,
   SecretMask,
   SecretOptions,
   SubjectSource,
 } from './markers.ts';
 export { jsonPointer } from './paths.ts';
-export { bindEvent } from './registry.ts';
+export { baseOf, bindEvent } from './registry.ts';
 export type { EventRunner } from './registry.ts';
 export type {
   AuditEvent,
   EventHandle,
   EventOptionsRuntime,
+  ExtendOptions,
   StagedEntry,
   TypedView,
 } from './types.ts';
