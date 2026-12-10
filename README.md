@@ -6,6 +6,10 @@ in your own Postgres database.
 
 In development, not usable yet.
 
+## Security
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md). Please do not open a public issue.
+
 ## License
 
 MIT

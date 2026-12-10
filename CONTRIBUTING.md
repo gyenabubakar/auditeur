@@ -95,3 +95,11 @@ pnpm changeset
 
 When changesets reach `main`, a bot opens a "version packages" pull request. Merging it stages
 the release on npm, and a maintainer approves it there with 2FA.
+
+Every release is signed with npm provenance, which links each package to the commit and the
+workflow that built it. npm only signs releases from a public repo, so the release fails while
+the repo is private, rather than publishing without it.
+
+## Security
+
+Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) says, not in an issue.
