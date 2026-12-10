@@ -20,6 +20,17 @@ export interface RoleChange {
 
 export type RoleChangeResult = 'changed' | 'unchanged' | 'denied' | 'not_found';
 
+/** Who acts, for Auditeur: the member, in this app's one tenant. */
+export function contextOf(member: Member) {
+  return {
+    tenantId: TENANT,
+    actor: {
+      type: 'user' as const,
+      user: { id: member.id, email: member.email, name: member.name },
+    },
+  };
+}
+
 export function listMembers(): Promise<Member[]> {
   return db.select().from(members).orderBy(members.name);
 }
@@ -38,15 +49,7 @@ export async function findMemberByEmail(email: string): Promise<Member | null> {
 
 /** Changes a member's role. Only admins may: anyone else gets a denial entry. */
 export async function changeRole(change: RoleChange): Promise<RoleChangeResult> {
-  const context = {
-    tenantId: TENANT,
-    actor: {
-      type: 'user' as const,
-      user: { id: change.actor.id, email: change.actor.email, name: change.actor.name },
-    },
-  };
-
-  return audit.context.run(context, async () => {
+  return audit.context.run(contextOf(change.actor), async () => {
     if (change.actor.role !== 'admin') {
       const member = await findMember(change.memberId);
 

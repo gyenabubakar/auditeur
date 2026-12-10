@@ -21,6 +21,8 @@
     "examples/sveltekit": {
       // SvelteKit reads src/env.ts itself.
       "entry": ["src/env.ts", "scripts/*.ts"],
+      // shadcn-svelte writes these: the ui components, and the blocks from this repo's registry.
+      "ignore": ["src/lib/components/**", "src/lib/utils.ts"],
     },
     "shadcn-registries/svelte": {
       // shadcn-svelte writes src/lib/utils.ts and the ui components, so their exports are its

@@ -68,7 +68,8 @@ with a message meant for a person.
 what an audit-log screen needs from the server, as plain async functions: `query`, and
 optionally `export` and `presets`; and for streams `list`, `create`, `update`, `pause`,
 `resume`, `remove` and `test`. How you fulfil them (remote functions, `fetch`, tRPC) is up to
-you.
+you. [Add an audit log page to SvelteKit](./sveltekit-audit-page.md) shows both ways, with the
+shadcn-svelte blocks that read through these sources.
 
 `presetsOf(pack)` turns a [compliance pack](../compliance/packs.md)'s evidence questions into
 presets: `{ question, filter, control }`, each filter once.

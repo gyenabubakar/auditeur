@@ -1,108 +1,75 @@
 <script lang="ts">
+  import { Button } from '#lib/components/ui/button/index.js';
+  import * as Card from '#lib/components/ui/card/index.js';
+  import { Label } from '#lib/components/ui/label/index.js';
+  import * as Table from '#lib/components/ui/table/index.js';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
+
+  const select = 'border-input bg-background h-9 rounded-md border px-3 text-sm';
 </script>
 
-<main>
-  <h1>Members</h1>
+<svelte:head><title>Members · Acme</title></svelte:head>
 
-  <form method="POST" action="?/signOut">
-    Signed in as {data.me.name} ({data.me.role})
-    <button>Sign out</button>
-  </form>
+<div class="flex flex-col gap-6">
+  <header class="flex flex-col gap-1">
+    <h1 class="text-2xl font-semibold">Members</h1>
+    <p class="text-muted-foreground text-sm">
+      Every role change is written to the audit log with the change. A refused one is logged too.
+    </p>
+  </header>
 
-  <form method="POST" action="?/changeRole">
-    <label>
-      Change
-      <select name="memberId">
+  <Card.Root>
+    <Card.Header>
+      <Card.Title>Change a role</Card.Title>
+      <Card.Description>Only admins can. Try it as a viewer: it is refused and logged.</Card.Description>
+    </Card.Header>
+    <Card.Content>
+      <form method="POST" action="?/changeRole" class="flex flex-wrap items-end gap-3">
+        <div class="flex flex-col gap-1.5">
+          <Label for="member">Member</Label>
+          <select id="member" name="memberId" class={select}>
+            {#each data.members as member (member.id)}
+              <option value={member.id}>{member.name}</option>
+            {/each}
+          </select>
+        </div>
+        <div class="flex flex-col gap-1.5">
+          <Label for="role">New role</Label>
+          <select id="role" name="role" class={select}>
+            <option>viewer</option>
+            <option>editor</option>
+            <option>admin</option>
+          </select>
+        </div>
+        <Button type="submit">Save</Button>
+        <Button href="/audit?filter=action%3Amember.*" variant="link">See role changes in the log</Button>
+      </form>
+      {#if form?.message}
+        <p role="status" class="mt-3 text-sm">{form.message}</p>
+      {/if}
+    </Card.Content>
+  </Card.Root>
+
+  <div class="rounded-md border">
+    <Table.Root aria-label="Members">
+      <Table.Header>
+        <Table.Row>
+          <Table.Head scope="col">Name</Table.Head>
+          <Table.Head scope="col">Email</Table.Head>
+          <Table.Head scope="col">Role</Table.Head>
+        </Table.Row>
+      </Table.Header>
+      <Table.Body>
         {#each data.members as member (member.id)}
-          <option value={member.id}>{member.name}</option>
+          <Table.Row>
+            <Table.Cell class="font-medium">{member.name}</Table.Cell>
+            <Table.Cell>{member.email}</Table.Cell>
+            <Table.Cell>{member.role}</Table.Cell>
+          </Table.Row>
         {/each}
-      </select>
-    </label>
-    <label>
-      to
-      <select name="role">
-        <option>viewer</option>
-        <option>editor</option>
-        <option>admin</option>
-      </select>
-    </label>
-    <button>Save</button>
-  </form>
-
-  {#if form?.message}
-    <p role="status">{form.message}</p>
-  {/if}
-
-  <h2>Audit log</h2>
-  <p>
-    Unsealed entries: {data.health.pending}
-    {#if data.health.problems.length > 0}
-      · Problems: {data.health.problems.join('; ')}
-    {/if}
-  </p>
-  <p>
-    Chain: {data.verified.ok ? 'verified' : 'NOT verified'}, {data.verified.checked} entries and
-    {data.verified.checkpoints} signed checkpoints
-    {#each data.verified.problems as problem (JSON.stringify(problem))}
-      · {problem.kind}
-    {/each}
-  </p>
-
-  <table>
-    <thead>
-      <tr>
-        <th>When</th>
-        <th>What happened</th>
-        <th>Outcome</th>
-        <th>Sequence</th>
-      </tr>
-    </thead>
-    <tbody>
-      {#each data.entries as entry (entry.id)}
-        <tr>
-          <td>{entry.occurredAt}</td>
-          <td>{entry.description}</td>
-          <td>{entry.outcome}</td>
-          <td>{entry.sequence ?? 'not sealed yet'}</td>
-        </tr>
-      {/each}
-    </tbody>
-  </table>
-</main>
-
-<style>
-  main {
-    font-family: system-ui, sans-serif;
-    max-width: 60rem;
-    margin: 2rem auto;
-    padding: 0 1rem;
-  }
-
-  form {
-    display: flex;
-    gap: 1rem;
-    align-items: end;
-    flex-wrap: wrap;
-  }
-
-  label {
-    display: grid;
-    gap: 0.25rem;
-  }
-
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-variant-numeric: tabular-nums;
-  }
-
-  th,
-  td {
-    text-align: left;
-    padding: 0.4rem;
-    border-bottom: 1px solid #ddd;
-  }
-</style>
+      </Table.Body>
+    </Table.Root>
+  </div>
+</div>

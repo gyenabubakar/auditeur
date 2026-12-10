@@ -7,7 +7,7 @@ RUN corepack enable
 
 COPY . .
 RUN pnpm install --frozen-lockfile \
-  && pnpm --filter auditeur --filter @auditeur/postgres run build \
+  && pnpm --filter auditeur --filter @auditeur/postgres --filter @auditeur/svelte run build \
   # SvelteKit checks the app's env vars while it builds; the real values come at run time.
   && DATABASE_URL=postgres://build BETTER_AUTH_SECRET=build BETTER_AUTH_URL=http://build \
      AUDITEUR_KEK=build AUDITEUR_SIGNING_KEY_ID=build AUDITEUR_SIGNING_PUBLIC_KEY=build \

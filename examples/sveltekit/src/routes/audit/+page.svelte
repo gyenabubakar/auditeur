@@ -1,0 +1,70 @@
+<script lang="ts">
+  import type { AuditSource } from 'auditeur';
+  import * as AuditLog from '#lib/components/audit-log/index.js';
+  import { Badge } from '#lib/components/ui/badge/index.js';
+  import { auditPresets, readAudit } from './audit.remote.ts';
+  import SyncFilter from './sync-filter.svelte';
+  import type { PageProps } from './$types';
+
+  let { data }: PageProps = $props();
+
+  const source: AuditSource = {
+    query: (input) => readAudit(input),
+    presets: () => auditPresets(),
+    export: async (input) => {
+      const response = await fetch('/audit/export', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+
+      if (!response.ok || response.body === null) {
+        throw new Error(`The export failed (${response.status})`);
+      }
+
+      return response.body;
+    },
+  };
+</script>
+
+<svelte:head><title>Audit log · Acme</title></svelte:head>
+
+<div class="flex flex-col gap-6">
+  <header class="flex flex-wrap items-end justify-between gap-3">
+    <div class="flex flex-col gap-1">
+      <h1 class="text-2xl font-semibold">Audit log</h1>
+      <p class="text-muted-foreground text-sm">
+        Everything members did in Acme. Click an entry for its details.
+      </p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2 text-sm">
+      {#if data.verified.ok}
+        <Badge variant="secondary">
+          Chain verified: {data.verified.checked} entries, {data.verified.checkpoints} signed checkpoints
+        </Badge>
+      {:else}
+        <Badge variant="destructive">Chain not verified: {data.verified.problems.join(', ')}</Badge>
+      {/if}
+      {#if data.pending > 0}
+        <Badge variant="outline">{data.pending} waiting to be sealed</Badge>
+      {/if}
+    </div>
+  </header>
+
+  <AuditLog.Root {source}>
+    <SyncFilter />
+    <AuditLog.Toolbar>
+      <AuditLog.Filter />
+      <AuditLog.Presets />
+      <AuditLog.Export format="csv" />
+    </AuditLog.Toolbar>
+    <AuditLog.Table>
+      <AuditLog.Column field="occurredAt" />
+      <AuditLog.Column field="actor" />
+      <AuditLog.Column field="description" />
+      <AuditLog.Column field="outcome" />
+    </AuditLog.Table>
+    <AuditLog.Detail />
+    <AuditLog.Pagination />
+  </AuditLog.Root>
+</div>

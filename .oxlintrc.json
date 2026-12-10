@@ -16,7 +16,8 @@
     ".codex/**",
     ".claude/**",
     "lint-staged.config.js",
-    "shadcn-registries/*/src/lib/components/ui/**"
+    "shadcn-registries/*/src/lib/components/ui/**",
+    "examples/sveltekit/src/lib/components/**"
   ],
   "rules": {
     "curly": ["error", "multi-line", "consistent"],

@@ -337,11 +337,26 @@ jobs:
           NODE_TLS_REJECT_UNAUTHORIZED: '0'
 
   example:
-    name: SvelteKit example builds
+    name: SvelteKit example
     needs: gate
     if: needs.gate.outputs.should_run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: example
+          POSTGRES_PASSWORD: example
+          POSTGRES_DB: example
+        ports: ['54330:5432']
+        options: >-
+          --health-cmd "pg_isready -U example -d example"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      DATABASE_URL: postgres://example:example@localhost:54330/example
     steps:
       - name: Checkout
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
@@ -370,3 +385,18 @@ jobs:
           AUDITEUR_KEK: build
           AUDITEUR_SIGNING_KEY_ID: build
           AUDITEUR_SIGNING_PUBLIC_KEY: build
+
+      - name: Apply the migrations
+        run: pnpm --filter @auditeur/example-sveltekit db:migrate
+
+      - name: Install Chromium
+        run: pnpm --filter @auditeur/example-sveltekit exec playwright install --with-deps chromium
+
+      # Reads through the remote function, exports through the +server.ts endpoint, and manages
+      # streams, on the built app.
+      - name: End-to-end tests
+        run: pnpm --filter @auditeur/example-sveltekit test:e2e
+
+      - name: Every event the app's pack needs was written
+        working-directory: examples/sveltekit
+        run: node scripts/check-coverage.ts

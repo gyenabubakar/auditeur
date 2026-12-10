@@ -13,7 +13,16 @@ Where to look:
   `auditeur/integrations/better-auth` writing sign-ups, sign-ins, failed sign-ins, sign-outs,
   password changes and ended sessions. Only the three example members can sign up, and each signs in as the member with the
   same email and id. `src/hooks.server.ts` puts that member in `locals`.
-- `src/lib/server/audit/`: the events, the instance, and a list of recent entries.
+- `src/lib/server/audit/`: the events, the instance, and `reader.ts`, which reads or changes
+  the log as the signed-in member.
+- `src/routes/audit/`: the audit log page, built from the shadcn-svelte blocks in
+  `src/lib/components/` (installed with `shadcn-svelte add` from this repository's registry).
+  `audit.remote.ts` reads pages through a remote function, and gives the presets: the app's
+  pack, then SOC 2's. `export/+server.ts` streams the CSV export. The page also shows whether
+  the chain verifies.
+- `src/routes/audit/streams/`: the log streams page, for admins, through remote functions.
+- `e2e/`: Playwright tests of both pages, on the built app. `pnpm test:e2e` (with the database
+  up and the app built) runs them.
 - `src/lib/server/db/schema.ts`: the app's tables, with Auditeur's re-exported for drizzle-kit.
 - `drizzle/`: the migrations. `*_auditeur-triggers` was written by
   `auditeur generate --orm drizzle`.
@@ -43,6 +52,14 @@ docker compose up --build
 
 Open http://localhost:3000. Sign up as ada@example.com (an admin) and change a role. Sign out,
 sign up as alan@example.com (a viewer), and try one: it is refused, and the refusal is logged.
+Then open **Audit log** to read, filter and export it.
+
+For more to read, write about 150 made-up entries (sign-ins, failed sign-ins, role changes and
+refused ones), with the database up and your `.env` filled in:
+
+```bash
+pnpm seed
+```
 
 To stop everything and delete the data:
 

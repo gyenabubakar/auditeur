@@ -7,7 +7,10 @@
     "**/*.bench.ts",
     "**/dist/**",
     "**/.svelte-kit/**",
-    "**/drizzle/*/snapshot.json"
+    "**/drizzle/*/snapshot.json",
+    "examples/sveltekit/src/lib/components/**",
+    "examples/sveltekit/src/lib/utils.ts",
+    "examples/sveltekit/src/routes/layout.css"
   ],
   "reporters": ["console"],
   "threshold": 5

@@ -1,8 +1,6 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { audit } from '#lib/server/audit/audit.ts';
-import { recentEntries } from '#lib/server/audit/recent.ts';
 import { auth } from '#lib/server/auth.ts';
-import { changeRole, listMembers, TENANT } from '#lib/server/members.ts';
+import { changeRole, listMembers } from '#lib/server/members.ts';
 import type { Member, Role } from '#lib/server/members.ts';
 import type { Actions, RequestEvent } from './$types';
 
@@ -15,15 +13,9 @@ function signedIn(event: RequestEvent): Member {
 }
 
 export async function load(event: RequestEvent) {
-  const me = signedIn(event);
-  const [members, entries, health, verified] = await Promise.all([
-    listMembers(),
-    recentEntries(TENANT, me),
-    audit.health(),
-    audit.verify({ tenantId: TENANT }),
-  ]);
+  signedIn(event);
 
-  return { me, members, entries, health, verified };
+  return { members: await listMembers() };
 }
 
 export const actions = {
