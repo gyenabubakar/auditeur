@@ -180,6 +180,7 @@ export function createInstance<Tx>(
     context: () => currentStore()?.context,
     record: writes.record,
     destinations: options.destinations ?? {},
+    streams: options.streams ?? {},
     async log(event, input, tenantId) {
       const actor = currentStore()?.context.actor ?? { type: 'system', name: 'auditeur' };
 
@@ -205,6 +206,7 @@ export function createInstance<Tx>(
       read: readDeps,
       alerts,
       destinations: options.destinations ?? {},
+      streams: options.streams ?? {},
       record: writes.record,
       closeCoalesceWindows: () =>
         closeCoalesceWindows(

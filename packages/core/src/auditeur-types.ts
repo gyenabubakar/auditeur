@@ -25,6 +25,7 @@ import type {
   LoopOptions,
   ReplayOptions,
   StreamRef,
+  StreamsOptions,
   StreamView,
   UpdateStreamOptions,
 } from './delivery/index.ts';
@@ -145,6 +146,11 @@ export interface AuditeurOptions<Tx> extends Resolvers {
    * (`webhook`, `s3`, `datadog`, `splunk`, `otlp`) need nothing here.
    */
   destinations?: DestinationTypes;
+  /**
+   * Where streams may send. Tenant admins choose stream URLs, so by default streams refuse
+   * localhost, private networks and cloud metadata addresses.
+   */
+  streams?: StreamsOptions;
   /**
    * Split storage, when the log must live in another database than the app's data: `database`
    * then only holds an outbox, written in the app's transaction, and `forward()` copies it to

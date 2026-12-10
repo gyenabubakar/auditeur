@@ -62,6 +62,20 @@ describe('AuditStreamsState', () => {
     expect(state.streams).toHaveLength(1);
   });
 
+  it("reads the message of SvelteKit's HttpError, which is not an Error", async () => {
+    const refused = { status: 400, body: { message: 'Log streams may not send to 127.0.0.1' } };
+    const state = new AuditStreamsState({
+      ...memorySource(),
+      create: async () => {
+        throw refused;
+      },
+    });
+
+    expect(await state.create({ destination: { type: 'webhook', config: {} } })).toBeUndefined();
+    expect(state.error?.message).toBe('Log streams may not send to 127.0.0.1');
+    expect(state.failedOn).toBe('new');
+  });
+
   it('keeps each stream test result', async () => {
     const state = new AuditStreamsState(memorySource());
 

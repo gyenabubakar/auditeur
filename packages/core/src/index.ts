@@ -51,6 +51,7 @@ export type {
   ReplayOptions,
   StorableDestination,
   StreamRef,
+  StreamsOptions,
   StreamView,
   UpdateStreamOptions,
 } from './delivery/index.ts';

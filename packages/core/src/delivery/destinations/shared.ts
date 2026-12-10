@@ -49,19 +49,27 @@ export function requireHostname(destination: string, option: string, value: unkn
 /** A destination that never answers would hold up every stream after it in the run. */
 const SEND_TIMEOUT_MS = 30_000;
 
-/** `fetch`, giving up after 30 s. */
+/**
+ * `fetch`, giving up after 30 s. Redirects are not followed: the host check only sees the first
+ * URL, and a redirect could point anywhere.
+ */
 export function defaultFetch(custom: typeof fetch | undefined): typeof fetch {
   const send = custom ?? globalThis.fetch.bind(globalThis);
 
-  return (input, init) => send(input, { signal: AbortSignal.timeout(SEND_TIMEOUT_MS), ...init });
+  return (input, init) =>
+    send(input, { signal: AbortSignal.timeout(SEND_TIMEOUT_MS), redirect: 'manual', ...init });
 }
 
 /** An error with the HTTP status and the start of the body. It never holds request data. */
 export async function failure(what: string, response: Response): Promise<Error> {
   const text = await response.text().catch(() => '');
   const body = text.slice(0, 200);
+  const redirect =
+    response.status >= 300 && response.status < 400 ? ' (redirects are not followed)' : '';
 
-  return new Error(`${what} failed with HTTP ${response.status}${body === '' ? '' : `: ${body}`}`);
+  return new Error(
+    `${what} failed with HTTP ${response.status}${redirect}${body === '' ? '' : `: ${body}`}`,
+  );
 }
 
 export async function expectOk(what: string, response: Response): Promise<void> {
