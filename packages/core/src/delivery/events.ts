@@ -1,4 +1,4 @@
-import { defineInternalEvent, sensitive } from '~/events/index.ts';
+import { defineInternalEvent } from '~/events/index.ts';
 import { ANY_METADATA } from '~/query/internal-events.ts';
 
 /**
@@ -128,7 +128,6 @@ export const AuditLogCoalesced = defineInternalEvent('audit_log.coalesced', {
   },
   standalone: true,
   metadata: ANY_METADATA,
-  privacy: { 'metadata.key': sensitive() },
 });
 
 export const DELIVERY_EVENTS = [

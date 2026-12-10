@@ -302,7 +302,10 @@ export interface Auditeur<Tx> extends AuditWriter<Tx>, AuditReader {
   health(): Promise<Health>;
   /** Checks one tenant's chain, checkpoints and, with `anchors: true`, the anchors' copies. */
   verify(options: VerifyOptions): Promise<VerifyReport>;
-  /** A range of the chain as NDJSON lines anyone can check with `verifyBundle()`. */
+  /**
+   * A range of the chain as NDJSON lines anyone can check with `verifyBundle()`. Checked by
+   * `authorize` and logged as `audit_log.exported`, like any export.
+   */
   exportBundle(options: ExportBundleOptions): AsyncIterable<string>;
   /** Every public signing key, as a JWKS document the app may publish. */
   publicKeys(): Promise<Jwks>;

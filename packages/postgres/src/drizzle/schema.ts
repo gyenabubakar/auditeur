@@ -418,7 +418,6 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
       tenantId: text('tenant_id').notNull(),
       action: text('action').notNull(),
       keyHash: text('key_hash').notNull(),
-      key: text('key').notNull(),
       windowStart: timestamptz('window_start').notNull(),
       windowEnd: timestamptz('window_end').notNull(),
       count: bigint('count', { mode: 'number' }).notNull(),

@@ -170,7 +170,6 @@ export const COLUMNS: Record<TableKey, Column[]> = {
     col('tenant_id', 'text'),
     col('action', 'text'),
     col('key_hash', 'text'),
-    col('key', 'text'),
     col('window_start', 'timestamp with time zone'),
     col('window_end', 'timestamp with time zone'),
     col('count', 'bigint'),

@@ -268,7 +268,8 @@ Postgres, the column default is `date_trunc('milliseconds', clock_timestamp())`.
 - Each read of the log writes one entry, as the reader, in the tenant read:
   - `audit_log.viewed`, for `query()`, with `metadata` `{ filter, order, count }`. One entry per
     reader, filter, order and 10 minutes: its `idempotencyKey` is made from those four.
-  - `audit_log.exported`, for `export()`, with `metadata` `{ filter, format, count, complete }`.
+  - `audit_log.exported`, for `export()` and bundle exports, with `metadata`
+    `{ filter, format, count, complete }`. A bundle has `format` `bundle` and `filter` `''`.
     It is written also when the export stops early or fails; `complete` says which.
   - `filter` is the filter as text. Each email in it is written as `email:` and the first 16
     lowercase hex characters of HMAC-SHA-256, keyed with the tenant's `index` key, over the
@@ -355,7 +356,8 @@ check without database access. Lines come in this order:
    sequence from `from` to `to`. `entry` is `{ "recordedAt", "bodyHash", "body" }`, with the
    stored body bytes in base64url, or `null` when the entry is gone.
 
-`to` is extended to the next checkpoint, so the last link is signed. Bodies stay encrypted.
+`to` is extended to the next checkpoint, so the last link is signed. Bodies are the stored bytes:
+`pii` and `sensitive` values stay encrypted, everything else is readable.
 
 A verifier recomputes every body hash and seal hash, checks every `prevHash` against the link
 before it (the first link's `prevHash` cannot be checked, and is covered by the hash it feeds

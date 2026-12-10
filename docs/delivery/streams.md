@@ -1,7 +1,9 @@
 # Log streams
 
 A stream sends a tenant's entries somewhere else as they are sealed: a SIEM, a bucket, the
-tenant's own webhook. Each tenant manages its own streams.
+tenant's own webhook. Each tenant manages its own streams: inside a context of one tenant,
+naming another tenant's `tenantId` is refused (see
+[Who may read what](../reading/querying.md#who-may-read-what)).
 
 ```ts
 import { webhook } from 'auditeur/destinations';

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { MemberRoleUpdated } from '~/_test/events.ts';
 import { createInstance } from '~/auditeur.ts';
 import { diff } from '~/diff.ts';
-import { AuditConfigError } from '~/errors.ts';
+import { AuditConfigError, AuditPermissionError } from '~/errors.ts';
 import { memoryAdapter } from '~/memory/adapter.ts';
 import { TEST_KEK } from '~/testing/index.ts';
 import type { Checkpoint } from '~/adapter.ts';
@@ -305,6 +305,37 @@ describe('bundles', () => {
     expect(report.notes).toEqual([]);
   });
 
+  it('logs a bundle export, and keeps one tenant out of another', async () => {
+    const t = setup({ signing: SIGNING });
+
+    await t.write(2);
+    await t.audit.seal();
+    await bundleText(t.audit.exportBundle({ tenantId: TENANT }));
+
+    const logged = await t.audit.query({ tenantId: TENANT, filter: 'action:audit_log.exported' });
+
+    expect(logged.entries.map((entry) => entry.metadata)).toEqual([
+      { filter: '', format: 'bundle', count: expect.any(Number), complete: true },
+    ]);
+
+    const other = { tenantId: 'tenant_other', actor: { type: 'system', name: 'test' } } as const;
+
+    await t.audit.context.run(other, async () => {
+      await expect(bundleText(t.audit.exportBundle({ tenantId: TENANT }))).rejects.toThrow(
+        AuditPermissionError,
+      );
+      await expect(t.audit.streams.list({ tenantId: TENANT })).rejects.toThrow(
+        AuditPermissionError,
+      );
+      await expect(t.audit.hold({ tenantId: TENANT, reason: 'case 1' })).rejects.toThrow(
+        AuditPermissionError,
+      );
+      await expect(t.audit.erase({ tenantId: TENANT, subjectId: 'usr_zoe' })).rejects.toThrow(
+        AuditPermissionError,
+      );
+    });
+  });
+
   it('exports the smallest range that proves one entry', async () => {
     const t = setup({ signing: SIGNING, checkpoints: { every: 3 } });
 
@@ -319,8 +350,12 @@ describe('bundles', () => {
     );
     const report = await verifyBundle(text.split(/(?<=\n)/));
 
-    expect(report).toMatchObject({ ok: true, from: 2, to: 3, covered: true });
-    expect(report.notes).toEqual([expect.stringContaining('keys inside the bundle')]);
+    expect(report).toMatchObject({ ok: false, trusted: false, from: 2, to: 3, covered: true });
+    expect(report.problems).toEqual([]);
+    expect(report.notes).toEqual([expect.stringContaining('keys inside it were used')]);
+    expect(
+      await verifyBundle(text.split(/(?<=\n)/), { publicKeys: await t.audit.publicKeys() }),
+    ).toMatchObject({ ok: true, trusted: true });
   });
 
   it('fails a bundle that was edited, signed by an unknown key, or not covered', async () => {

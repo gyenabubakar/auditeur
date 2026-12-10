@@ -35,6 +35,9 @@ describe('the filter language', () => {
   it('refuses free text, unknown keys and bad values, naming what is allowed', () => {
     expect(() => parseFilter('jane')).toThrow(/no free-text search.*actor:, actor_type:/);
     expect(() => parseFilter('who:jane')).toThrow(/Unknown filter key "who:"/);
+    expect(() => parseFilter('constructor:x')).toThrow(/Unknown filter key "constructor:"/);
+    expect(() => normalizeFilter({ constructor: 'x' } as never)).toThrow(/Unknown filter key/);
+
     expect(() => parseFilter('outcome:maybe')).toThrow(/allowed or denied/);
     expect(() => parseFilter('created:2026-02-30')).toThrow(AuditValidationError);
     expect(() => parseFilter('created:2026-03..2026-02')).toThrow(/is not before/);

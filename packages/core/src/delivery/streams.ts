@@ -1,3 +1,4 @@
+import { adminTenant } from '~/context.ts';
 import { decryptValue, encryptValue, isEncryptedValue } from '~/crypto.ts';
 import { AuditConfigError, AuditValidationError } from '~/errors.ts';
 import { formatFilter, normalizeFilter, resolveEmails } from '~/query/index.ts';
@@ -97,13 +98,7 @@ export interface StreamView {
 }
 
 function tenantOf(deps: StreamDeps, tenantId: string | undefined): string {
-  const tenant = tenantId ?? deps.context()?.tenantId ?? deps.defaultTenant;
-
-  if (tenant === undefined) {
-    throw new AuditValidationError('Pass tenantId, or call this inside a context with a tenant');
-  }
-
-  return tenant;
+  return adminTenant(deps.context(), tenantId, deps.defaultTenant);
 }
 
 function viewOf(stream: Stream): StreamView {

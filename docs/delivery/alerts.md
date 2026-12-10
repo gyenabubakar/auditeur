@@ -55,7 +55,9 @@ const LoginFailed = defineEvent('auth.login_failed', {
 When a window with more than `after` entries ends, the next run of the delivery worker
 (`deliver()` or `startDelivery()`, see [Running the workers](workers.md)) writes an
 `audit_log.coalesced` entry with the count, how many were held back, the first and last time,
-and the key. The key is encrypted in that entry, since it may hold an IP or an email. The count
+and `keyHash`, a keyed hash of the key. The key itself is never stored: it may hold an IP or an
+email, and erasing that person could not reach a copy kept outside their entries. To see whose
+entries were grouped, read the entries written in full in that window. The count
 is counted in each write's transaction, so a write that rolls back is not counted (except with
 [split storage](split-storage.md)).
 

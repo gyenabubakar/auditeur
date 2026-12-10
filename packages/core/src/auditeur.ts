@@ -50,7 +50,7 @@ import {
 } from './lifecycle/index.ts';
 import { createWriter } from './pipeline/writer.ts';
 import { INTERNAL_EVENTS, normalizeFilter } from './query/index.ts';
-import { query, readerFor } from './query/reader.ts';
+import { loggedBundle, query, readerFor } from './query/reader.ts';
 import {
   checkIntegrityOptions,
   checkKeys,
@@ -213,10 +213,7 @@ export function createInstance<Tx>(
       streams: options.streams ?? {},
       record: writes.record,
       closeCoalesceWindows: () =>
-        closeCoalesceWindows(
-          { db, keyStore, events: byAction, record: writes.record },
-          DEFAULT_SEAL_LIMIT,
-        ),
+        closeCoalesceWindows({ db, events: byAction, record: writes.record }, DEFAULT_SEAL_LIMIT),
     };
   }
 
@@ -263,7 +260,11 @@ export function createInstance<Tx>(
       return verifyChain(db, verifyOptions, { keys: ring.verifiers, anchors, policy });
     },
     async *exportBundle(bundleOptions) {
-      yield* exportBundle(db, (await keyring()).verifiers, bundleOptions);
+      const { verifiers } = await keyring();
+
+      yield* loggedBundle(readerDeps, bundleOptions.tenantId, (tenantId) =>
+        exportBundle(db, verifiers, { ...bundleOptions, tenantId }),
+      );
     },
     async evidence(evidenceOptions) {
       const run = await evidenceRun(readerDeps, options.packs ?? [], evidenceOptions);

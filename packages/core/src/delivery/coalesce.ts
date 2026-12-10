@@ -1,11 +1,9 @@
-import { decryptValue } from '~/crypto.ts';
-import type { CoalesceWindow, DatabaseAdapter, KeyStore, Recorded } from '~/adapter.ts';
+import type { CoalesceWindow, DatabaseAdapter, Recorded } from '~/adapter.ts';
 import type { AuditEvent, EventHandle } from '~/events/index.ts';
 import { AuditLogCoalesced } from './events.ts';
 
 export interface CoalesceDeps {
   db: DatabaseAdapter<unknown>;
-  keyStore(): Promise<KeyStore<unknown>>;
   /** The instance's events, by action, for each window's `after`. */
   events: ReadonlyMap<string, EventHandle>;
   record(event: AuditEvent, input: Record<string, unknown>, tenantId: string): Promise<Recorded>;
@@ -33,19 +31,6 @@ async function coalescedSummary(
   window: CoalesceWindow,
   after: number,
 ): Promise<Recorded> {
-  const keys = await (
-    await deps.keyStore()
-  ).keysFor(null, window.tenantId, {
-    subjects: [],
-    tenant: ['config'],
-    entry: false,
-  });
-  const key = await decryptValue(keys.tenant.get('config')!, JSON.parse(window.key), {
-    tenantId: window.tenantId,
-    eventId: window.keyHash,
-    path: '/coalesce',
-  });
-
   return deps.record(
     AuditLogCoalesced,
     {
@@ -59,7 +44,6 @@ async function coalescedSummary(
         windowStart: window.windowStart,
         windowEnd: window.windowEnd,
         keyHash: window.keyHash,
-        key,
       },
     },
     window.tenantId,

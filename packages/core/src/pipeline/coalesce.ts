@@ -1,5 +1,5 @@
 import { canonicalize } from '~/canonicalize.ts';
-import { encryptValue, hmacHex } from '~/crypto.ts';
+import { hmacHex } from '~/crypto.ts';
 import type { DatabaseAdapter, KeyStore } from '~/adapter.ts';
 import type { Json } from '~/canonicalize.ts';
 import type { Prepared } from './types.ts';
@@ -36,26 +36,20 @@ export async function heldBack(
       metadata: p.metadata,
     })
     .map((value) => (value === undefined ? null : value)) as unknown as Json;
-  const keyJson = canonicalize(keyValues);
   const keys = await request.store.keysFor(request.tx, p.tenantId, {
     subjects: [],
-    tenant: ['secret-hmac', 'config'],
+    tenant: ['secret-hmac'],
     entry: false,
   });
-  const keyHash = await hmacHex(keys.tenant.get('secret-hmac')!, keyJson);
+  // Only a keyed hash is kept, never the key: it can hold an email or an IP, and nothing that
+  // outlives the window could be reached by erasing that person.
+  const keyHash = await hmacHex(keys.tenant.get('secret-hmac')!, canonicalize(keyValues));
 
   const start = Math.floor(Date.now() / coalesce.windowMs) * coalesce.windowMs;
-  // The key can hold an IP or an id: the window row keeps it encrypted until the summary.
-  const sealedKey = await encryptValue(keys.tenant.get('config')!, keyValues, {
-    tenantId: p.tenantId,
-    eventId: keyHash,
-    path: '/coalesce',
-  });
   const count = await db.coalesce(request.tx, {
     tenantId: p.tenantId,
     action: p.event.action,
     keyHash,
-    key: JSON.stringify(sealedKey),
     windowStart: new Date(start).toISOString(),
     windowEnd: new Date(start + coalesce.windowMs).toISOString(),
   });

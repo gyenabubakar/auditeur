@@ -261,7 +261,6 @@ create table {{coalesce}} (
   tenant_id    text        not null,
   action       text        not null,
   key_hash     text        not null,
-  key          text        not null,
   window_start timestamptz not null,
   window_end   timestamptz not null,
   count        bigint      not null,

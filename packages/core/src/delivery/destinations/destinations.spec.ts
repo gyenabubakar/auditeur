@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { batchOf as batch, viewEntry as entry } from '~/_test/batch.ts';
 import { AuditConfigError } from '~/errors.ts';
+import { s3Anchor } from '~/integrity/anchors/s3.ts';
 import type { StorableDestination } from '~/delivery/types.ts';
 import type { AuditEntryView } from '~/query/view.ts';
 import { datadog } from './datadog.ts';
@@ -9,6 +10,8 @@ import { destinationFromSpec } from './registry.ts';
 import { s3 } from './s3.ts';
 import { splunk } from './splunk.ts';
 import { verifyWebhookSignature, webhook } from './webhook.ts';
+
+const S3_KEYS = { accessKeyId: 'a', secretAccessKey: 's' };
 
 interface Call {
   url: string;
@@ -133,11 +136,25 @@ describe('webhook', () => {
   it('refuses a url that is not http or https, or that holds a user', () => {
     expect(() => webhook({ url: 'file:///etc/passwd', secret })).toThrow(/http or https/);
     expect(() => webhook({ url: 'https://a:b@x.example.com', secret })).toThrow(/user/);
-    expect(() =>
-      s3({ bucket: 'b', region: 'r', accessKeyId: 'a', secretAccessKey: 's', endpoint: 'ftp://x' }),
-    ).toThrow(/http or https/);
+    expect(() => s3({ ...S3_KEYS, bucket: 'logs', region: 'auto', endpoint: 'ftp://x' })).toThrow(
+      /http or https/,
+    );
     expect(() => datadog({ apiKey: 'k', site: 'x@evil.example/' })).toThrow(/host name/);
     expect(() => datadog({ apiKey: 'k', site: 'datadoghq.eu' })).not.toThrow();
+  });
+
+  it('refuses an S3 bucket, region or prefix that would send elsewhere', () => {
+    const place = { ...S3_KEYS, bucket: 'logs', region: 'eu-west-1' };
+
+    expect(() => s3({ ...place, bucket: 'evil.example#' })).toThrow(/bucket/);
+    expect(() => s3({ ...place, region: 'x.evil.example/' })).toThrow(/region/);
+    expect(() => s3({ ...place, prefix: '../x/' })).toThrow(/prefix/);
+    expect(() => s3({ ...place, prefix: '/x/' })).toThrow(/prefix/);
+    expect(() => s3({ ...place, prefix: 'audit/2026/' })).not.toThrow();
+
+    expect(() =>
+      s3Anchor({ ...place, bucket: 'evil.example#', fetch: async () => new Response() }),
+    ).toThrow(/bucket/);
   });
 
   it('only takes Datadog sites, since another host could resolve to a private address', () => {
@@ -390,7 +407,7 @@ describe('destinationFromSpec', () => {
     const { calls, fetch } = recorder(200, JSON.stringify({ code: 0 }));
     const built: StorableDestination[] = [
       webhook({ url: 'https://h.example.com/in', secret, fetch }),
-      s3({ bucket: 'b', region: 'r', accessKeyId: 'a', secretAccessKey: 's', lockDays: 5, fetch }),
+      s3({ ...S3_KEYS, bucket: 'logs', region: 'eu-west-1', lockDays: 5, fetch }),
       datadog({ apiKey: 'k', tags: ['a:b'], fetch }),
       splunk({ url: 'https://s.example.com', token: 't', fetch }),
       otlp({ url: 'http://c:4318/v1/logs', serviceName: 'x', fetch }),

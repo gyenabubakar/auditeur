@@ -150,7 +150,6 @@
       ["tenant_id", "text", true],
       ["action", "text", true],
       ["key_hash", "text", true],
-      ["key", "text", true],
       ["window_start", "timestamp with time zone", true],
       ["window_end", "timestamp with time zone", true],
       ["count", "bigint", true],

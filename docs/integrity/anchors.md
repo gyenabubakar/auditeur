@@ -79,6 +79,11 @@ The receiver's side of the contract:
 Without `read`, `verify({ anchors: true })` says it could not check this anchor. It never counts
 it as a pass.
 
+With `read`, `verify()` asks only about the checkpoints the database still has, so a webhook
+anchor catches a changed checkpoint but not a deleted one: someone who deletes the newest
+entries and checkpoints, or restores an old backup, is not caught. S3, R2 and file anchors list
+their copies and are.
+
 ## File
 
 ```ts

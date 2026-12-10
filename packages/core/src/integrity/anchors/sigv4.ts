@@ -1,4 +1,5 @@
 import { AwsV4Signer } from 'aws4fetch';
+import { AuditConfigError } from '~/errors.ts';
 import { sha256Hex } from '~/seal-hash.ts';
 
 export interface S3Credentials {
@@ -45,6 +46,34 @@ export async function signS3Request(
   const signed = await signer.sign();
 
   return Object.fromEntries(signed.headers);
+}
+
+interface S3Place {
+  bucket: string;
+  region: string;
+  prefix: string;
+}
+
+/**
+ * Refuses a bucket, region or prefix that would change where a request goes: the bucket and
+ * region are part of the host name, so `evil.example#` would send it to another host, and a
+ * `..` in the prefix would write outside it.
+ */
+export function checkS3Place(owner: string, place: S3Place): void {
+  if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(place.bucket)) {
+    throw new AuditConfigError(`${owner}: \`bucket\` is not a valid S3 bucket name`);
+  }
+
+  if (!/^[a-z0-9-]+$/.test(place.region)) {
+    throw new AuditConfigError(`${owner}: \`region\` is not a valid region, such as eu-west-1`);
+  }
+
+  if (
+    place.prefix.startsWith('/') ||
+    place.prefix.split('/').some((part) => /^\.\.?$/.test(part))
+  ) {
+    throw new AuditConfigError(`${owner}: \`prefix\` must not start with / or hold . or ..`);
+  }
 }
 
 /** Encodes one path segment or query value as S3 wants: RFC 3986, nothing else left as is. */

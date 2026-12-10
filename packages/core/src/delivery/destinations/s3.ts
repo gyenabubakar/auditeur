@@ -1,5 +1,5 @@
 import { toBase64, utf8 } from '~/encoding.ts';
-import { s3Encode, signS3Request } from '~/integrity/anchors/sigv4.ts';
+import { checkS3Place, s3Encode, signS3Request } from '~/integrity/anchors/sigv4.ts';
 import type { StorableDestination } from '~/delivery/types.ts';
 import { defaultFetch, expectOk, pick, requireText, requireUrl, storable } from './shared.ts';
 
@@ -36,6 +36,8 @@ export function s3(options: S3Options): StorableDestination {
   const accessKeyId = requireText('s3', 'accessKeyId', options.accessKeyId);
   const secretAccessKey = requireText('s3', 'secretAccessKey', options.secretAccessKey);
   const prefix = options.prefix ?? 'auditeur/';
+
+  checkS3Place('s3', { bucket, region, prefix });
 
   if (options.endpoint !== undefined) requireUrl('s3', 'endpoint', options.endpoint);
 

@@ -1,3 +1,4 @@
+import { adminTenant } from '~/context.ts';
 import { isEncryptedValue } from '~/crypto.ts';
 import { AuditConfigError, AuditValidationError } from '~/errors.ts';
 import { certificateSignatureValid, signPurge } from '~/integrity/records.ts';
@@ -160,13 +161,7 @@ const CLEANUP_BATCH = 10_000;
 const SUBJECT_PAGE = 500;
 
 function tenantOf(deps: LifecycleDeps, tenantId: string | undefined): string {
-  const tenant = tenantId ?? deps.context()?.tenantId ?? deps.read.defaultTenant;
-
-  if (tenant === undefined) {
-    throw new AuditValidationError('Pass tenantId, or call this inside a context with a tenant');
-  }
-
-  return tenant;
+  return adminTenant(deps.context(), tenantId, deps.read.defaultTenant);
 }
 
 /** Who did it, as one line of text for a hold's `placedBy` and `releasedBy`. */

@@ -60,9 +60,14 @@ for await (const line of audit.exportBundle({ tenantId: 'acme', from: 1, to: 500
 }
 ```
 
-A bundle is NDJSON: the entries (still encrypted), their seals, the checkpoints that cover them,
-and the public keys that signed those. The range is extended to the next checkpoint, so its end is
+A bundle is NDJSON: the entries as stored, their seals, the checkpoints that cover them, and the
+public keys that signed those. The range is extended to the next checkpoint, so its end is
 signed. `exportBundle({ tenantId, eventId })` exports the smallest range that proves one entry.
+
+Only `pii()` and `sensitive()` values stay encrypted in a bundle: the rest of each entry is
+readable. So an export is a read of the log: `authorize` is asked with operation `export`, a
+context of another tenant is refused, and it is logged as `audit_log.exported` with format
+`bundle`.
 
 An auditor checks it with no database and no trust in you:
 
@@ -73,5 +78,7 @@ npx auditeur verify --bundle acme.ndjson --keys audit-keys.json
 Or in code, on any runtime: `import { verifyBundle } from 'auditeur/verify'`. The format is in
 the spec (`spec/entry-v1.md`, section 10), so anyone can write their own verifier.
 
-Pass the keys you got from the publisher (`--keys`). Without them, the verifier uses the keys in
-the bundle, which only shows the bundle agrees with itself, and says so.
+Pass the keys you got from the publisher (`--keys`, or `publicKeys` in code). Without them, the
+verifier still checks every hash and link with the keys in the bundle, but anyone can make a
+bundle that agrees with its own keys: the report has `trusted: false` and `ok: false`, and the
+command exits with 1.

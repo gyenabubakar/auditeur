@@ -87,6 +87,11 @@ describe('the auditeur command', () => {
 
     expect(await runCli(['verify', '--bundle', 'b.ndjson', '--keys', 'keys.json'], wrong)).toBe(1);
     expect(wrong.stdout()).toContain('Bundle: NOT ok');
+
+    const keyless = io(files);
+
+    expect(await runCli(['verify', '--bundle', 'b.ndjson'], keyless)).toBe(1);
+    expect(keyless.stdout()).toContain('No public keys were given');
   });
 
   it('parses the database commands, and runs them through @auditeur/postgres', async () => {

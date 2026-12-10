@@ -211,7 +211,6 @@ export async function coalesce(ctx: Ctx, hit: CoalesceHit): Promise<number> {
     hit.tenantId,
     hit.action,
     hit.keyHash,
-    hit.key,
     hit.windowStart,
     hit.windowEnd,
   ]);
@@ -232,7 +231,6 @@ export async function closedWindows(
     tenantId: row.tenant_id!,
     action: row.action!,
     keyHash: row.key_hash!,
-    key: row.key!,
     windowStart: row.window_start!,
     windowEnd: row.window_end!,
     count: Number(row.count),

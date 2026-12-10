@@ -568,11 +568,6 @@ export interface CoalesceHit {
   action: string;
   /** HMAC of the key, under the tenant's `secret-hmac` key, as hex. */
   keyHash: string;
-  /**
-   * The key values for the summary entry, encrypted with the tenant's `config` key, as JSON
-   * text. Kept only until the window closes.
-   */
-  key: string;
   windowStart: string;
   windowEnd: string;
 }

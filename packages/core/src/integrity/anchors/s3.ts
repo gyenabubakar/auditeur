@@ -2,7 +2,7 @@ import { toBase64, utf8 } from '~/encoding.ts';
 import { parseCheckpoint } from '~/integrity/checkpoint.ts';
 import type { Checkpoint } from '~/adapter.ts';
 import type { Anchor } from '~/integrity/anchor.ts';
-import { s3Encode, signS3Request } from './sigv4.ts';
+import { checkS3Place, s3Encode, signS3Request } from './sigv4.ts';
 import type { S3Credentials, SignedRequest } from './sigv4.ts';
 
 export interface S3AnchorOptions extends S3Credentials {
@@ -42,6 +42,8 @@ const DAY_MS = 24 * 60 * 60_000;
 export function s3Anchor(options: S3AnchorOptions): Anchor {
   const prefix = options.prefix ?? 'auditeur/';
   const retainDays = options.retainDays ?? 2555;
+
+  checkS3Place('s3Anchor', { bucket: options.bucket, region: options.region, prefix });
   const send = options.fetch ?? globalThis.fetch.bind(globalThis);
 
   function url(key: string | null, query: Record<string, string> = {}): URL {

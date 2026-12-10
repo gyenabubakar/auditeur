@@ -16,14 +16,22 @@ import type { VerifyProblem } from './walk.ts';
 export interface VerifyBundleOptions {
   /**
    * The public keys you trust, such as the publisher's JWKS. Without them, the keys inside the
-   * bundle are used, which only proves the bundle is consistent with itself.
+   * bundle are used, which only proves the bundle is consistent with itself, and `ok` is false.
    */
   publicKeys?: Jwks | Record<string, string | JsonWebKey>;
 }
 
 export interface BundleReport {
-  /** No problem was found, and a signed checkpoint covers the whole range. */
+  /**
+   * No problem was found, a signed checkpoint covers the whole range, and the signatures were
+   * checked with keys you gave.
+   */
   ok: boolean;
+  /**
+   * The signatures were checked with the `publicKeys` you gave. `false` when only the keys
+   * inside the bundle were used: anyone can make a bundle that agrees with its own keys.
+   */
+  trusted: boolean;
   tenantId: string | null;
   from: number | null;
   to: number | null;
@@ -155,7 +163,7 @@ export async function verifyBundle(
   if (keys === null) {
     keys = run.bundled;
     run.notes.push(
-      "No public keys were given: the keys inside the bundle were used. Compare them with the publisher's published keys.",
+      "No public keys were given, so the bundle is not ok: the keys inside it were used, and anyone can make a bundle that agrees with its own keys. Check again with the publisher's published keys.",
     );
   }
 
@@ -267,8 +275,11 @@ function toLink(header: Header, line: LinkLine): ChainLink | null {
 }
 
 function report(run: BundleRun, covered: boolean): BundleReport {
+  const trusted = run.trusted !== null;
+
   return {
-    ok: run.problems.list.length === 0 && covered,
+    ok: run.problems.list.length === 0 && covered && trusted,
+    trusted,
     tenantId: run.header?.tenantId ?? null,
     from: run.header?.from ?? null,
     to: run.header?.to ?? null,

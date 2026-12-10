@@ -106,12 +106,17 @@ values are masked. Your own routes still decide who can reach them.
 - A reader in tenant A's context cannot read tenant B, unless `authorize` returns
   `crossTenant: true`.
 - A refused read throws `AuditPermissionError`.
+- Calls that change or manage a tenant (`streams.*`, `hold()`, `release()`, `erase()`,
+  `redact()`, `purge()` and the like) do not ask `authorize`: your routes decide who may make
+  them. But inside a context of tenant A, a `tenantId` of tenant B is refused with
+  `AuditPermissionError`, even with `crossTenant`. Code that works on every tenant, such as a
+  job, runs outside a context.
 
 ## Every read is logged
 
 `query()` writes an `audit_log.viewed` entry with the filter and the number of entries returned:
-one per reader and filter every 10 minutes, so paging does not flood the log. `export()` writes
-`audit_log.exported`, and `evidence()` and `evidenceExport()` write `audit_log.evidence_generated`. These are normal entries: `action:audit_log.*` finds them.
+one per reader and filter every 10 minutes, so paging does not flood the log. `export()` and
+`exportBundle()` write `audit_log.exported` (a bundle with format `bundle`), and `evidence()` and `evidenceExport()` write `audit_log.evidence_generated`. These are normal entries: `action:audit_log.*` finds them.
 
 ## Speed
 

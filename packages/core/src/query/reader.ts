@@ -121,6 +121,38 @@ async function* exportPrepared(
   }
 }
 
+/**
+ * A bundle holds entry bodies, so it is checked and logged like any other export: `authorize`
+ * runs first, and a context of one tenant cannot export another without `crossTenant`.
+ */
+export async function* loggedBundle(
+  deps: ReaderDeps,
+  tenantId: string,
+  lines: (tenantId: string) => AsyncGenerator<string>,
+): AsyncGenerator<string> {
+  const read = await prepareRead(
+    deps.read,
+    { tenantId, reader: currentStore()?.context },
+    'export',
+  );
+  let count = 0;
+  let complete = false;
+
+  try {
+    for await (const line of lines(read.tenantId)) {
+      count += 1;
+      yield line;
+    }
+
+    complete = true;
+  } finally {
+    await recordRead(deps, read, {
+      event: AuditLogExported,
+      metadata: { filter: '', format: 'bundle', count, complete },
+    });
+  }
+}
+
 /** Writes an `audit_log.*` entry as the reader, in the tenant read. */
 export async function recordRead(
   deps: ReaderDeps,

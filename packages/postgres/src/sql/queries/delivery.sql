@@ -119,9 +119,9 @@ set cursor = excluded.cursor, last_fired_at = excluded.last_fired_at
 
 -- name: coalesce
 -- Counts one more entry in its window and returns the count after it.
--- $1: tenant, $2: action, $3: key hash, $4: key, $5: window start, $6: window end.
-insert into {{coalesce}} (tenant_id, action, key_hash, key, window_start, window_end, count, first_at, last_at)
-values ($1, $2, $3, $4, $5::timestamptz, $6::timestamptz, 1,
+-- $1: tenant, $2: action, $3: key hash, $4: window start, $5: window end.
+insert into {{coalesce}} (tenant_id, action, key_hash, window_start, window_end, count, first_at, last_at)
+values ($1, $2, $3, $4::timestamptz, $5::timestamptz, 1,
   date_trunc('milliseconds', clock_timestamp()), date_trunc('milliseconds', clock_timestamp()))
 on conflict (tenant_id, action, key_hash, window_start) do update
 set count = {{coalesce}}.count + 1, last_at = excluded.last_at
@@ -129,7 +129,7 @@ returning count::text as count
 
 -- name: closed_windows
 -- $1: before, $2: limit.
-select tenant_id, action, key_hash, key,
+select tenant_id, action, key_hash,
   to_char(window_start at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as window_start,
   to_char(window_end at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as window_end,
   count::text as count,

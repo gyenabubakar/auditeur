@@ -45,7 +45,8 @@ const PAGE = 1000;
 
 /**
  * A tenant's entries, seals, the checkpoints that cover them and the keys that signed those,
- * as NDJSON lines. Bodies stay encrypted. Anyone can check it with `verifyBundle()`.
+ * as NDJSON lines. Bodies are as stored: only `pii` and `sensitive` values are encrypted.
+ * Anyone can check it with `verifyBundle()`.
  */
 export async function* exportBundle(
   db: DatabaseAdapter<unknown>,

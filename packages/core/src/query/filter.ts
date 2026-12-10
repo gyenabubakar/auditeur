@@ -104,7 +104,7 @@ export function parseFilter(text: string): FilterAst {
     const key = token.slice(0, colon);
     const value = unquote(token.slice(colon + 1));
 
-    if (!(key in KEYS)) {
+    if (!Object.hasOwn(KEYS, key)) {
       throw new AuditFilterError(`Unknown filter key "${key}:". Use one of ${VALID_KEYS}`, {
         code: 'unknownKey',
         key,
@@ -134,7 +134,7 @@ export function normalizeFilter(input: FilterInput | FilterAst | string): Filter
   for (const [key, given] of Object.entries(input)) {
     if (given === undefined) continue;
 
-    if (!(key in STRING_KEY_OF)) {
+    if (!Object.hasOwn(STRING_KEY_OF, key)) {
       throw new AuditValidationError(`Unknown filter key "${key}"`);
     }
 

@@ -363,6 +363,9 @@ export function describeDelivery<Tx>(
       for (const summary of metadata) {
         expect(summary).toMatchObject({ action: 'conformance.login_failed', written: 3 });
         expect(summary.count).toBe(summary.written! + summary.heldBack!);
+        // The key can hold an IP or an email, and erasing that person could not reach it here.
+        expect(summary).not.toHaveProperty('key');
+        expect(summary).toHaveProperty('keyHash');
       }
     }));
 }
