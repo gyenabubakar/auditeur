@@ -94,11 +94,62 @@ be replayed later.
 
 ## When tenants set the destination
 
-Destination URLs must be `http` or `https`, with no user or password in them. Auditeur does not
-check where a URL points. If your customers can create streams, check the host before you pass
-it on: refuse private and internal addresses (such as `10.0.0.0/8` or `169.254.169.254`), or
-your server will send requests inside your own network. A failed send keeps the start of the
-response in `lastError`, which `streams.list()` shows.
+A tenant admin who picks a stream's URL could point it inside your network, such as at
+`http://127.0.0.1:6379` or the cloud metadata address `169.254.169.254`. Your server would then
+send requests there, and "Send a test" would say whether they worked. So by default streams
+refuse:
+
+- `localhost`, `*.localhost`, `*.local`, `*.internal`, `*.home.arpa`, and names with no dot,
+  such as `redis`;
+- loopback, private, link-local, shared (`100.64.0.0/10`), multicast and reserved IPv4
+  addresses, in any form the URL parser takes (`2130706433` and `0x7f.1` are `127.0.0.1`);
+- the IPv6 versions of these: `::1`, `fc00::/7`, `fe80::/10`, and IPv4 inside IPv6
+  (`::ffff:127.0.0.1`, NAT64, 6to4).
+
+The check runs when a stream is created or changed (`streams.create()` and `streams.update()`
+throw `AuditValidationError`), and again before each send, so a stream saved under other rules
+is refused too: `streams.test()` answers `{ ok: false, error }` and the worker records the error
+in `lastError`. Redirects are never followed, since one could point anywhere: a `3xx` answer is a
+failed send. Datadog's `site` must be a Datadog domain (`datadoghq.com`, `datadoghq.eu`,
+`ddog-gov.com`, or a subdomain of one).
+
+The check only reads the URL. It does not resolve DNS, which core cannot do on every runtime, so
+a public name that resolves to a private address (such as `localtest.me`) passes it. Close that
+gap with `checkUrl`, which runs after the built-in check, on save and before each send:
+
+```ts
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+
+const audit = auditeur({
+  /* … */
+  streams: {
+    async checkUrl(url) {
+      const host = url.hostname.replace(/^\[|\]$/g, '');
+      const addresses = isIP(host)
+        ? [host]
+        : (await lookup(host, { all: true })).map((a) => a.address);
+
+      return addresses.every((address) => !isPrivateAddress(address)); // your own check
+    },
+  },
+});
+```
+
+A name can still resolve to a new address between the check and the send (DNS rebinding). For
+full safety, also send stream traffic through an egress proxy that checks the address it
+connects to, such as [Smokescreen](https://github.com/stripe/smokescreen), or from a network
+that cannot reach internal services.
+
+If your streams really must reach private hosts, such as a collector in the same VPC, and only
+people you trust set the URLs, turn the built-in check off:
+
+```ts
+const audit = auditeur({ /* … */ streams: { allowPrivateHosts: true } });
+```
+
+Destinations of your own (below) are not checked: they are your code. A failed send keeps the
+start of the response in `lastError`, which `streams.list()` shows.
 
 ## Destinations of your own
 

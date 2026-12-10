@@ -4,6 +4,7 @@ export { closeCoalesceWindows } from './coalesce.ts';
 export { DELIVERY_EVENTS } from './events.ts';
 export { forward } from './forward.ts';
 export type { ForwardOptions, ForwardRun } from './forward.ts';
+export type { StreamsOptions } from './hosts.ts';
 export { startLoop } from './loop.ts';
 export type { LoopOptions } from './loop.ts';
 export {

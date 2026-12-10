@@ -8,13 +8,15 @@ import type { AuditContext, AuditEvent } from '~/events/index.ts';
 import type { FilterAst, FilterInput } from '~/query/index.ts';
 import type { AuditEntryView } from '~/query/view.ts';
 import type { StreamTestResult } from '~/source.ts';
-import { destinationFromSpec } from './destinations/registry.ts';
+import { destinationFromSpec, destinationUrls } from './destinations/registry.ts';
 import {
   AuditLogStreamCreated,
   AuditLogStreamDeleted,
   AuditLogStreamTested,
   AuditLogStreamUpdated,
 } from './events.ts';
+import { checkedFetch, checkStreamUrl } from './hosts.ts';
+import type { StreamsOptions } from './hosts.ts';
 import type { DeliveryBatch, Destination, DestinationSpec, StorableDestination } from './types.ts';
 
 export interface StreamDeps {
@@ -26,6 +28,7 @@ export interface StreamDeps {
   /** Writes an entry on its own, for an action that changes nothing in the database. */
   log(event: AuditEvent, input: Record<string, unknown>, tenantId: string): Promise<void>;
   destinations: DestinationTypes;
+  streams: StreamsOptions;
 }
 
 export interface CreateStreamOptions {
@@ -136,11 +139,21 @@ export type DestinationTypes = Readonly<
   Record<string, (config: Record<string, unknown>) => Destination>
 >;
 
-/** Builds the stream's destination again from its encrypted settings. */
+/** Refuses a built-in destination whose URL is local or private, unless the app allows it. */
+async function checkHosts(deps: StreamDeps, spec: DestinationSpec): Promise<void> {
+  if (Object.hasOwn(deps.destinations, spec.type)) return;
+
+  for (const url of destinationUrls(spec)) await checkStreamUrl(deps.streams, new URL(url));
+}
+
+/**
+ * Builds the stream's destination again from its encrypted settings. A built-in one checks
+ * each URL as it sends, so a stream saved before the rules changed is checked too.
+ */
 export async function destinationOf(
   keyStore: KeyStore<unknown>,
   stream: Stream,
-  types: DestinationTypes,
+  rules: Pick<StreamDeps, 'destinations' | 'streams'>,
 ): Promise<Destination> {
   const envelope = JSON.parse(stream.config) as Json;
 
@@ -161,9 +174,11 @@ export async function destinationOf(
   });
 
   const { type, config } = spec as unknown as DestinationSpec;
-  const own = Object.hasOwn(types, type) ? types[type] : undefined;
+  const own = Object.hasOwn(rules.destinations, type) ? rules.destinations[type] : undefined;
 
-  return own === undefined ? destinationFromSpec({ type, config }) : own(config);
+  if (own !== undefined) return own(config);
+
+  return destinationFromSpec({ type, config: { ...config, fetch: checkedFetch(rules.streams) } });
 }
 
 async function resolvedFilter(
@@ -201,6 +216,9 @@ export async function createStream(
   const tenantId = tenantOf(deps, options.tenantId);
   const streamId = options.streamId ?? `stream_${ulid()}`;
   const { spec } = options.destination;
+
+  await checkHosts(deps, spec);
+
   const filter =
     options.filter === undefined ? null : await resolvedFilter(deps, tenantId, options.filter);
   const pii = checkPii(options.pii ?? 'mask');
@@ -257,6 +275,7 @@ export async function updateStream(
   if (options.destination !== undefined) {
     const { spec } = options.destination;
 
+    await checkHosts(deps, spec);
     update.destinationType = spec.type;
     update.config = await sealConfig(deps, { tenantId, streamId: options.streamId }, spec);
     metadata.destinationType = spec.type;
@@ -329,7 +348,7 @@ export async function testStream(deps: StreamDeps, ref: StreamRef): Promise<Stre
   let result: StreamTestResult;
 
   try {
-    const destination = await destinationOf(await deps.keyStore(), stream, deps.destinations);
+    const destination = await destinationOf(await deps.keyStore(), stream, deps);
 
     await destination.send(sampleBatch(stream, await deps.db.now()));
     result = { ok: true };

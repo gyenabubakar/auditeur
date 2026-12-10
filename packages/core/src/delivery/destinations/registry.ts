@@ -33,3 +33,24 @@ export function destinationFromSpec(spec: DestinationSpec): StorableDestination 
       throw new AuditConfigError(`Unknown destination type "${spec.type}"`);
   }
 }
+
+/** The URLs a built-in destination sends to, so a stream's settings can be checked on save. */
+export function destinationUrls(spec: DestinationSpec): string[] {
+  const { config } = spec;
+
+  switch (spec.type) {
+    case 'webhook':
+    case 'splunk':
+    case 'otlp':
+      return [String(config.url)];
+
+    case 's3':
+      return config.endpoint === undefined ? [] : [String(config.endpoint)];
+
+    case 'datadog':
+      return [`https://http-intake.logs.${String(config.site ?? 'datadoghq.com')}`];
+
+    default:
+      return [];
+  }
+}

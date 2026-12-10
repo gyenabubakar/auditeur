@@ -7,6 +7,7 @@ import { throttleMs } from './alerts.ts';
 import { AuditLogStreamFailing } from './events.ts';
 import { destinationOf } from './streams.ts';
 import type { AlertRule } from './alerts.ts';
+import type { StreamsOptions } from './hosts.ts';
 import type { DestinationTypes } from './streams.ts';
 
 export interface DeliverOptions {
@@ -33,6 +34,7 @@ export interface DeliveryDeps {
   read: ReadDeps;
   alerts: readonly AlertRule[];
   destinations: DestinationTypes;
+  streams: StreamsOptions;
   record(event: AuditEvent, input: Record<string, unknown>, tenantId: string): Promise<Recorded>;
   /** Writes the summary entry of each ended coalescing window. */
   closeCoalesceWindows(): Promise<void>;
@@ -159,7 +161,7 @@ async function deliverStream(run: Run, stream: Stream): Promise<void> {
   const last = page.rows.at(-1)!.seal!.sequence;
 
   try {
-    const destination = await destinationOf(run.keyStore, stream, run.deps.destinations);
+    const destination = await destinationOf(run.keyStore, stream, run.deps);
     const entries = await viewsOf(run, page.rows, readOf(stream.tenantId, stream.pii));
     const [checkpoint] = await run.deps.db.checkpoints(stream.tenantId, {
       fromSequence: last,

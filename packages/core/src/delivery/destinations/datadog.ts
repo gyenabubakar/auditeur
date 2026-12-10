@@ -1,4 +1,5 @@
 import { utf8 } from '~/encoding.ts';
+import { AuditConfigError } from '~/errors.ts';
 import type { StorableDestination } from '~/delivery/types.ts';
 import { defaultFetch, expectOk, pick, requireHostname, requireText, storable } from './shared.ts';
 
@@ -16,6 +17,9 @@ export interface DatadogOptions {
   fetch?: typeof fetch;
 }
 
+/** Datadog's own domains: any other host could be one that resolves to a private address. */
+const DATADOG_SITE = /(^|\.)(datadoghq\.com|datadoghq\.eu|ddog-gov\.com)$/i;
+
 /** Datadog's limits for one logs request. */
 const MAX_ITEMS = 1000;
 const MAX_BYTES = 5_000_000;
@@ -24,6 +28,11 @@ const MAX_BYTES = 5_000_000;
 export function datadog(options: DatadogOptions): StorableDestination {
   const apiKey = requireText('datadog', 'apiKey', options.apiKey);
   const site = requireHostname('datadog', 'site', options.site ?? 'datadoghq.com');
+
+  if (!DATADOG_SITE.test(site)) {
+    throw new AuditConfigError('datadog: `site` must be a Datadog site, such as datadoghq.eu');
+  }
+
   const service = options.service ?? 'auditeur';
   const source = options.source ?? 'auditeur';
   const send = defaultFetch(options.fetch);

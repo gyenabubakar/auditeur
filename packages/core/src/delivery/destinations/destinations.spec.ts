@@ -139,6 +139,33 @@ describe('webhook', () => {
     expect(() => datadog({ apiKey: 'k', site: 'x@evil.example/' })).toThrow(/host name/);
     expect(() => datadog({ apiKey: 'k', site: 'datadoghq.eu' })).not.toThrow();
   });
+
+  it('only takes Datadog sites, since another host could resolve to a private address', () => {
+    expect(() => datadog({ apiKey: 'k', site: 'localtest.me' })).toThrow(/Datadog site/);
+    expect(() => datadog({ apiKey: 'k', site: 'evildatadoghq.com' })).toThrow(/Datadog site/);
+
+    for (const site of ['us5.datadoghq.com', 'ap1.datadoghq.com', 'ddog-gov.com']) {
+      expect(() => datadog({ apiKey: 'k', site })).not.toThrow();
+    }
+  });
+
+  it('does not follow redirects, and says so', async () => {
+    let redirect: RequestRedirect | undefined;
+    const sent = webhook({
+      url: 'https://hooks.example.com/in',
+      secret,
+      fetch: async (_input, init) => {
+        redirect = init?.redirect;
+
+        return new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/' } });
+      },
+    }).send(batch());
+
+    await expect(sent).rejects.toThrow(
+      'Webhook delivery failed with HTTP 302 (redirects are not followed)',
+    );
+    expect(redirect).toBe('manual');
+  });
 });
 
 describe('s3', () => {

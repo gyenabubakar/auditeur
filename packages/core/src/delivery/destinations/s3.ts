@@ -10,7 +10,10 @@ export interface S3Options {
   secretAccessKey: string;
   /** For temporary credentials. */
   sessionToken?: string;
-  /** For S3-compatible stores, such as `http://localhost:9000`: requests use path-style URLs. */
+  /**
+   * For S3-compatible stores: requests use path-style URLs. A local one, such as
+   * `http://localhost:9000`, needs `streams: { allowPrivateHosts: true }` on the instance.
+   */
   endpoint?: string;
   /** Prepended to every object key. Defaults to `auditeur/`. */
   prefix?: string;
