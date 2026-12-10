@@ -15,8 +15,11 @@ export interface AuditLogView {
 /** A field a `Column` can show. */
 export type Field = keyof ColumnText;
 
+/** A column: a built-in field, or one of the app's own with a header and a cell. */
 export interface ColumnSpec {
-  readonly field: Field;
+  readonly field: Field | undefined;
+  readonly header: string | undefined;
+  readonly width: string | undefined;
   readonly cell: Snippet<[AuditEntryDTO]> | undefined;
 }
 

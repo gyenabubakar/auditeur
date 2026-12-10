@@ -1,6 +1,7 @@
 <script module lang="ts">
   import { de, fr } from '@auditeur/svelte/translations';
   import { defineMeta } from '@storybook/svelte-vite';
+  import AllColumnsPage from '$lib/_test/all-columns-page.svelte';
   import AuditLogPage from '$lib/_test/audit-log-page.svelte';
   import { fixtureSource, longSource, pagedSource, stateSources } from '$lib/_test/fixture-source.js';
   import { userLabel } from './format.js';
@@ -38,6 +39,12 @@
 <Story name="Page in French">
   {#await fixtureSource() then source}
     <AuditLogPage {source} locale="fr" translation={fr} />
+  {/await}
+</Story>
+
+<Story name="Every column, and one of your own">
+  {#await fixtureSource() then source}
+    <AllColumnsPage {source} />
   {/await}
 </Story>
 

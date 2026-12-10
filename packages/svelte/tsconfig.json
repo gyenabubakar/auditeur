@@ -4,7 +4,10 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["svelte", "@sveltejs/kit"],
     "declaration": false,
-    "declarationMap": false
+    "declarationMap": false,
+    "paths": {
+      "~/*": ["./src/*"]
+    }
   },
   "include": ["src", "*.ts"]
 }

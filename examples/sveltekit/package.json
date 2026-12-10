@@ -21,7 +21,6 @@
   "dependencies": {
     "@auditeur/postgres": "workspace:*",
     "@auditeur/svelte": "workspace:*",
-    "@tanstack/virtual-core": "^3.19.18",
     "auditeur": "workspace:*",
     "better-auth": "^1.7.30",
     "drizzle-orm": "1.0.0-rc.6"

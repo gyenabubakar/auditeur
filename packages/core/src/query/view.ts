@@ -65,6 +65,11 @@ export interface AuditEntryView<C = Changes | null, M = JsonObject> extends Omit
   origin: OriginView | null;
   changes: C;
   metadata: M;
-  /** In the locale asked for, else English, else a plain sentence built from the entry. */
+  /** In the locale asked for (or its language), else English, else a plain sentence. */
   description: Description;
+  /**
+   * The event's short name, such as `Role changed`: in the locale asked for, else English, else
+   * made from the action (`member.role_updated` reads `Member role updated`).
+   */
+  label: string;
 }

@@ -33,6 +33,7 @@ export function viewEntry(
       sealedAt: '2026-03-01T10:20:32.000Z',
     },
     description: [{ kind: 'text', text: 'Ada updated an invoice' }],
+    label: 'Invoice updated',
   };
 }
 

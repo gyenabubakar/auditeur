@@ -196,6 +196,37 @@ html {
 }
 ```
 
+### Columns
+
+Each `Column` is one column, in the order given. The fields:
+
+| `field`        | Shows                                                    |
+| -------------- | -------------------------------------------------------- |
+| `occurredAt`   | When it happened                                         |
+| `recordedAt`   | When the log recorded it                                 |
+| `actor`        | Who did it: a person, an API key, an agent or the system |
+| `action`       | The event's short name, such as "Role changed"           |
+| `description`  | The sentence: "Ada changed the role of Alan to editor"   |
+| `outcome`      | Allowed or denied                                        |
+| `target`       | What it was done to                                      |
+| `affectedUser` | The person it was about                                  |
+| `changes`      | What changed: `role viewer → editor`                     |
+| `country`      | Where the request came from, as a country name           |
+| `requestId`    | The request, to find every entry it wrote                |
+
+`header` renames a column, `width` sets its width (such as `8rem` or `10%`; columns without one
+share what is left), and a `cell` snippet renders the cell yourself. A column of your own is a
+`header` and a `cell`, with no `field`:
+
+```svelte
+<AuditLog.Column field="actor" header="By" />
+<AuditLog.Column header="Plan" width="8rem">
+  {#snippet cell(entry)}{entry.metadata.plan ?? ''}{/snippet}
+</AuditLog.Column>
+```
+
+Clicking a row opens the entry with everything: the full change, metadata and seal.
+
 ### The filter in the address
 
 `syncFilterWithUrl()` from `@auditeur/svelte/kit` keeps the filter in the query string, so a
@@ -238,10 +269,70 @@ the reader is shown as hidden, without the snippet. Either may still be hidden a
 </AuditLog.Root>
 ```
 
+## Your own table
+
+To keep your app's own table, skip the blocks and use the state behind them from
+`@auditeur/svelte`. `AuditLogState` loads, pages, filters, exports and holds the selected entry.
+`AuditLogRows` keeps a long log fast in any table: only the rows in view are in `items`, it
+follows the window or a parent that scrolls, loads the next page near the end, and keeps rows it
+scrolls to clear of a sticky `<thead>`.
+
+```svelte
+<script lang="ts">
+  import { AuditLogRows, AuditLogState } from '@auditeur/svelte';
+  import { toText } from 'auditeur';
+  import { onMount } from 'svelte';
+
+  let { source } = $props();
+
+  const log = new AuditLogState({ source });
+  const rows = new AuditLogRows(log);
+
+  onMount(() => log.refresh());
+</script>
+
+<MyTable>
+  <tbody {@attach rows.attach}>
+    {#if rows.before > 0}<tr style:height="{rows.before}px"></tr>{/if}
+    {#each rows.items as row (row.key)}
+      <tr {@attach rows.measure} onclick={() => log.select(row.entry)}>
+        <td>{row.entry.label}</td>
+        <td>{toText(row.entry.description)}</td>
+      </tr>
+    {/each}
+    {#if rows.after > 0}<tr style:height="{rows.after}px"></tr>{/if}
+  </tbody>
+</MyTable>
+```
+
+Make `AuditLogRows` while the component initializes. Rows are 40px until measured: pass
+`{ rowHeight }` if yours differ.
+
+Not on Svelte? Everything the blocks show is plain JSON from `toDTOPage()`: `label`,
+`description` (in parts, or as text with `toText()`), the actor, target, changes and so on.
+Render it with any framework.
+
 ## Languages
 
-The blocks' texts are in English, German and French. Pass a translation and a locale to the
-root. The locale goes to your source too, which describes the entries in it, and formats dates:
+The blocks' texts come in ten languages, and so do the labels and descriptions of every event in
+Auditeur's catalog:
+
+| Translation | Language             | `locale` |
+| ----------- | -------------------- | -------- |
+| `en`        | English              | `en`     |
+| `de`        | German               | `de`     |
+| `fr`        | French               | `fr`     |
+| `es`        | Spanish              | `es`     |
+| `ptBR`      | Brazilian Portuguese | `pt-BR`  |
+| `ja`        | Japanese             | `ja`     |
+| `zhCN`      | Simplified Chinese   | `zh-CN`  |
+| `it`        | Italian              | `it`     |
+| `nl`        | Dutch                | `nl`     |
+| `ko`        | Korean               | `ko`     |
+
+Pass a translation and a locale to the root. The locale goes to your source too, which labels and
+describes the entries in it, and formats dates. A locale such as `de-AT` falls back to `de`,
+`zh` finds `zh-CN`, and anything else gets English:
 
 ```svelte
 <script lang="ts">
@@ -252,5 +343,7 @@ root. The locale goes to your source too, which describes the entries in it, and
 ```
 
 For another language, write an `AuditTranslation` (the type from
-`@auditeur/svelte/translations`); TypeScript lists every text it needs. Entry descriptions come
-from each event's `describe`, so give your events the same languages.
+`@auditeur/svelte/translations`); TypeScript lists every text it needs. Labels and descriptions
+come from each event's `label` and `describe`, so give your own events the same languages.
+Arabic, Hebrew and other right-to-left languages are not supported yet: the blocks are laid out
+left to right.

@@ -21,6 +21,9 @@ export const fr: AuditTranslation = {
       outcome: 'Résultat',
       target: 'Sur',
       affectedUser: 'Personne concernée',
+      changes: 'Modifications',
+      country: 'Pays',
+      requestId: 'Requête',
     },
     table: {
       label: "Journal d'audit",

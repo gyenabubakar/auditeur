@@ -50,6 +50,9 @@ export interface ColumnText {
   outcome: string;
   target: string;
   affectedUser: string;
+  changes: string;
+  country: string;
+  requestId: string;
 }
 
 export interface TableText {

@@ -1,9 +1,10 @@
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { playwright } from '@vitest/browser-playwright';
 import { defineConfig } from 'vitest/config';
+import { tildeAlias } from '../../scripts/tilde-alias.ts';
 
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [tildeAlias(), svelte()],
   test: {
     // In a browser: in Node, Svelte compiles for the server, where effects never run.
     browser: {

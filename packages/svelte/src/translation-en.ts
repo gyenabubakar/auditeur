@@ -18,6 +18,9 @@ export const en: AuditTranslation = {
       outcome: 'Outcome',
       target: 'On',
       affectedUser: 'Affected user',
+      changes: 'Changes',
+      country: 'Country',
+      requestId: 'Request',
     },
     table: {
       label: 'Audit log',

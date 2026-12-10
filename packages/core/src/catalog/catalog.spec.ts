@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { createInstance } from '~/auditeur.ts';
+import { COMPLIANCE_EVENTS } from '~/compliance/events.ts';
 import { defaultAlerts } from '~/delivery/alerts.ts';
+import { DELIVERY_EVENTS } from '~/delivery/events.ts';
 import { diff } from '~/diff.ts';
 import { AuditConfigError } from '~/errors.ts';
 import { defineEvent } from '~/events/index.ts';
 import * as lifecycle from '~/lifecycle/events.ts';
 import { memoryAdapter } from '~/memory/adapter.ts';
 import { toText } from '~/query/describe.ts';
+import { INTERNAL_EVENTS } from '~/query/internal-events.ts';
 import { TEST_KEK } from '~/testing/index.ts';
 import type { DeliveryBatch } from '~/delivery/types.ts';
 import type { ActorInput } from '~/events/index.ts';
@@ -47,6 +50,13 @@ const EVENTS = [
   ...Object.values(teams),
   ...Object.values(roles),
 ];
+
+/** Every event defined in the catalog: `data.ts` also re-exports two from lifecycle. */
+const CATALOG = EVENTS.filter(
+  (event) => !(lifecycle.LIFECYCLE_EVENTS as readonly unknown[]).includes(event),
+);
+
+const LOCALES = ['en', 'de', 'fr', 'es', 'pt-BR', 'ja', 'zh-CN', 'it', 'nl', 'ko'];
 
 interface Case {
   actor?: ActorInput;
@@ -543,7 +553,7 @@ describe('the event catalog', () => {
     expect(() => defineEvent('data.erased', {})).toThrow(AuditConfigError);
   });
 
-  it('writes every event and describes it in English, German and French', async () => {
+  it('writes every event, with exact descriptions in English, German and French', async () => {
     const t = setup();
 
     await t.writeAll();
@@ -557,6 +567,65 @@ describe('the event catalog', () => {
         );
       }
     }
+  });
+
+  it('labels and describes every event in ten languages, keeping every part', async () => {
+    const t = setup();
+
+    await t.writeAll();
+
+    const english = await t.read(ZOE, 'en');
+    function kinds(entry: AuditEntryView) {
+      return entry.description.filter((part) => part.kind !== 'text').map((part) => part.kind);
+    }
+
+    for (const locale of LOCALES) {
+      const entries = await t.read(ZOE, locale);
+
+      for (const action of Object.keys(CASES)) {
+        const entry = entries.get(action)!;
+        const inEnglish = english.get(action)!;
+
+        expect(entry.description, `${action} in ${locale}`).not.toContainEqual({
+          kind: 'text',
+          text: ` — ${action}`,
+        });
+        expect(kinds(entry).sort(), `${action} parts in ${locale}`).toEqual(
+          kinds(inEnglish).sort(),
+        );
+      }
+    }
+
+    const internal = [
+      ...lifecycle.LIFECYCLE_EVENTS,
+      ...DELIVERY_EVENTS,
+      ...COMPLIANCE_EVENTS,
+      ...INTERNAL_EVENTS,
+    ];
+    const events = [...CATALOG, ...internal];
+
+    for (const event of events) {
+      expect(Object.keys(event.options.label).sort(), event.action).toEqual([...LOCALES].sort());
+    }
+
+    for (const event of CATALOG) {
+      expect(Object.keys(event.options.describe).sort(), event.action).toEqual([...LOCALES].sort());
+    }
+  });
+
+  it('finds a language whatever the case, and from its language alone', async () => {
+    const t = setup();
+
+    await t.writeAll();
+
+    async function labelIn(locale: string) {
+      return (await t.read(ZOE, locale)).get('member.role_updated')!.label;
+    }
+
+    expect(await labelIn('zh')).toBe(await labelIn('zh-CN'));
+    expect(await labelIn('zh-cn')).toBe(await labelIn('zh-CN'));
+    expect(await labelIn('pt')).toBe(await labelIn('pt-BR'));
+    expect(await labelIn('constructor')).toBe(await labelIn('en'));
   });
 
   it('masks personal data, and never stores the API key', async () => {

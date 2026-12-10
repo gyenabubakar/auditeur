@@ -34,12 +34,7 @@ const items: Item[] = [
       'skeleton',
       'table',
     ],
-    dependencies: [
-      '@auditeur/svelte',
-      'auditeur',
-      '@tanstack/virtual-core@^3.19.18',
-      '@lucide/svelte',
-    ],
+    dependencies: ['@auditeur/svelte', 'auditeur', '@lucide/svelte'],
   },
   {
     name: 'audit-streams',

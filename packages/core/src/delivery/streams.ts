@@ -373,6 +373,7 @@ function sampleBatch(stream: Stream, now: string): DeliveryBatch {
     recordedAt: now,
     seal: null,
     description: [{ kind: 'text', text: 'A test entry from Auditeur: this stream can deliver' }],
+    label: 'Stream tested',
   };
 
   return {

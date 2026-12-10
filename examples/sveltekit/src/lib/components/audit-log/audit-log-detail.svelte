@@ -69,7 +69,10 @@
   <Sheet.Content class="w-full overflow-y-auto sm:max-w-xl" onCloseAutoFocus={focusRow}>
     {#if entry}
       <Sheet.Header>
-        <Sheet.Title><code>{entry.action}</code></Sheet.Title>
+        <Sheet.Title class="flex flex-wrap items-baseline gap-x-2">
+          {entry.label}
+          <code class="text-muted-foreground text-xs font-normal">{entry.action}</code>
+        </Sheet.Title>
         <Sheet.Description>
           <Parts parts={entry.description} />
         </Sheet.Description>

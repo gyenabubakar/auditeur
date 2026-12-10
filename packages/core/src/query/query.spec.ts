@@ -34,6 +34,7 @@ const Renamed = defineEvent('workspace.renamed', {
       };
     },
   },
+  label: { en: 'Workspace renamed', de: 'Workspace umbenannt' },
   describe: {
     en: (e) => d`${e.actor} renamed the workspace to ${e.changes?.after?.title}`,
     de: (e) => d`${e.actor} hat den Workspace in ${e.changes?.after?.title} umbenannt`,
@@ -238,12 +239,27 @@ describe('audit.query()', () => {
     const [english] = (await inContext(t, () => Renamed.query())).entries;
     const [german] = (await inContext(t, () => Renamed.query({ locale: 'de' }))).entries;
     const [french] = (await inContext(t, () => Renamed.query({ locale: 'fr' }))).entries;
+    const [austrian] = (await inContext(t, () => Renamed.query({ locale: 'de-AT' }))).entries;
 
     expect(english!.changes?.after?.title).toBe('Acme Inc');
     expect(english!.eventVersion).toBe(2);
     expect(toText(english!.description)).toBe('Zoë renamed the workspace to Acme Inc');
     expect(toText(german!.description)).toBe('Zoë hat den Workspace in Acme Inc umbenannt');
     expect(toText(french!.description)).toBe(toText(english!.description));
+
+    expect(toText(austrian!.description)).toBe(toText(german!.description));
+    expect([english, german, french, austrian].map((entry) => entry!.label)).toEqual([
+      'Workspace renamed',
+      'Workspace umbenannt',
+      'Workspace renamed',
+      'Workspace umbenannt',
+    ]);
+  });
+
+  it('refuses an empty label', () => {
+    expect(() => defineEvent('note.labelled', { label: { en: ' ' } })).toThrow(
+      'note.labelled: label.en must be a text, not empty',
+    );
   });
 
   it('describes an event without describe as actor, action and target', async () => {
@@ -254,6 +270,7 @@ describe('audit.query()', () => {
     const [entry] = (await inContext(t, () => MemberRoleUpdated.query())).entries;
 
     expect(toText(entry!.description)).toBe('Zoë — member.role_updated — Member');
+    expect(entry!.label).toBe('Member role updated');
   });
 
   it('logs an export the reader stopped early, with what was sent', async () => {

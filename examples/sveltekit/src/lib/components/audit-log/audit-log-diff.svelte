@@ -1,16 +1,12 @@
 <script lang="ts">
   import { getAuditLogContext } from '@auditeur/svelte';
-  import { isRedacted, valueText } from './format.js';
+  import { isRedacted, sideOf, valueText } from './format.js';
   import { useText } from './text.js';
   import Hidden from './audit-log-hidden.svelte';
 
   const log = getAuditLogContext();
   const text = useText();
   const changes = $derived(log.selected?.changes ?? null);
-
-  function sideOf(side: unknown, field: string): unknown {
-    return typeof side === 'object' && side !== null ? (side as Record<string, unknown>)[field] : undefined;
-  }
 </script>
 
 {#snippet value(given: unknown)}

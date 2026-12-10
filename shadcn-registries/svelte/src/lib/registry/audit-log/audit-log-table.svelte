@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getAuditLogContext } from '@auditeur/svelte';
+  import { AuditLogRows, getAuditLogContext } from '@auditeur/svelte';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import ScrollText from '@lucide/svelte/icons/scroll-text';
   import SearchX from '@lucide/svelte/icons/search-x';
@@ -10,7 +10,6 @@
   import * as Table from '$lib/components/ui/table/index.js';
   import { setColumns } from './context.js';
   import type { ColumnSpec, Field } from './context.js';
-  import { RowVirtualizer } from './row-virtualizer.svelte.js';
   import { useText } from './text.js';
   import { Registry } from '../audit-shared/registry.svelte.js';
   import Cell from './audit-log-cell.svelte';
@@ -49,12 +48,24 @@
     target: 'min(12rem, 14%)',
     affectedUser: 'min(11rem, 12%)',
     outcome: 'min(7rem, 10%)',
+    changes: 'min(16rem, 20%)',
+    country: 'min(9rem, 10%)',
+    requestId: 'min(9rem, 12%)',
   };
+
+  function widthOf(column: ColumnSpec): string | null {
+    return column.width ?? (column.field === undefined ? null : (widths[column.field] ?? null));
+  }
+
+  function headerOf(column: ColumnSpec): string {
+    return column.header ?? (column.field === undefined ? '' : text.columns[column.field]);
+  }
   const bars = ['w-28', 'w-20', 'w-3/4', 'w-14'];
   /** Placeholder rows while the first page loads, and the height of the empty and error panels. */
   const firstRows = 8;
 
-  const virtual = new RowVirtualizer((index) => log.entries[index]?.id ?? index);
+  // Only the rows in view are rendered, and the next page loads near the end.
+  const virtual = new AuditLogRows(log);
   /** The row that takes the Tab key: one row at a time, moved with the arrow keys. */
   let active = $state(0);
   let body = $state<HTMLElement | null>(null);
@@ -65,19 +76,7 @@
   const filtered = $derived(Object.keys(log.filter).length > 0);
 
   $effect(() => {
-    virtual.setCount(log.entries.length);
-  });
-
-  $effect(() => {
     if (active >= log.entries.length) active = Math.max(0, log.entries.length - 1);
-  });
-
-  // Near the end of the loaded rows, the next page loads on its own.
-  $effect(() => {
-    const last = virtual.items.at(-1);
-    if (last && last.index >= log.entries.length - 10 && log.hasMore && !log.loading && !log.error) {
-      void log.loadMore();
-    }
   });
 
   /** Scrolls the row into view, and focuses it once it is rendered. */
@@ -155,13 +154,13 @@
   >
     <colgroup>
       {#each columns.items as column (column)}
-        <col style:width={widths[column.field] ?? null} />
+        <col style:width={widthOf(column)} />
       {/each}
     </colgroup>
     <Table.Header class="bg-background sticky top-0 z-10 shadow-[0_1px_0_var(--border)]">
       <Table.Row aria-rowindex={1} class="hover:bg-transparent">
         {#each columns.items as column (column)}
-          <Table.Head scope="col">{text.columns[column.field]}</Table.Head>
+          <Table.Head scope="col">{headerOf(column)}</Table.Head>
         {/each}
       </Table.Row>
     </Table.Header>
@@ -205,7 +204,7 @@
           <tr aria-hidden="true" style:height="{virtual.before}px"></tr>
         {/if}
         {#each virtual.items as row (row.key)}
-          {@const entry = log.entries[row.index]}
+          {@const entry = row.entry}
           {#if entry}
             <Table.Row
               data-index={row.index}
@@ -226,7 +225,7 @@
                 <Table.Cell class="truncate">
                   {#if column.cell}
                     {@render column.cell(entry)}
-                  {:else}
+                  {:else if column.field}
                     <Cell {entry} field={column.field} />
                   {/if}
                 </Table.Cell>

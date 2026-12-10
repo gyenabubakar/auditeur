@@ -63,12 +63,15 @@
     "@sveltejs/package": "3.0.3",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@vitest/browser-playwright": "4.1.12",
-    "playwright": "1.63.0",
     "auditeur": "workspace:*",
+    "playwright": "1.63.0",
     "svelte": "^5.60.2",
     "svelte-check": "^4.7.9",
     "typescript": "^6.0.2",
     "vite": "^8.0.8",
     "vitest": "4.1.12"
+  },
+  "dependencies": {
+    "@tanstack/virtual-core": "^3.19.18"
   }
 }

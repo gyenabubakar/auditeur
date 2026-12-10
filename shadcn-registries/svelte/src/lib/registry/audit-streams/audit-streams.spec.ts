@@ -81,6 +81,29 @@ describe('the stream blocks', () => {
     await expect.element(screen.getByText('Test delivered')).not.toBeInTheDocument();
   });
 
+  it('have no axe violations in dark mode, with a stream and a failed test', async () => {
+    document.documentElement.classList.add('dark');
+
+    try {
+      const screen = await openPage();
+
+      await createWebhook(screen);
+      await screen.getByRole('button', { name: 'Send a test' }).click();
+      await expect.element(screen.getByRole('table').getByRole('status')).toHaveTextContent(/.+/);
+
+      const results = await axe.run(document.body, { rules: { region: { enabled: false } } });
+
+      expect(
+        results.violations.map((violation) => ({
+          id: violation.id,
+          nodes: violation.nodes.map((node) => node.html.slice(0, 120)),
+        })),
+      ).toEqual([]);
+    } finally {
+      document.documentElement.classList.remove('dark');
+    }
+  });
+
   it('remove a stream only after a second press', async () => {
     const screen = await openPage();
 

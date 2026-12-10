@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { userEvent } from 'vitest/browser';
 import type { AuditSource } from 'auditeur';
+import AllColumnsPage from '$lib/_test/all-columns-page.svelte';
 import AuditLogPage from '$lib/_test/audit-log-page.svelte';
 import { fixtureSource, longSource, pagedSource, stateSources } from '$lib/_test/fixture-source.js';
 import WrappedPage from '$lib/_test/wrapped-page.svelte';
@@ -301,6 +302,73 @@ describe('the audit log blocks', () => {
 
       expect(row.top).toBeGreaterThanOrEqual(header.bottom - 1);
     }
+  });
+
+  it('have no axe violations in dark mode: rows, an entry, empty and failed', async () => {
+    document.documentElement.classList.add('dark');
+
+    try {
+      const screen = await render(AllColumnsPage, { source: await fixtureSource() });
+
+      await expect.element(screen.getByRole('row').nth(1)).toBeInTheDocument();
+      await noAxeViolations();
+
+      await screen.getByRole('row').filter({ hasText: 'Denied' }).first().click();
+      await expect.element(screen.getByRole('dialog')).toBeInTheDocument();
+      // After the sheet's slide in: half-faded text fails contrast.
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await noAxeViolations(screen.getByRole('dialog').element());
+      screen.unmount();
+
+      for (const source of [stateSources.empty, stateSources.failing]) {
+        const state = await render(AuditLogPage, { source });
+
+        await expect.element(state.getByRole('button').last()).toBeInTheDocument();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await noAxeViolations();
+        state.unmount();
+      }
+    } finally {
+      document.documentElement.classList.remove('dark');
+    }
+  });
+
+  it('show every built-in field, a renamed header and a column of your own', async () => {
+    const screen = await render(AllColumnsPage, { source: await fixtureSource() });
+    const headers = screen.getByRole('columnheader');
+
+    await expect.element(screen.getByRole('row').nth(1)).toBeInTheDocument();
+    expect(headers.elements().map((header) => header.textContent?.trim())).toEqual([
+      'When',
+      'Recorded',
+      'By',
+      'Action',
+      'What happened',
+      'Outcome',
+      'On',
+      'Affected user',
+      'Changes',
+      'Country',
+      'Request',
+      'Entry',
+    ]);
+    expect(screen.getByTestId('entry-id').elements().length).toBeGreaterThan(0);
+
+    const changed = screen.getByRole('row').filter({ hasText: /seats\s*10 →\s*12/ });
+
+    await expect.element(changed).toHaveTextContent('United States');
+    // The fixture's event has no label: it is named from its action.
+    await expect.element(changed).toHaveTextContent('Workspace settings updated');
+  });
+
+  it('title the entry with its label, and its action beside it', async () => {
+    const screen = await openPage();
+
+    await screen.getByRole('row').nth(1).click();
+
+    const title = screen.getByRole('dialog').getByRole('heading').first();
+
+    await expect.element(title).toHaveTextContent(/[A-Z][a-z].*[a-z_]+\.[a-z_]+/);
   });
 
   it('show hidden metadata values by their label', async () => {

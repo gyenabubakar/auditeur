@@ -7,6 +7,7 @@ import { d, defineEvent } from 'auditeur';
 
 export const MemberRoleUpdated = defineEvent('member.role_updated', {
   ...,
+  label: { en: 'Role changed', de: 'Rolle geändert' },
   describe: {
     en: (e) => d`${e.actor} changed ${e.affectedUser}'s role to ${e.changes?.after?.role}`,
     de: (e) => d`${e.actor} hat die Rolle von ${e.affectedUser} auf ${e.changes?.after?.role} geändert`,
@@ -25,8 +26,14 @@ reach it.
 - It is made from what the reader may see: a masked value shows as "hidden", and a person whose
   data was erased as "erased user".
 - `secret()` fields are not in its input. Using one does not compile.
-- The locale is `query({ locale })`. It falls back to `en`, then to a plain
-  "actor — action — target" sentence, so every entry has a description.
+- The locale is `query({ locale })`. Case does not matter. A locale such as `de-AT` falls back
+  to its language (`de`), and a language such as `pt` to a locale of it (`pt-BR`). Then comes
+  `en`, then a plain "actor — action — target" sentence, so every entry has a description.
+
+Every entry read also has a `label`: the event's short name, such as "Role changed", for a
+column or a title. It falls back the same way, and last to a name made from the action
+(`member.role_updated` reads "Member role updated"). Every event in the catalog has labels in
+the same languages as its descriptions.
 
 ## Versions
 
@@ -62,8 +69,8 @@ for await (const chunk of audit.export({ filter: 'created:2026-03', format: 'csv
 ```
 
 `csv` or `ndjson`, streamed: the export never holds all entries at once. The CSV starts with
-comment lines (the filter, the time, who exported it), has stable column names, and a
-`description` column. A value a spreadsheet would run as a formula starts with `'`. Exports pass
+comment lines (the filter, the time, who exported it), has stable column names, and `label`
+and `description` columns. A value a spreadsheet would run as a formula starts with `'`. Exports pass
 through `authorize` like queries, and each one writes an `audit_log.exported` entry.
 
 For a `Response` body, `exportStream()` gives the same lines as UTF-8 bytes. A stream is read

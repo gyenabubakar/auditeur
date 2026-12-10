@@ -54,6 +54,8 @@ export interface EventOptionsRuntime {
   upcast: Readonly<Record<number, (old: UpcastPayload) => UpcastPayload>>;
   /** A description per locale. */
   describe: Readonly<Record<string, (entry: AuditEntryView) => Description>>;
+  /** A short name per locale. */
+  label: Readonly<Record<string, string>>;
 }
 
 /** A validated entry, not yet written. Pass it to `audit.logLinked()` or `audit.logBatch()`. */

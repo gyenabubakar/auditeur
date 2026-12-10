@@ -1,4 +1,11 @@
 export { de } from './translation-de.js';
 export { en } from './translation-en.js';
+export { es } from './translation-es.js';
 export { fr } from './translation-fr.js';
+export { it } from './translation-it.js';
+export { ja } from './translation-ja.js';
+export { ko } from './translation-ko.js';
+export { nl } from './translation-nl.js';
+export { ptBR } from './translation-pt-br.js';
+export { zhCN } from './translation-zh-cn.js';
 export type * from './translation-types.js';

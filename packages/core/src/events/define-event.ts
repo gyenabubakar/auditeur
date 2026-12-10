@@ -127,6 +127,7 @@ export function defineInternalEvent(
   options: Omit<Parameters<typeof runtimeOptions>[1], 'privacy'> & {
     // The metadata schema accepts anything, so the paths cannot be typed.
     privacy?: Record<string, PrivacyMarker>;
+    label?: Partial<Record<string, string>>;
   },
 ): AuditEvent {
   function refuse(): never {
@@ -157,6 +158,11 @@ export function defineEvent<
   action: Action,
   options: EventOptions<C, M, T, U, S, A> & {
     privacy?: P;
+    /**
+     * A short name per locale, such as `{ en: 'Role changed' }`, for a column or a title.
+     * Without one for the locale read in, English is used, else a name made from the action.
+     */
+    label?: Partial<Record<string, string>>;
     /**
      * A sentence per locale, rendered when the entry is read, never stored. Build it with
      * the `d` tag, so the actor and target stay parts a UI can link.
@@ -270,9 +276,18 @@ function runtimeOptions(
     }
   }
 
+  const label = (options as { label?: Record<string, unknown> }).label ?? {};
+
+  for (const [locale, text] of Object.entries(label)) {
+    if (typeof text !== 'string' || text.trim() === '') {
+      throw new AuditConfigError(`${action}: label.${locale} must be a text, not empty`);
+    }
+  }
+
   return {
     upcast,
     describe: describe as EventOptionsRuntime['describe'],
+    label: label as EventOptionsRuntime['label'],
     version,
     source: options.source ?? 'internal',
     target: options.target,

@@ -220,17 +220,47 @@ export async function viewOf(
 ): Promise<AuditEntryView> {
   const entry = (await decodeEntry(stored, options.keyStore, {
     permission: options.read.permission,
-  })) as unknown as Omit<AuditEntryView, 'description'>;
+  })) as unknown as Omit<AuditEntryView, 'description' | 'label'>;
   const event = deps.events.get(entry.action);
   const view = { ...entry, ...upcast(entry, event) } as AuditEntryView;
+  const locale = options.locale ?? 'en';
 
-  view.description = describe(view, event, options.locale ?? 'en');
+  view.description = describe(view, event, locale);
+  view.label = labelOf(entry.action, event, locale);
 
   return view;
 }
 
+/**
+ * The value for `locale` (`pt-BR`), else for its language (`pt`), else for another locale of
+ * that language (`pt` finds `pt-BR`), else for English. Case does not matter: `pt-br` is `pt-BR`.
+ */
+function inLocale<T>(values: Readonly<Record<string, T>>, locale: string): T | undefined {
+  const keys = Object.keys(values);
+  const wanted = locale.toLowerCase();
+  const language = wanted.split('-')[0]!;
+  const key =
+    keys.find((k) => k.toLowerCase() === wanted) ??
+    keys.find((k) => k.toLowerCase() === language) ??
+    keys.find((k) => k.toLowerCase().startsWith(`${language}-`)) ??
+    keys.find((k) => k === 'en');
+
+  return key === undefined ? undefined : values[key];
+}
+
+/** The event's short name in `locale` (or its language), else English, else the action as words. */
+function labelOf(action: string, event: EventHandle | undefined, locale: string): string {
+  const label = event === undefined ? undefined : inLocale(event.options.label, locale);
+
+  if (label !== undefined) return label;
+
+  const words = action.replaceAll(/[._]/g, ' ');
+
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 function upcast(
-  entry: Omit<AuditEntryView, 'description'>,
+  entry: Omit<AuditEntryView, 'description' | 'label'>,
   event: EventHandle | undefined,
 ): Pick<AuditEntryView, 'changes' | 'metadata' | 'eventVersion'> {
   let payload = { changes: entry.changes, metadata: entry.metadata };
@@ -256,7 +286,8 @@ function upcast(
 }
 
 /**
- * The event's description in `locale`, else in English, else `{actor} — {action} — {target}`.
+ * The event's description in `locale` (or its language), else English, else
+ * `{actor} — {action} — {target}`.
  * A describe function that throws falls back too: a read never fails for a sentence.
  */
 function describe(
@@ -264,7 +295,7 @@ function describe(
   event: EventHandle | undefined,
   locale: string,
 ): Description {
-  const render = event?.options.describe[locale] ?? event?.options.describe.en;
+  const render = event === undefined ? undefined : inLocale(event.options.describe, locale);
 
   if (render !== undefined) {
     try {
