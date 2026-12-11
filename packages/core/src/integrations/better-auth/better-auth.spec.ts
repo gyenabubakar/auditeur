@@ -304,7 +304,8 @@ describe('the auditeur() plugin: accounts and sign-ins', () => {
       new Request(`${ORIGIN}/api/auth/verify-email?token=${token}`, { headers: HEADERS }),
     );
 
-    const linked = t.take();
+    // Before 1.7, better-auth also signs the person in with the link: that is a sign-in.
+    const linked = t.take().filter((entry) => entry.action !== 'auth.login_succeeded');
 
     expect(actions(linked)).toEqual(['auth.email_changed']);
     expect(linked[0]).toMatchObject({
@@ -344,12 +345,15 @@ describe('the auditeur() plugin: accounts and sign-ins', () => {
           clientId: 'client',
           clientSecret: 'secret',
           authorizationUrl: 'https://acme.example/authorize',
+          tokenUrl: 'https://acme.example/token',
           getToken: async () => ({ accessToken: 'access', tokenType: 'Bearer' }),
           getUserInfo: async () => profile,
         },
       ],
     });
     const t = setup({ plugins: [acme] });
+    // Before better-auth 1.7, generic OAuth had its own endpoints and callback.
+    const legacy = 'signInWithOAuth2' in t.auth.api;
 
     async function oauth(
       start: Promise<{ headers: Headers; response: { url?: string | undefined } }>,
@@ -358,20 +362,32 @@ describe('the auditeur() plugin: accounts and sign-ins', () => {
     ) {
       const started = await start;
       const state = new URL(started.response.url!).searchParams.get('state')!;
+      const callback = legacy ? 'oauth2/callback/acme' : 'callback/acme';
 
       return t.auth.handler(
-        new Request(`${ORIGIN}/api/auth/callback/acme?state=${state}&${query}`, {
+        new Request(`${ORIGIN}/api/auth/${callback}?state=${state}&${query}`, {
           headers: withCookies(headers, started.headers),
         }),
       );
     }
 
+    /** Starts a sign-in, or a link to the signed-in account. */
+    function begin(link: boolean, headers = new Headers(HEADERS)) {
+      const input = { headers, returnHeaders: true };
+
+      if (legacy) {
+        const name = link ? 'oAuth2LinkAccount' : 'signInWithOAuth2';
+
+        return t.call<never>(name, { ...input, body: { providerId: 'acme', callbackURL: '/' } });
+      }
+
+      const name = link ? 'linkSocialAccount' : 'signInSocial';
+
+      return t.call<never>(name, { ...input, body: { provider: 'acme', callbackURL: '/' } });
+    }
+
     function signIn() {
-      return t.auth.api.signInSocial({
-        body: { provider: 'acme', callbackURL: '/' },
-        headers: new Headers(HEADERS),
-        returnHeaders: true,
-      });
+      return begin(false);
     }
 
     const grace = await oauth(signIn(), 'code=ok');
@@ -406,15 +422,7 @@ describe('the auditeur() plugin: accounts and sign-ins', () => {
     profile.id = 'acme-2';
     profile.email = ada.user.email;
     t.take();
-    await oauth(
-      t.auth.api.linkSocialAccount({
-        body: { provider: 'acme', callbackURL: '/' },
-        headers: ada.headers,
-        returnHeaders: true,
-      }) as never,
-      'code=ok',
-      ada.headers,
-    );
+    await oauth(begin(true, ada.headers), 'code=ok', ada.headers);
 
     const linked = t.take();
 
@@ -427,7 +435,10 @@ describe('the auditeur() plugin: accounts and sign-ins', () => {
     const accounts = await t.auth.api.listUserAccounts({ headers: ada.headers });
     const linkedId = accounts.find((account) => account.providerId === 'acme')!.id;
 
-    await t.auth.api.unlinkAccount({ body: { accountId: linkedId }, headers: ada.headers });
+    await t.auth.api.unlinkAccount({
+      body: (legacy ? { providerId: 'acme' } : { accountId: linkedId }) as never,
+      headers: ada.headers,
+    });
     expect(t.take()).toMatchObject([
       { action: 'auth.account_unlinked', metadata: { provider: 'acme' } },
     ]);
@@ -466,7 +477,7 @@ describe('the auditeur() plugin: accounts and sign-ins', () => {
     expect(t.written.map((entry) => [entry.action, entry.affectedUser?.id ?? null])).toEqual([
       ['auth.login_failed', null],
       ['auth.user_created', expect.any(String)],
-      ['auth.login_succeeded', null],
+      ['auth.login_succeeded', expect.any(String)],
     ]);
     expect(t.tenants.map((request) => request.user?.email ?? null)).toEqual([
       null,

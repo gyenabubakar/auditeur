@@ -47,6 +47,39 @@ describe('auditeur generate', () => {
     expect(sql).toContain('create trigger auditeur_insert_only');
   });
 
+  it('writes each database of split storage its own tables and roles', async () => {
+    const app = await folder();
+    const log = await folder();
+
+    await run(['generate', '--out', app, '--roles', '--storage', 'app'], io());
+    await run(['generate', '--out', log, '--roles', '--storage', 'log'], io());
+
+    expect((await readdir(app)).sort()).toEqual([
+      'auditeur-0001-init-app.sql',
+      'auditeur-roles-app.sql',
+    ]);
+
+    const appSql = await readFile(join(app, 'auditeur-0001-init-app.sql'), 'utf8');
+    const logSql = await readFile(join(log, 'auditeur-0001-init-log.sql'), 'utf8');
+    const appRoles = await readFile(join(app, 'auditeur-roles-app.sql'), 'utf8');
+    const logRoles = await readFile(join(log, 'auditeur-roles-log.sql'), 'utf8');
+
+    expect(appSql).toContain('create table auditeur_keys');
+    expect(appSql).toContain("('storage', 'app')");
+    expect(appSql).not.toMatch(/create table auditeur_events|create trigger|create function/);
+
+    expect(logSql).toContain('create table auditeur_events');
+    expect(logSql).toContain("('storage', 'log')");
+    expect(logSql).not.toMatch(/auditeur_keys|auditeur_intake|auditeur_coalesce/);
+
+    expect(appRoles).toContain('grant delete on auditeur_keys to auditeur_purger');
+    expect(appRoles).not.toContain('auditeur_events');
+    expect(logRoles).not.toMatch(/auditeur_keys|auditeur_intake|auditeur_coalesce/);
+    await expect(
+      run(['generate', '--out', app, '--storage', 'app', '--partition', 'monthly'], io()),
+    ).rejects.toThrow(/drop --partition for the app database/);
+  });
+
   it('writes only the triggers and the schema version for Drizzle, with the next steps', async () => {
     const out = await folder();
     const cli = io();

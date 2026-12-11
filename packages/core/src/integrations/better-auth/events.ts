@@ -1,4 +1,11 @@
 import {
+  ApiKeyCreated,
+  ApiKeyExpired,
+  ApiKeyRevoked,
+  ApiKeyScopesUpdated,
+  ApiKeyUpdated,
+} from '~/catalog/api-keys.ts';
+import {
   AuthAccountLinked,
   AuthAccountUnlinked,
   AuthEmailChanged,
@@ -9,10 +16,19 @@ import {
   AuthMfaBackupCodesRegenerated,
   AuthMfaDisabled,
   AuthMfaEnabled,
+  AuthPasskeyAdded,
+  AuthPasskeyRemoved,
+  AuthPasskeyRenamed,
   AuthPasswordChanged,
+  AuthPhoneNumberChanged,
   AuthSessionsRevoked,
+  AuthSsoDisabled,
+  AuthSsoDomainVerified,
+  AuthSsoEnabled,
+  AuthSsoUpdated,
   AuthUserCreated,
   AuthUserDeleted,
+  AuthUsernameChanged,
 } from '~/catalog/auth.ts';
 import { ImpersonationEnded, ImpersonationStarted } from '~/catalog/impersonation.ts';
 import {
@@ -53,6 +69,11 @@ export interface Groups {
   organization: boolean;
   teams: boolean;
   roles: boolean;
+  passkey: boolean;
+  apiKey: boolean;
+  sso: boolean;
+  username: boolean;
+  phoneNumber: boolean;
 }
 
 const CORE = [
@@ -100,6 +121,18 @@ const TEAMS = [TeamCreated, TeamUpdated, TeamDeleted, TeamMemberAdded, TeamMembe
 
 const ROLES = [RoleCreated, RoleUpdated, RoleDeleted] as const;
 
+const PASSKEY = [AuthPasskeyAdded, AuthPasskeyRenamed, AuthPasskeyRemoved] as const;
+
+const API_KEY = [
+  ApiKeyCreated,
+  ApiKeyUpdated,
+  ApiKeyScopesUpdated,
+  ApiKeyRevoked,
+  ApiKeyExpired,
+] as const;
+
+const SSO = [AuthSsoEnabled, AuthSsoUpdated, AuthSsoDomainVerified, AuthSsoDisabled] as const;
+
 export function groupsOf(plugins: readonly PluginLike[]): Groups {
   const organization = plugins.find((plugin) => plugin.id === 'organization');
   const options = (organization?.options ?? {}) as {
@@ -107,12 +140,21 @@ export function groupsOf(plugins: readonly PluginLike[]): Groups {
     dynamicAccessControl?: { enabled?: boolean };
   };
 
+  function has(id: string): boolean {
+    return plugins.some((plugin) => plugin.id === id);
+  }
+
   return {
-    twoFactor: plugins.some((plugin) => plugin.id === 'two-factor'),
-    admin: plugins.some((plugin) => plugin.id === 'admin'),
+    twoFactor: has('two-factor'),
+    admin: has('admin'),
     organization: organization !== undefined,
     teams: options.teams?.enabled === true,
     roles: options.dynamicAccessControl?.enabled === true,
+    passkey: has('passkey'),
+    apiKey: has('api-key'),
+    sso: has('sso'),
+    username: has('username'),
+    phoneNumber: has('phone-number'),
   };
 }
 
@@ -136,5 +178,10 @@ export function betterAuthEvents(plugins: readonly PluginLike[] = []): EventHand
     ...(groups.organization ? ORGANIZATION : []),
     ...(groups.teams ? TEAMS : []),
     ...(groups.roles ? ROLES : []),
+    ...(groups.passkey ? PASSKEY : []),
+    ...(groups.apiKey ? API_KEY : []),
+    ...(groups.sso ? SSO : []),
+    ...(groups.username ? [AuthUsernameChanged] : []),
+    ...(groups.phoneNumber ? [AuthPhoneNumberChanged] : []),
   ];
 }

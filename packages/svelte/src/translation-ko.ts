@@ -1,3 +1,4 @@
+import { FILTER_ERROR_TEXTS } from 'auditeur/filter';
 import type { AuditTranslation } from './translation-types.js';
 
 export const ko: AuditTranslation = {
@@ -121,27 +122,5 @@ export const ko: AuditTranslation = {
       otlp: { label: 'OpenTelemetry (OTLP)', fields: { url: '로그 엔드포인트' } },
     },
   },
-  filterErrors: {
-    notAFilter: (token) =>
-      `"${token}"은(는) 필터가 아닙니다. 자유 텍스트 검색은 없습니다. key:value 형식을 사용하세요. 예: actor:ada@example.com`,
-    unknownKey: (key) => `"${key}:" 필터는 없습니다`,
-    noValue: (key) => `${key}: 에는 값이 필요합니다`,
-    controlCharacters: (key) => `${key}: 값에는 제어 문자를 넣을 수 없습니다`,
-    badValue: {
-      sealed: (value) =>
-        `sealed: 에는 true 또는 false만 쓸 수 있습니다. "${value}"은(는) 쓸 수 없습니다`,
-      actor_type: (value) =>
-        `actor_type: 에는 user, api_key, system, agent, impersonation, anonymous 중 하나만 쓸 수 있습니다. "${value}"은(는) 쓸 수 없습니다`,
-      outcome: (value) =>
-        `outcome: 에는 allowed 또는 denied만 쓸 수 있습니다. "${value}"은(는) 쓸 수 없습니다`,
-      country: (value) =>
-        `country: 에는 GH처럼 대문자 두 글자를 써야 합니다. "${value}"은(는) 쓸 수 없습니다`,
-      action: (value) =>
-        `action: 에는 member.role_updated 같은 액션이나 member.* 같은 카테고리를 써야 합니다. "${value}"은(는) 쓸 수 없습니다`,
-      created: (value) =>
-        `created: 에는 2026, 2026-03, 2026-03-12, 시간, a..b 같은 범위, 또는 >=a를 쓸 수 있습니다. "${value}"은(는) 쓸 수 없습니다`,
-    },
-    emptyRange: () => 'created: 범위가 시작하기 전에 끝납니다',
-    unclosedQuote: '따옴표로 묶은 값이 닫히지 않았습니다',
-  },
+  filterErrors: FILTER_ERROR_TEXTS.ko,
 };

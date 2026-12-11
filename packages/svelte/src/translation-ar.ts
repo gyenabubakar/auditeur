@@ -1,3 +1,4 @@
+import { FILTER_ERROR_TEXTS } from 'auditeur/filter';
 import type { AuditTranslation } from './translation-types.js';
 
 const plural = new Intl.PluralRules('ar');
@@ -158,24 +159,5 @@ export const ar: AuditTranslation = {
       otlp: { label: 'OpenTelemetry (OTLP)', fields: { url: 'نقطة نهاية السجلات' } },
     },
   },
-  filterErrors: {
-    notAFilter: (token) =>
-      `"${token}" ليس عامل تصفية. لا يوجد بحث بنص حر، استخدم الصيغة key:value، مثل actor:ada@example.com`,
-    unknownKey: (key) => `لا يوجد عامل تصفية باسم "${key}:"`,
-    noValue: (key) => `${key}: يحتاج إلى قيمة`,
-    controlCharacters: (key) => `${key}: لا يمكن أن تحتوي القيم على أحرف تحكم`,
-    badValue: {
-      sealed: (value) => `sealed: قيمته true أو false، وليست "${value}"`,
-      actor_type: (value) =>
-        `actor_type: قيمته user أو api_key أو system أو agent أو impersonation أو anonymous، وليست "${value}"`,
-      outcome: (value) => `outcome: قيمته allowed أو denied، وليست "${value}"`,
-      country: (value) => `country: قيمته حرفان كبيران، مثل GH، وليست "${value}"`,
-      action: (value) =>
-        `action: قيمته إجراء مثل member.role_updated، أو فئة مثل member.*، وليست "${value}"`,
-      created: (value) =>
-        `created: يقبل 2026 أو 2026-03 أو 2026-03-12 أو وقتًا أو نطاقًا مثل a..b أو >=a، ولا يقبل "${value}"`,
-    },
-    emptyRange: () => 'created: ينتهي النطاق قبل أن يبدأ',
-    unclosedQuote: 'قيمة بين علامتي اقتباس غير مغلقة',
-  },
+  filterErrors: FILTER_ERROR_TEXTS.ar,
 };

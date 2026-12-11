@@ -1,0 +1,263 @@
+---
+title: 'Alerts and coalescing'
+description: 'Alert rules send matching entries to your team as they are sealed. Coalescing turns a flood of failed logins into a few entries and one exact count.'
+---
+
+import Figure from '$components/docs/figure.astro';
+import CoalesceWindow from '$components/docs/figures/delivery/coalesce-window.svelte';
+
+This page has two tools for the security side of the log. **Alert rules** tell your team at once when something
+risky happens in any [tenant](/docs/getting-started/how-it-works/#tenant), such as someone turning off MFA. **Coalescing** stops a flood of the same event, such
+as a bot trying passwords, from filling the log with thousands of copies.
+
+## Alerts
+
+An alert rule picks entries with a filter and sends them to a destination as they are [sealed](/docs/getting-started/how-it-works/#sealing-and-the-sealer), for **every** tenant.
+It is yours, not your customers': a stream is set by a tenant for its own entries, an alert rule is set by you in
+code. Rules live in code, not in the database, so a change to what is alerted on goes through code review.
+
+First, a destination for your team. An alert can use any destination, such as a signed `webhook()` from
+`auditeur/destinations`. Here it posts to a Slack channel, through Slack's incoming webhooks:
+
+```ts twoslash title="alerts.ts"
+import type { Destination } from 'auditeur/destinations';
+
+export const securityChannel: Destination = {
+  type: 'slack',
+  async send(batch) {
+    const lines = batch.entries.map((entry) => `• ${entry.label} in ${batch.tenantId} (${entry.id})`);
+    const response = await fetch(process.env.SLACK_SECURITY_WEBHOOK!, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: `Audit alert \`${batch.streamId}\`\n${lines.join('\n')}` }),
+    });
+
+    // Throwing tells Auditeur the alert did not arrive, so the next run tries again.
+    if (!response.ok) throw new Error(`Slack answered HTTP ${response.status}`);
+  },
+};
+```
+
+Then the rules, on the instance:
+
+```ts twoslash title="audit.ts"
+import type { Destination } from 'auditeur/destinations';
+
+export const securityChannel: Destination = {
+  type: 'slack',
+  async send(batch) {
+    const lines = batch.entries.map((entry) => `• ${entry.label} in ${batch.tenantId} (${entry.id})`);
+    const response = await fetch(process.env.SLACK_SECURITY_WEBHOOK!, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: `Audit alert \`${batch.streamId}\`\n${lines.join('\n')}` }),
+    });
+
+    if (!response.ok) throw new Error(`Slack answered HTTP ${response.status}`);
+  },
+};
+// ---cut---
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur, defaultAlerts } from 'auditeur';
+import { Pool } from 'pg';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  alerts: [
+    ...defaultAlerts({ destination: securityChannel }),
+    {
+      id: 'support-note-added',
+      filter: 'action:member.support_note_added actor_type:user',
+      throttle: '1h',
+      destination: securityChannel,
+    },
+    {
+      id: 'big-refund',
+      filter: 'action:billing.refunded',
+      when: (entry) => Number(entry.metadata.amount) >= 100_000,
+      throttle: '10m',
+      destination: securityChannel,
+    },
+  ],
+});
+```
+
+`member.support_note_added` is from the catalog; `billing.refunded` stands for an event of your own with an `amount`
+in its metadata.
+
+The [delivery worker](/docs/delivery/workers/) runs the rules, after it sends streams. Each send is one batch with
+every match since the rule's last run in that tenant, and its `streamId` is `alert:<rule id>`, such as
+`alert:mfa-disabled`. Alerts always mask personal data.
+
+| Field         | What it does                                                                                                                                                                                                  |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`          | The rule's name: lowercase letters, digits, `-` and `_`, unique on the instance. Auditeur keeps the rule's place in each tenant's log under this id. Renaming a rule makes a new rule, which starts from now. |
+| `filter`      | Which entries it looks at, in the [filter language](/docs/reading/querying/). Several values of one key mean "any of them"; different keys must all match.                                                    |
+| `when`        | An extra check in code, on the entry as a reader with personal data masked sees it. If it throws, the entry counts as no match, and the error goes to the run's `errors`.                                     |
+| `throttle`    | At most one send per tenant in this time: `30s`, `5m`, `1h`, `1d`. Matches in between are **dropped**, not queued. No limit by default.                                                                       |
+| `destination` | Where to send. Any `Destination`.                                                                                                                                                                             |
+
+Why are throttled matches dropped? An alert says "look now". If the same rule fires 200 times in a minute, one
+message is enough to make someone look, and the log keeps every entry for when they do.
+
+A new rule alerts on what is sealed after its first run, not on the past: adding a rule today does not send you
+every MFA change of last year. A tenant whose first entries are sealed after the rule exists is checked from its
+first entry, so nothing of it is missed.
+
+:::note[Alerts are not claimed]
+Two workers that run at the same moment can both send the same alert. If that matters, run the worker in one
+place only. See [Several workers](/docs/delivery/workers/#several-workers).
+:::
+
+### The default rules
+
+`defaultAlerts({ destination, throttle })` returns six rules most teams want. Each has a 5-minute throttle unless you
+pass another.
+
+| Rule id                 | Fires on                                                                                                                                                     |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `admin-granted`         | A role raised to `admin` or `owner`: `member.role_updated`, `member.role_changed` or `user.role_updated` entries whose `changes.after.role` is one of those. |
+| `mfa-disabled`          | `auth.mfa_disabled` or `user.mfa_disabled`.                                                                                                                  |
+| `api-key-scope-widened` | `api_key.scopes_updated` where the new scopes include one the key did not have.                                                                              |
+| `impersonation-used`    | Any entry whose actor is an impersonation (support staff acting as a user).                                                                                  |
+| `audit-log-exported`    | `audit_log.exported`: someone downloaded the log.                                                                                                            |
+| `stream-failing`        | `audit_log.stream_failing`: a tenant's [log stream](/docs/delivery/streams/#failures) failed 5 times in a row.                                               |
+
+The rules match the action names of Auditeur's [event catalog](/docs/getting-started/catalog/). If your events have
+other names, such as `team.member_promoted`, write rules of your own for them: the defaults will not see them.
+[Compliance packs](/docs/compliance/packs/) can name alert rules as evidence for a control, and the instance checks
+at startup that each one is configured.
+
+## Coalescing
+
+A bot tries 10,000 passwords against Lin Park's account in a few minutes. Without coalescing, that is 10,000
+`auth.login_failed` entries: they push real events off every screen, fill streams, and cost storage, and they say
+nothing that "10,000 attempts from this IP" does not.
+
+Coalescing writes the first few entries of a flood in full, **counts** the rest, and writes one summary entry with
+the exact count when a time window ends. It never samples: every attempt is counted.
+
+The catalog's `auth.login_failed` event, from `auditeur/events/auth`, already coalesces. If you write your own
+failed-login event, add `coalesce` to its definition like this:
+
+```ts twoslash title="events/auth.ts"
+import { defineEvent, pii } from 'auditeur';
+import * as v from 'valibot';
+
+export const LoginFailed = defineEvent('auth.login_failed', {
+  standalone: true,
+  affectedUser: 'optional',
+  metadata: v.object({ identifier: v.string(), reason: v.string() }),
+  privacy: { 'metadata.identifier': pii('affectedUser') },
+  coalesce: {
+    key: (e) => [e.origin?.ip ?? null, e.metadata.identifier ?? null],
+    after: 5,
+    window: '10m',
+  },
+});
+```
+
+| Option   | What it does                                                                                                                                                                                                                                                               |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `key`    | Which entries count as "the same". Here: the same IP **and** the same login name. Entries with another key are counted apart. It gets the input as you passed it (`actor`, `affectedUser`, `target`, `origin`, `requestId`, `metadata`) and returns a list of JSON values. |
+| `after`  | How many entries per key and window are written in full. At least 1.                                                                                                                                                                                                       |
+| `window` | The length of a fixed time slot: `30s`, `10m`, `1h`. `10m` means 10:00–10:10, 10:10–10:20 and so on, in UTC. It does not slide.                                                                                                                                            |
+
+Your login handler logs every failure, as usual. It does not need to know about coalescing:
+
+```ts twoslash title="routes/login.ts"
+import { defineEvent, pii } from 'auditeur';
+import * as v from 'valibot';
+
+export const LoginFailed = defineEvent('auth.login_failed', {
+  standalone: true,
+  affectedUser: 'optional',
+  metadata: v.object({ identifier: v.string(), reason: v.string() }),
+  privacy: { 'metadata.identifier': pii('affectedUser') },
+  coalesce: {
+    key: (e) => [e.origin?.ip ?? null, e.metadata.identifier ?? null],
+    after: 5,
+    window: '10m',
+  },
+});
+// ---cut---
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { Pool } from 'pg';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [LoginFailed],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+
+await audit.log(LoginFailed, {
+  tenantId: 'tenant_acme',
+  actor: { type: 'anonymous' },
+  affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },
+  origin: { ip: '203.0.113.7' },
+  metadata: { identifier: 'lin@acme.dev', reason: 'invalid_credentials' },
+});
+```
+
+### A failed-login flood, step by step
+
+Between `10:02:07` and `10:02:27`, the same IP, `203.0.113.7`, tries 8 wrong passwords for `lin@acme.dev`. All 8
+have the same key, and all fall in the `10:00`–`10:10` window.
+
+<Figure caption="Press the button and watch the log database: the first five attempts land in auditeur_events, the next three only raise the count. Then end the window to see the count turn into one summary entry.">
+  <CoalesceWindow client:visible />
+</Figure>
+
+What each part of the system sees:
+
+| Attempt     | `audit.log()` returns                                                                          | Stored in the log                                                    | Counter in `auditeur_coalesce` |
+| ----------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------ |
+| 1 to 5      | The entry                                                                                      | Yes, a full entry, sealed and sent to streams like any other         | 1 to 5                         |
+| 6 to 8      | An entry object, but with `seal: null`, and it is never stored: its id will not be found later | No                                                                   | 6 to 8                         |
+| After 10:10 |                                                                                                | One `audit_log.coalesced` entry, written by the next `deliver()` run | Deleted                        |
+
+The summary entry's `metadata` holds the numbers:
+
+```json title="audit_log.coalesced, metadata"
+{
+  "action": "auth.login_failed",
+  "count": 8,
+  "written": 5,
+  "heldBack": 3,
+  "firstAt": "2026-12-10T10:02:07.114Z",
+  "lastAt": "2026-12-10T10:02:27.902Z",
+  "windowStart": "2026-12-10T10:00:00.000Z",
+  "windowEnd": "2026-12-10T10:10:00.000Z",
+  "keyHash": "4be0c1f7a93e2d58b6c0f41a7e9d3b25c8f6a1e0d4b7c29e5f3a8d1b6c0e4f72"
+}
+```
+
+The summary does not hold the key, only `keyHash`, an HMAC of the key made with a secret key of the tenant. The key
+may hold an IP or an email. If it were stored in the summary, [erasing](/docs/getting-started/how-it-works/#erasure-crypto-shredding)
+Lin could not reach that copy, because the summary is not under her key. To see whose attempts were grouped, read
+the five full entries of that window: they have the IP and the login name (encrypted under Lin's key, as
+[personal data](/docs/getting-started/how-it-works/#personal-data-markers)).
+
+A different key starts its own count. If the bot tries 3,000 different login names from one IP (credential
+stuffing), each name has its own key, so each one is written in full. Coalescing hides repeats, not new targets.
+
+### What to know before you use it
+
+- **A held-back entry is not in the log.** Only its count is. Streams and alerts see the five full entries and the
+  summary, not the held-back ones. Use coalescing for noise, never for events you may need one by one.
+- **The count is exact, and follows the transaction.** The counter goes up in the write's own transaction, so a write
+  that rolls back is not counted. (With [split storage](/docs/delivery/split-storage/) too: the counter lives in the
+  app database, next to the outbox, and the summary goes to the outbox.)
+- **Only single writes coalesce.** Entries written with `logBatch()` or `logLinked()` are always written in full.
+- **The worker must run.** The summary entry is written by `deliver()` or `startDelivery()` in your app, not by the
+  `auditeur seal` CLI: it needs the tenant's keys. Each window keeps the event's `after` from when it opened, so the
+  worker does not need the event's definition. With coalescing on, run the worker even
+  if you have no streams or alerts. `audit.health()` warns when a window has waited more than 10 minutes for its
+  summary.

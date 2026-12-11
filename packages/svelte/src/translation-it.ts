@@ -1,3 +1,4 @@
+import { FILTER_ERROR_TEXTS } from 'auditeur/filter';
 import type { AuditTranslation } from './translation-types.js';
 
 export const it: AuditTranslation = {
@@ -122,24 +123,5 @@ export const it: AuditTranslation = {
       otlp: { label: 'OpenTelemetry (OTLP)', fields: { url: 'Endpoint dei log' } },
     },
   },
-  filterErrors: {
-    notAFilter: (token) =>
-      `"${token}" non è un filtro. Non c'è la ricerca a testo libero: usa key:value, ad esempio actor:ada@example.com`,
-    unknownKey: (key) => `Non esiste il filtro "${key}:"`,
-    noValue: (key) => `${key}: richiede un valore`,
-    controlCharacters: (key) => `${key}: i valori non possono contenere caratteri di controllo`,
-    badValue: {
-      sealed: (value) => `sealed: è true o false, non "${value}"`,
-      actor_type: (value) =>
-        `actor_type: è user, api_key, system, agent, impersonation o anonymous, non "${value}"`,
-      outcome: (value) => `outcome: è allowed o denied, non "${value}"`,
-      country: (value) => `country: sono due lettere maiuscole, come GH, non "${value}"`,
-      action: (value) =>
-        `action: è un'azione come member.role_updated, o una categoria come member.*, non "${value}"`,
-      created: (value) =>
-        `created: accetta 2026, 2026-03, 2026-03-12, un orario, un intervallo come a..b, oppure >=a, non "${value}"`,
-    },
-    emptyRange: () => "created: l'intervallo finisce prima di iniziare",
-    unclosedQuote: 'Un valore tra virgolette non è chiuso',
-  },
+  filterErrors: FILTER_ERROR_TEXTS.it,
 };

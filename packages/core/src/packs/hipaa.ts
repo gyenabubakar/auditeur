@@ -140,6 +140,11 @@ export const hipaa: CompliancePack = definePack({
         'auth.login_failed',
         'auth.mfa_enabled',
         'auth.mfa_disabled',
+        'auth.passkey_added',
+        'auth.passkey_removed',
+        'auth.sso_enabled',
+        'auth.sso_updated',
+        'auth.sso_disabled',
       ],
       evidence: [
         {
@@ -160,21 +165,22 @@ export const hipaa: CompliancePack = definePack({
           filter: 'action:auth.login_succeeded action:auth.login_failed',
         },
         {
-          question: 'Every time MFA was turned on or off',
+          question: 'Every change to MFA, passkeys and SSO',
           translations: {
-            de: 'Jedes Ein- oder Ausschalten von MFA',
-            fr: 'Chaque activation ou désactivation de la MFA',
-            es: 'Cada activación o desactivación de MFA',
-            'pt-BR': 'Cada ativação ou desativação de MFA',
-            it: 'Ogni attivazione o disattivazione dell’MFA',
-            nl: 'Elke keer dat MFA aan- of uitgezet is',
-            ja: 'MFAの有効化・無効化すべて',
-            'zh-CN': '每一次开启或关闭 MFA',
-            ko: 'MFA를 켜거나 끈 모든 경우',
-            ar: 'كل تفعيل أو تعطيل للمصادقة متعددة العوامل (MFA)',
-            he: 'כל הפעלה או כיבוי של MFA',
+            de: 'Jede Änderung an MFA, Passkeys und SSO',
+            fr: 'Chaque modification de la MFA, des clés d’accès et du SSO',
+            es: 'Cada cambio en MFA, llaves de acceso y SSO',
+            'pt-BR': 'Cada alteração em MFA, chaves de acesso e SSO',
+            it: 'Ogni modifica a MFA, passkey e SSO',
+            nl: 'Elke wijziging van MFA, passkeys en SSO',
+            ja: 'MFA、パスキー、SSOに対するすべての変更',
+            'zh-CN': '对 MFA、通行密钥和 SSO 的每一次变更',
+            ko: 'MFA, 패스키, SSO에 대한 모든 변경',
+            ar: 'كل تغيير في المصادقة متعددة العوامل (MFA) ومفاتيح المرور وSSO',
+            he: 'כל שינוי ב-MFA, במפתחות גישה וב-SSO',
           },
-          filter: 'action:auth.mfa_enabled action:auth.mfa_disabled outcome:allowed',
+          filter:
+            'action:auth.mfa_enabled action:auth.mfa_disabled action:auth.passkey_added action:auth.passkey_removed action:auth.sso_enabled action:auth.sso_updated action:auth.sso_disabled outcome:allowed',
         },
       ],
       limits: ['The log shows sign-ins, not how strong each method is.', COALESCED, ONLY_LOGGED],
@@ -229,7 +235,7 @@ export const hipaa: CompliancePack = definePack({
       id: '164.308(a)(3)(ii)(C)',
       title: 'Termination procedures',
       asks: 'Access ends when a person’s work ends or they no longer need it.',
-      events: ['member.removed', 'auth.sessions_revoked', 'api_key.revoked'],
+      events: ['member.removed', 'auth.sessions_revoked', 'api_key.revoked', 'api_key.expired'],
       evidence: [
         {
           question: 'Every removal of access',
@@ -247,7 +253,7 @@ export const hipaa: CompliancePack = definePack({
             he: 'כל הסרת גישה',
           },
           filter:
-            'action:member.removed action:auth.sessions_revoked action:api_key.revoked outcome:allowed',
+            'action:member.removed action:auth.sessions_revoked action:api_key.revoked action:api_key.expired outcome:allowed',
         },
       ],
       limits: [
@@ -259,7 +265,7 @@ export const hipaa: CompliancePack = definePack({
       id: '164.308(a)(4)(ii)(C)',
       title: 'Access establishment and modification',
       asks: 'A person’s access is set up, written down, reviewed and changed following policy.',
-      events: ['member.invited', 'member.joined', 'member.role_updated'],
+      events: ['member.invited', 'member.joined', 'member.role_updated', 'api_key.updated'],
       evidence: [
         {
           question: 'Every access given or changed',
@@ -277,7 +283,7 @@ export const hipaa: CompliancePack = definePack({
             he: 'כל גישה שניתנה או שונתה',
           },
           filter:
-            'action:member.invited action:member.joined action:member.role_updated outcome:allowed',
+            'action:member.invited action:member.joined action:member.role_updated action:api_key.updated outcome:allowed',
         },
       ],
       limits: ['Approval before access was given shows only if the app logs it.', ONLY_LOGGED],

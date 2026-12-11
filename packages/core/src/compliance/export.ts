@@ -130,7 +130,7 @@ function readme(evidence: Evidence, bundled: boolean): string {
 
   for (const [index, result] of evidence.results.entries()) {
     lines.push(
-      `${index + 1}. ${result.question}: **${result.count}** entries`,
+      `${index + 1}. ${result.question}: **${result.count}** ${result.count === 1 ? 'entry' : 'entries'}`,
       `   Filter: \`${result.filter}\``,
     );
   }

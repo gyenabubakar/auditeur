@@ -1,4 +1,4 @@
-export { postgresAdapter } from './adapter/postgres-adapter.ts';
+export { postgresAdapter, WrongStorageSideError } from './adapter/postgres-adapter.ts';
 export type { PostgresAdapter, PostgresAdapterOptions } from './adapter/postgres-adapter.ts';
 export { sqlKeyStore } from './adapter/key-store.ts';
 export type { KeyStoreConnection, SqlKeyStoreOptions } from './adapter/key-store.ts';
@@ -8,4 +8,4 @@ export type { MigrateOptions, MigrateResult } from './migrate.ts';
 export { namesFor, TABLES } from './sql/names.ts';
 export type { Names } from './sql/names.ts';
 export { MIGRATIONS, rolesSql, SCHEMA_VERSION } from './sql/schema.ts';
-export type { Migration, RolesOptions, SchemaOptions } from './sql/schema.ts';
+export type { Migration, RolesOptions, SchemaOptions, StorageSide } from './sql/schema.ts';

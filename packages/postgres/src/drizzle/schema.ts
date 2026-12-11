@@ -8,6 +8,7 @@
 import { sql } from 'drizzle-orm';
 import {
   bigint,
+  boolean,
   bytea,
   char,
   check,
@@ -290,12 +291,16 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
       sequence: bigint('sequence', { mode: 'number' }).notNull(),
       receipt: text('receipt'),
       publishedAt: timestamptz('published_at').notNull().default(MS_NOW),
+      disagrees: boolean('disagrees').notNull().default(false),
     },
     (t) => [
       primaryKey({
         name: 'auditeur_anchor_receipts_pkey',
         columns: [t.anchor, t.tenantId, t.sequence],
       }),
+      index('auditeur_anchor_receipts_disagrees')
+        .on(t.anchor)
+        .where(sql`${t.disagrees}`),
     ],
   );
 
@@ -420,6 +425,7 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
       keyHash: text('key_hash').notNull(),
       windowStart: timestamptz('window_start').notNull(),
       windowEnd: timestamptz('window_end').notNull(),
+      after: integer('after').notNull(),
       count: bigint('count', { mode: 'number' }).notNull(),
       firstAt: timestamptz('first_at').notNull(),
       lastAt: timestamptz('last_at').notNull(),

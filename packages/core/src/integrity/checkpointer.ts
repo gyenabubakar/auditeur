@@ -66,6 +66,10 @@ export interface AnchorRun {
 /**
  * Sends each anchor the checkpoints it has no copy of, oldest first. An anchor that fails
  * stops at that checkpoint and is retried on the next run, so its copies stay in order.
+ *
+ * An anchor that already holds a different copy keeps it: that is what anchors are for. The
+ * receipt records the disagreement, health() and verify() report it, and the anchor goes on
+ * with the next checkpoint, so later copies are not blocked.
  */
 export async function publishToAnchors(
   db: DatabaseAdapter<unknown>,
@@ -78,15 +82,24 @@ export async function publishToAnchors(
     anchors.map(async (anchor) => {
       for (const checkpoint of await db.unanchored(anchor.name, { limit })) {
         try {
-          const receipt = await publishOnce(anchor, checkpoint);
+          const sent = await publishOnce(anchor, checkpoint);
 
           await db.insertAnchorReceipt({
             anchor: anchor.name,
             tenantId: checkpoint.tenantId,
             sequence: checkpoint.sequence,
-            receipt,
+            ...sent,
           });
-          run.published += 1;
+
+          if (sent.disagrees) {
+            run.errors.push(
+              new Error(
+                `Anchor ${anchor.name} holds a different checkpoint for ${checkpoint.tenantId} at ${checkpoint.sequence}: the database was restored from an old backup, or changed. Run verify() with anchors: true.`,
+              ),
+            );
+          } else {
+            run.published += 1;
+          }
         } catch (error) {
           run.errors.push(
             new Error(
@@ -105,17 +118,32 @@ export async function publishToAnchors(
 }
 
 /**
- * Publishes, or finds the copy already there. A write-once store (an R2 bucket lock) refuses a
- * second write of a copy whose receipt was lost to a crash, or that another sealer sent first.
+ * Publishes, unless the anchor already holds a copy: one whose receipt was lost to a crash,
+ * one another sealer sent first, or one from before the database was restored. Looking first
+ * matters: a write-once store (an R2 bucket lock) refuses the second write, while S3 Object
+ * Lock and the file anchor take it and keep the first copy, so the conflict would go unseen.
  */
-async function publishOnce(anchor: Anchor, checkpoint: Checkpoint): Promise<string | null> {
-  try {
-    return await anchor.publish(checkpoint);
-  } catch (error) {
-    const copy = await anchor.fetch?.(checkpoint.tenantId, checkpoint.sequence).catch(() => null);
-
-    if (copy != null && sameCheckpoint(copy, checkpoint)) return null;
-
-    throw error;
+async function publishOnce(
+  anchor: Anchor,
+  checkpoint: Checkpoint,
+): Promise<{ receipt: string | null; disagrees: boolean }> {
+  async function existing(): Promise<Checkpoint | null> {
+    return (await anchor.fetch?.(checkpoint.tenantId, checkpoint.sequence)) ?? null;
   }
+
+  // An anchor credential may only write: a failed look means the copy is unknown, so publish.
+  let copy = await existing().catch(() => null);
+
+  if (copy === null) {
+    try {
+      return { receipt: await anchor.publish(checkpoint), disagrees: false };
+    } catch (error) {
+      // Another sealer may have sent it between the look and the write.
+      copy = await existing().catch(() => null);
+
+      if (copy === null) throw error;
+    }
+  }
+
+  return { receipt: null, disagrees: !sameCheckpoint(copy, checkpoint) };
 }

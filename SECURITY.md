@@ -32,7 +32,7 @@ Before 1.0, only the latest release gets security fixes. Upgrade to it to get on
 
 ## What counts
 
-The [threat model](docs/integrity/threat-model.md) says what Auditeur promises. A way to break
+The [threat model](https://auditeur.dev/docs/integrity/threat-model/) says what Auditeur promises. A way to break
 one of these promises is in scope:
 
 - **Tamper evidence.** A change to stored entries, seals, checkpoints or anchors that

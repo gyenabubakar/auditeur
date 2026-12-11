@@ -1,6 +1,7 @@
 import { InvalidArgumentError } from 'commander';
 import type { Command } from 'commander';
 import { AuditConfigError } from '~/errors.ts';
+import { counted } from '~/plural.ts';
 import type { Auditeur } from '~/auditeur-types.ts';
 import type { Coverage, CoverageOptions } from '~/compliance/coverage.ts';
 import type { CliIo, CommandOptions } from './run.ts';
@@ -116,7 +117,7 @@ export function complianceCommands(cli: Command, io: CliIo, exit: Exit): void {
         return written;
       });
 
-      io.out(`Wrote ${files.length} files to ${folder}: ${files.join(', ')}\n`);
+      io.out(`Wrote ${counted(files.length, 'file')} to ${folder}: ${files.join(', ')}\n`);
     });
 }
 

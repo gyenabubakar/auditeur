@@ -30,7 +30,13 @@ export const soc2: CompliancePack = definePack({
         'auth.mfa_enabled',
         'auth.mfa_disabled',
         'auth.sso_enabled',
+        'auth.sso_updated',
+        'auth.sso_disabled',
+        'auth.passkey_added',
+        'auth.passkey_removed',
         'auth.password_changed',
+        'auth.username_changed',
+        'auth.phone_number_changed',
       ],
       evidence: [
         {
@@ -51,22 +57,24 @@ export const soc2: CompliancePack = definePack({
           filter: 'action:auth.login_failed action:auth.login_blocked',
         },
         {
-          question: 'Every change to how people sign in: MFA, SSO and passwords',
+          question:
+            'Every change to how people sign in: MFA, SSO, passkeys, passwords, usernames and phone numbers',
           translations: {
-            de: 'Jede Änderung daran, wie sich Personen anmelden: MFA, SSO und Passwörter',
-            fr: 'Chaque modification de la façon dont les personnes se connectent : MFA, SSO et mots de passe',
-            es: 'Todos los cambios en cómo inician sesión las personas: MFA, SSO y contraseñas',
-            'pt-BR': 'Todas as alterações na forma como as pessoas fazem login: MFA, SSO e senhas',
-            it: 'Ogni modifica al modo in cui le persone accedono: MFA, SSO e password',
-            nl: 'Elke wijziging in hoe mensen zich aanmelden: MFA, SSO en wachtwoorden',
-            ja: 'ユーザーのサインイン方法に対するすべての変更: MFA、SSO、パスワード',
-            'zh-CN': '人员登录方式的每一次变更：MFA、SSO 和密码',
-            ko: '사용자 로그인 방식에 대한 모든 변경: MFA, SSO, 비밀번호',
-            ar: 'كل تغيير في طريقة تسجيل دخول الأشخاص: المصادقة متعددة العوامل (MFA) وSSO وكلمات المرور',
-            he: 'כל שינוי באופן שבו אנשים נכנסים: MFA, SSO וסיסמאות',
+            de: 'Jede Änderung daran, wie sich Personen anmelden: MFA, SSO, Passkeys, Passwörter, Benutzernamen und Telefonnummern',
+            fr: 'Chaque modification de la façon dont les personnes se connectent : MFA, SSO, clés d’accès, mots de passe, noms d’utilisateur et numéros de téléphone',
+            es: 'Todos los cambios en cómo inician sesión las personas: MFA, SSO, llaves de acceso, contraseñas, nombres de usuario y números de teléfono',
+            'pt-BR':
+              'Todas as alterações na forma como as pessoas fazem login: MFA, SSO, chaves de acesso, senhas, nomes de usuário e números de telefone',
+            it: 'Ogni modifica al modo in cui le persone accedono: MFA, SSO, passkey, password, nomi utente e numeri di telefono',
+            nl: 'Elke wijziging in hoe mensen zich aanmelden: MFA, SSO, passkeys, wachtwoorden, gebruikersnamen en telefoonnummers',
+            ja: 'ユーザーのサインイン方法に対するすべての変更: MFA、SSO、パスキー、パスワード、ユーザー名、電話番号',
+            'zh-CN': '人员登录方式的每一次变更：MFA、SSO、通行密钥、密码、用户名和电话号码',
+            ko: '사용자 로그인 방식에 대한 모든 변경: MFA, SSO, 패스키, 비밀번호, 사용자 이름, 전화번호',
+            ar: 'كل تغيير في طريقة تسجيل دخول الأشخاص: المصادقة متعددة العوامل (MFA) وSSO ومفاتيح المرور وكلمات المرور وأسماء المستخدمين وأرقام الهاتف',
+            he: 'כל שינוי באופן שבו אנשים נכנסים: MFA, SSO, מפתחות גישה, סיסמאות, שמות משתמש ומספרי טלפון',
           },
           filter:
-            'action:auth.mfa_enabled action:auth.mfa_disabled action:auth.sso_enabled action:auth.password_changed outcome:allowed',
+            'action:auth.mfa_enabled action:auth.mfa_disabled action:auth.sso_enabled action:auth.sso_updated action:auth.sso_disabled action:auth.passkey_added action:auth.passkey_removed action:auth.password_changed action:auth.username_changed action:auth.phone_number_changed outcome:allowed',
         },
       ],
       limits: [
@@ -84,7 +92,9 @@ export const soc2: CompliancePack = definePack({
         'member.joined',
         'member.removed',
         'api_key.created',
+        'api_key.updated',
         'api_key.revoked',
+        'api_key.expired',
         'auth.sessions_revoked',
       ],
       evidence: [
@@ -122,7 +132,26 @@ export const soc2: CompliancePack = definePack({
             he: 'כל הסרת גישה במהלך התקופה',
           },
           filter:
-            'action:member.removed action:api_key.revoked action:auth.sessions_revoked outcome:allowed',
+            'action:member.removed action:api_key.revoked action:api_key.expired action:auth.sessions_revoked outcome:allowed',
+        },
+        {
+          question:
+            'Every API key changed in the period: its end date, its name, or turned on or off',
+          translations: {
+            de: 'Jeder im Zeitraum geänderte API-Schlüssel: Ablaufdatum, Name oder ein- oder ausgeschaltet',
+            fr: 'Chaque clé d’API modifiée sur la période : date de fin, nom, ou activée ou désactivée',
+            es: 'Todas las claves de API modificadas en el período: fecha de fin, nombre, o activadas o desactivadas',
+            'pt-BR':
+              'Todas as chaves de API alteradas no período: data de término, nome, ou ativadas ou desativadas',
+            it: 'Ogni chiave API modificata nel periodo: data di scadenza, nome, o attivata o disattivata',
+            nl: 'Elke API-sleutel die in de periode is gewijzigd: einddatum, naam, of in- of uitgeschakeld',
+            ja: '期間内に変更されたすべてのAPIキー: 有効期限、名前、有効化または無効化',
+            'zh-CN': '期间内每一个被更改的 API 密钥：到期日期、名称，或启用或停用',
+            ko: '해당 기간에 변경된 모든 API 키: 만료일, 이름, 활성화 또는 비활성화',
+            ar: 'كل مفتاح API عُدّل خلال الفترة: تاريخ انتهائه أو اسمه أو تفعيله أو تعطيله',
+            he: 'כל מפתח API ששונה במהלך התקופה: תאריך התפוגה, השם, או הפעלה או השבתה',
+          },
+          filter: 'action:api_key.updated outcome:allowed',
         },
       ],
       limits: [
@@ -297,7 +326,13 @@ export const soc2: CompliancePack = definePack({
       id: 'CC7.1',
       title: 'Watching for risky configuration changes',
       asks: 'Changes to configuration that could weaken security are detected and monitored.',
-      events: ['workspace.settings_updated', 'auth.mfa_disabled', 'auth.sso_enabled'],
+      events: [
+        'workspace.settings_updated',
+        'auth.mfa_disabled',
+        'auth.sso_enabled',
+        'auth.sso_updated',
+        'auth.sso_disabled',
+      ],
       evidence: [
         {
           question: 'Every security setting change in the period',
@@ -315,7 +350,7 @@ export const soc2: CompliancePack = definePack({
             he: 'כל שינוי בהגדרות אבטחה במהלך התקופה',
           },
           filter:
-            'action:workspace.settings_updated action:auth.mfa_disabled action:auth.sso_enabled outcome:allowed',
+            'action:workspace.settings_updated action:auth.mfa_disabled action:auth.sso_enabled action:auth.sso_updated action:auth.sso_disabled outcome:allowed',
         },
       ],
       limits: [

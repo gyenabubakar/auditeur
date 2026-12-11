@@ -1,0 +1,466 @@
+---
+title: 'Verifying the log'
+description: "Check a tenant's chain, checkpoints and anchors with verify(), or export a bundle that an auditor can check offline without trusting you."
+---
+
+The other layers only make tampering **leave marks**. Verifying is how you find the marks. There are two ways:
+`verify()` checks a [tenant](/docs/getting-started/how-it-works/#tenant)'s log in your own database, and a **bundle** lets someone else check a part of it on
+their own machine, without your database and without trusting you. Run the first on a schedule; use the second
+when a customer or an auditor asks for proof.
+
+## Verify in your database
+
+The examples on this page use this instance. It holds only the public key, so it can check signatures but not make
+them, and it has the same anchors as the sealer, so it can read their copies back:
+
+```ts twoslash title="audit.ts"
+import { Pool } from 'pg';
+import { auditeur } from 'auditeur';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { s3Anchor } from 'auditeur/anchors';
+import { MemberInvited, MemberRoleUpdated } from 'auditeur/events/members';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberInvited, MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  signing: {
+    publicKeys: { sig_2026_12: 'E4d0lnfTOFbyCxD8ghCYuqVHmIThG2H82cZ89rk0qU8' },
+  },
+  anchors: [
+    s3Anchor({
+      bucket: 'acme-audit-anchors',
+      region: 'eu-west-1',
+      // Read-only credentials are enough here.
+      accessKeyId: process.env.ANCHOR_AWS_ACCESS_KEY_ID!,
+      secretAccessKey: process.env.ANCHOR_AWS_SECRET_ACCESS_KEY!,
+    }),
+  ],
+});
+```
+
+Then check one tenant:
+
+```ts twoslash title="verify.ts"
+import { Pool } from 'pg';
+import { auditeur } from 'auditeur';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { s3Anchor } from 'auditeur/anchors';
+import { MemberInvited, MemberRoleUpdated } from 'auditeur/events/members';
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberInvited, MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  signing: {
+    publicKeys: { sig_2026_12: 'E4d0lnfTOFbyCxD8ghCYuqVHmIThG2H82cZ89rk0qU8' },
+  },
+  anchors: [
+    s3Anchor({
+      bucket: 'acme-audit-anchors',
+      region: 'eu-west-1',
+      accessKeyId: process.env.ANCHOR_AWS_ACCESS_KEY_ID!,
+      secretAccessKey: process.env.ANCHOR_AWS_SECRET_ACCESS_KEY!,
+    }),
+  ],
+});
+// ---cut---
+const report = await audit.verify({ tenantId: 'tenant_acme', anchors: true });
+
+if (!report.ok) {
+  console.error('The audit log of tenant_acme failed its check', report.problems);
+}
+```
+
+A clean report:
+
+```json title="report"
+{
+  "ok": true,
+  "tenantId": "tenant_acme",
+  "from": 1,
+  "to": 3,
+  "checked": 3,
+  "purged": 0,
+  "checkpoints": 1,
+  "problems": [],
+  "truncated": false,
+  "notes": []
+}
+```
+
+`checked` is how many seals were checked (a seal is the row that links one entry into its tenant's chain; see
+[sealing](/docs/getting-started/how-it-works/#sealing-and-the-sealer)), `checkpoints` how many checkpoint signatures, and `purged` how many
+entries are gone on purpose (a [signed purge record](/docs/privacy/retention/#signed-purge-records) lists them). `problems` holds at most 1000 problems;
+`truncated: true` means there were more.
+
+### What it checks
+
+It reads the chain page by page (1000 seals at a time), so it never holds a whole tenant in memory. For each tenant
+it checks:
+
+1. Each stored entry against its body hash: was the entry changed?
+2. Each seal hash, computed again from its fields: was a seal changed?
+3. Each link: does each seal hold the hash of the one before it, with no number missing?
+4. The search columns, such as `actor_id` or `action`, against the entry body: was a column changed on its own, to
+   hide an entry from searches?
+5. Each checkpoint's signature, and that it matches the chain at its sequence.
+6. With `anchors: true`, each checkpoint against each anchor's copy.
+7. That no entry has waited unsealed for more than an hour (change it with `maxUnsealedMs`).
+8. That each missing entry was deleted by a [purge](/docs/privacy/retention/) with a signed record.
+9. That the newest entries did not stay unsigned too long (only when it has public keys).
+
+Pass `from` and `to` to check part of the chain, for example only what was added since last night's run.
+
+### Read the notes, not only `ok`
+
+`ok: true` means "no problem found", and that depends on what could be checked. `notes` says what could not be:
+
+| Note                                                                       | Why                                    |
+| -------------------------------------------------------------------------- | -------------------------------------- |
+| `No public keys were given, so checkpoint signatures were not checked.`    | The instance has no `signing` option.  |
+| `No public keys were given, so purge records were taken without checking.` | The same, for purge records.           |
+| `anchors: true, but no anchor is configured.`                              | This instance has no `anchors` option. |
+| `Anchor webhook cannot be read back, so it was not checked.`               | A webhook anchor with no `read` URL.   |
+
+A report with `ok: true` and a note is a weaker report. Fix the config until `notes` is empty.
+
+### From the command line
+
+```bash
+npx auditeur verify --tenant tenant_acme --keys audit-keys.json
+```
+
+```text
+Checked 3 seals and 1 checkpoint of tenant_acme, sequences 1 to 3.
+Chain: ok
+```
+
+`--keys` is a JWKS file, such as the one `publicKeys()` returns. Without it, signatures are not checked, and the
+output has a `Note:` line saying so. `--from` and `--to` limit the range, `--json` prints the whole report, and
+`--url` (or `DATABASE_URL`) picks the database. The command exits with 1 when the chain is not ok, so it can fail
+a CI job or a cron alert. `--anchor` compares the checkpoints with an anchor's copies, as `anchors: true` does:
+give it once per anchor, as a URL such as `s3://acme-audit-anchors/`. The forms it takes, and where it reads the
+credentials, are in [the table below](#what-a-bundle-proves-and-what-it-does-not).
+
+### Run it on a schedule
+
+Run `verify()` every night for each tenant, from a job, and alert when `ok` is false. Use `from` to check only the
+new part each night, and check the whole chain once a week. A problem found the next day can be explained. A
+problem found a year later, during an audit, is not.
+
+## What a failure looks like
+
+Each problem names its `kind` and where it is. This is what the CLI prints when one entry was edited in place:
+
+```text
+Checked 5000 seals and 5 checkpoints of tenant_acme, sequences 1 to 5000.
+Problem: {"kind":"body_mismatch","sequence":2417,"eventId":"01M9G2C2Z80GB4RH7M9S7MKB3H"}
+Chain: NOT ok
+```
+
+Every kind, grouped by what it usually means:
+
+| Kind                                  | Fields                          | Means                                                                   |
+| ------------------------------------- | ------------------------------- | ----------------------------------------------------------------------- |
+| **Someone changed the data**          |                                 |                                                                         |
+| `body_mismatch`                       | `sequence`, `eventId`           | An entry was changed, or it names another entry or tenant.              |
+| `hash_mismatch`                       | `sequence`, `eventId`           | A seal's hash is not what its fields hash to.                           |
+| `chain_broken`                        | `sequence`, `eventId`           | A seal does not link to the one before it.                              |
+| `sequence_gap`                        | `from`, `to`                    | Seals are missing.                                                      |
+| `event_missing`                       | `sequence`, `eventId`           | A seal's entry is gone, and no signed purge record lists it.            |
+| `duplicate_entry`                     | `sequence`, `eventId`           | A sealed entry is stored twice: one copy was added.                     |
+| `projection_mismatch`                 | `sequence`, `eventId`, `column` | A search column was changed on its own.                                 |
+| `head_mismatch`                       | `sequence`                      | The tenant's head row does not match its newest seal.                   |
+| `checkpoint_mismatch`                 | `sequence`                      | The chain was rewritten under a signed checkpoint.                      |
+| `chain_truncated`                     | `sequence`                      | Seals were cut off the end of a signed chain.                           |
+| `checkpoint_signature_invalid`        | `sequence`, `keyId`             | A checkpoint was changed, or signed by another key.                     |
+| `purge_signature_invalid`             | `purgeId`, `keyId`              | A purge record was changed, or signed by another key.                   |
+| `anchor_disagrees`                    | `anchor`, `sequence`            | An anchor's copy differs from the checkpoint in the database or bundle. |
+| `anchor_missing`                      | `anchor`, `sequence`            | An anchor lacks a copy older than one it has.                           |
+| `checkpoint_missing`                  | `anchor`, `sequence`            | An anchor holds a signed checkpoint the database or bundle lacks.       |
+| **A key is missing from your config** |                                 |                                                                         |
+| `checkpoint_unknown_key`              | `sequence`, `keyId`             | A checkpoint names a key you did not give.                              |
+| `purge_unknown_key`                   | `purgeId`, `keyId`              | A purge record names a key you did not give.                            |
+| **Something is not running**          |                                 |                                                                         |
+| `unsealed_too_old`                    | `eventId`, `ageMs`              | An entry is still unsealed: the sealer is not running.                  |
+| `checkpoint_overdue`                  | `fromSequence`                  | The newest entries stayed unsigned too long: the signer is not running. |
+| **Bundles only**                      |                                 |                                                                         |
+| `bundle_malformed`                    | `line`, `reason`                | A line of the bundle could not be read.                                 |
+
+## What to do when a check fails
+
+1. **Rule out the dull causes first.** `unsealed_too_old` and `checkpoint_overdue` mean a process is down: start
+   the sealer and run the check again. `checkpoint_unknown_key` almost always means an old public key is missing
+   from `publicKeys` after a rotation: add it back.
+2. **Keep the evidence.** Save the full report (`--json`). Export a bundle of the range now, and take a database
+   snapshot. Do not try to repair anything: the tables refuse changes anyway, and a "repaired" log would hide what
+   happened.
+3. **Find what changed.** The problem names the sequence and the entry id. Compare that entry with the same entry
+   in a backup, in a bundle you exported earlier, or in the anchor's copy of the checkpoint. Your database's own
+   logs (for example pgAudit) can show who ran the query.
+4. **If the signing key may have leaked,** [rotate it](/docs/integrity/signing/#rotate-a-key).
+5. **Treat it as a security incident.** Follow your incident process, and tell the people it says to tell:
+   your security lead, your auditor, maybe your customers.
+
+The broken spot stays broken forever. `verify()` will report it on every run from now on, by design: an audit log
+that could be "fixed" could also be quietly changed. Write down what happened and what you did, so an auditor who
+sees the problem also sees your explanation. To check that the rest of the chain is fine, run `verify()` with a
+`from` after the broken spot.
+
+## Bundles: proof for someone who does not trust you
+
+`verify()` runs on your machine, against your database, with your code. A customer or an auditor has no reason to
+believe its output: you could have changed any of those. A **bundle** fixes that. It is a file with a range of one
+tenant's chain, with everything needed to check it, and nothing else.
+
+### Export a bundle
+
+```ts twoslash title="export-bundle.ts"
+import { Pool } from 'pg';
+import { auditeur } from 'auditeur';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { s3Anchor } from 'auditeur/anchors';
+import { MemberInvited, MemberRoleUpdated } from 'auditeur/events/members';
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberInvited, MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  signing: {
+    publicKeys: { sig_2026_12: 'E4d0lnfTOFbyCxD8ghCYuqVHmIThG2H82cZ89rk0qU8' },
+  },
+  anchors: [
+    s3Anchor({
+      bucket: 'acme-audit-anchors',
+      region: 'eu-west-1',
+      accessKeyId: process.env.ANCHOR_AWS_ACCESS_KEY_ID!,
+      secretAccessKey: process.env.ANCHOR_AWS_SECRET_ACCESS_KEY!,
+    }),
+  ],
+});
+// ---cut---
+import { createWriteStream } from 'node:fs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+
+await pipeline(
+  Readable.from(audit.exportBundle({ tenantId: 'tenant_acme', from: 1, to: 5000 })),
+  createWriteStream('acme.ndjson'),
+);
+```
+
+`exportBundle()` streams the bundle line by line, so a large range never sits in memory.
+
+- **The end is always signed.** `to` is moved forward to the next checkpoint, so a checkpoint signs the last
+  entry. If there is no checkpoint after `to` yet, the bundle ends unsigned and will not verify as ok: wait for the
+  next checkpoint (5 minutes at most by default) and export again.
+- **One entry.** `exportBundle({ tenantId, eventId })` exports the smallest range that proves one entry: from that
+  entry to the next checkpoint. Use it when a customer disputes a single event.
+
+An export is a read of the log, and it is treated like one: your [`authorize` function](/docs/reading/querying/#who-may-read-what) is asked, with operation
+`export`; a reader in another tenant's context is refused; and the export is [itself logged](/docs/reading/querying/#every-read-is-logged) as an
+`audit_log.exported` entry with format `bundle`.
+
+### What is inside
+
+A bundle is NDJSON: one JSON value per line. This is a real one, with the long entry bodies cut short:
+
+```json title="acme.ndjson"
+{"type":"auditeur.bundle","v":1,"tenantId":"tenant_acme","from":1,"to":3,"createdAt":"2026-12-10T09:15:00.000Z"}
+{"type":"key","jwk":{"kty":"OKP","crv":"Ed25519","x":"E4d0lnfTOFbyCxD8ghCYuqVHmIThG2H82cZ89rk0qU8","kid":"sig_2026_12","alg":"EdDSA","use":"sig"}}
+{"type":"checkpoint","tenantId":"tenant_acme","sequence":3,"headHash":"8f73a671cb298f69a334cc6bcc28b552780f9cdc8e2305752d7bea12988ff33a","createdAt":"2026-12-10T09:15:00.000Z","keyId":"sig_2026_12","signature":"G7aazKjIdO5AF5afmh-9-sTo846-sKA8si-ASSE3GSl__5jxPkKHvvyvTSrYwGegCTrWtJf90GlZnyULsWFFBA"}
+{"type":"link","sequence":1,"eventId":"01M9G2C2Z57MJY4SXZKGJ9G073","prevHash":null,"hash":"a3044757cc5fe443eb44cb5e5346d548b79b4621c552a91552d0aa6dc6757e6c","sealedAt":"2026-12-10T09:15:00.000Z","entry":{"recordedAt":"2026-12-10T09:15:00.000Z","bodyHash":"1fff7f4d62b323f7befb842212a86f8a4db0c7923f8e4c03f6ff85882aab34a1","body":"eyJhY3Rpb24iOiJtZW1iZXIucm9sZV91cGRhdGVkIiwi…"}}
+{"type":"link","sequence":2,"eventId":"01M9G2C2Z80GB4RH7M9S7MKB3H","prevHash":"a3044757cc5fe443eb44cb5e5346d548b79b4621c552a91552d0aa6dc6757e6c","hash":"d4d98667a3d8983e330abaf8760c14e78fb38f5df229d49f8da86269a3c6c93d","sealedAt":"2026-12-10T09:15:00.000Z","entry":{"recordedAt":"2026-12-10T09:15:00.000Z","bodyHash":"859e91747ae7e259a8c0747dfdb68984c55442659e30eb32edc763b0050c9f75","body":"eyJhY3Rpb24iOiJtZW1iZXIucm9s…"}}
+{"type":"link","sequence":3,"eventId":"01M9G2C2Z95BP4C79ARSD6HJDS","prevHash":"d4d98667a3d8983e330abaf8760c14e78fb38f5df229d49f8da86269a3c6c93d","hash":"8f73a671cb298f69a334cc6bcc28b552780f9cdc8e2305752d7bea12988ff33a","sealedAt":"2026-12-10T09:15:00.000Z","entry":{"recordedAt":"2026-12-10T09:15:00.000Z","bodyHash":"bb87d7f5b1cfce25bf2bcfab2df8d15b624080c0a9b2a36e97716b2f550c98cf","body":"eyJhY3Rpb24iOiJtZW1iZXIucm9s…"}}
+```
+
+In order: a header with the range, the public keys that signed, the checkpoints (and any purge records) in the
+range, then one `link` per seal. Look at the hashes: each link's `prevHash` is the `hash` of the line above it, and
+the checkpoint's `headHash` is the `hash` of the last link.
+
+Each `body` is the stored entry, byte for byte, in base64url. Decoded, the main fields of link 2's body look like
+this (the real body has more, such as `id`, `outcome` and `target`):
+
+```json title="link 2, body decoded (shortened)"
+{
+  "action": "member.role_updated",
+  "actor": { "type": "user", "user": { "email": null, "id": "usr_ada", "name": null } },
+  "affectedUser": {
+    "email": { "$enc": { "alg": "A256GCM", "ct": "…", "iv": "…", "kid": "sk_c3a8…", "v": 1 } },
+    "id": "usr_lin",
+    "name": { "$enc": { "alg": "A256GCM", "ct": "…", "iv": "…", "kid": "sk_c3a8…", "v": 1 } }
+  },
+  "changes": { "after": { "role": "admin" }, "before": { "role": "member" }, "fields": ["role"] },
+  "tenantId": "tenant_acme"
+}
+```
+
+Only `pii()` and `sensitive()` values ([personal data markers](/docs/getting-started/how-it-works/#personal-data-markers))
+stay encrypted, such as Lin's name and email above. Everything else is
+readable: who did what, to which id, and when. Keep that in mind before you send a bundle to someone. The auditor
+checks hashes of the stored bytes, so they never need your keys to decrypt anything.
+
+### The auditor checks it
+
+The auditor needs two files: the bundle from you, and your public keys, which they should take from your published
+JWKS (ideally a copy they saved long ago), not from the same email as the bundle.
+
+```bash
+npx auditeur verify --bundle acme.ndjson --keys audit-keys.json
+```
+
+```text
+Checked 3 entries and 1 checkpoint of tenant_acme, sequences 1 to 3.
+Bundle: ok
+```
+
+No database, no Acme account, no network. This is what they see when the bundle does not match what was signed.
+Here someone changed Lin's new role from `admin` to `owner` inside entry 2:
+
+```text
+Checked 3 entries and 1 checkpoint of tenant_acme, sequences 1 to 3.
+Problem: {"kind":"body_mismatch","sequence":2,"eventId":"01M9G2C2Z80GB4RH7M9S7MKB3H"}
+Bundle: NOT ok
+```
+
+Here someone removed entry 2:
+
+```text
+Checked 2 entries and 1 checkpoint of tenant_acme, sequences 1 to 3.
+Problem: {"kind":"sequence_gap","from":2,"to":2}
+Note: No checkpoint signs the last entry of the range, so it is not proven.
+Bundle: NOT ok
+```
+
+And here someone was smarter: they changed entry 2, computed every hash again, made their own key, signed a new
+checkpoint with it, and put their key in the bundle. The bundle now agrees with itself. Checked against the keys
+the auditor got from you, it fails:
+
+```text
+Checked 3 entries and 1 checkpoint of tenant_acme, sequences 1 to 3.
+Problem: {"kind":"checkpoint_signature_invalid","sequence":3,"keyId":"sig_2026_12"}
+Bundle: NOT ok
+```
+
+### Why `--keys` matters
+
+Run the same forged bundle **without** `--keys`, and there is no problem to report, because every hash and the
+signature are correct for the key inside the bundle:
+
+```text
+Checked 3 entries and 1 checkpoint of tenant_acme, sequences 1 to 3.
+Note: No public keys were given, so the bundle is not ok: the keys inside it were used, and anyone can make a bundle that agrees with its own keys. Check again with the publisher's published keys.
+Bundle: NOT ok
+```
+
+Anyone can make a bundle that agrees with its own keys. So without trusted keys, the verifier never says ok: the
+report has `trusted: false` and `ok: false`, and the command exits with 1. The keys in the bundle are there only
+to help read it.
+
+### In code
+
+The same check runs in code, on any runtime, from `auditeur/verify`. That module pulls in no database code:
+
+```ts twoslash title="check-bundle.ts"
+import { createReadStream } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { verifyBundle } from 'auditeur/verify';
+
+const publicKeys = JSON.parse(await readFile('audit-keys.json', 'utf8'));
+const report = await verifyBundle(createReadStream('acme.ndjson', 'utf8'), { publicKeys });
+```
+
+```json title="report"
+{
+  "ok": false,
+  "trusted": true,
+  "tenantId": "tenant_acme",
+  "from": 1,
+  "to": 3,
+  "checked": 3,
+  "purged": 0,
+  "checkpoints": 1,
+  "covered": true,
+  "problems": [{ "kind": "checkpoint_signature_invalid", "sequence": 3, "keyId": "sig_2026_12" }],
+  "truncated": false,
+  "notes": []
+}
+```
+
+`ok` is true only when there is no problem, `covered` is true (a checkpoint signs the last entry of the range),
+and `trusted` is true (you gave the keys).
+
+The format is written down in the spec (`spec/entry-v1.md`, section 10, in the repository), so an auditor who does
+not want to run your code can write their own verifier.
+
+### What a bundle proves, and what it does not
+
+With your published keys, a bundle that verifies proves: "these entries are exactly what the holder of key
+`sig_2026_12` signed." It does **not** prove the holder was honest, and the holder is you. You could rewrite the
+chain and sign the result with your own key, and the bundle would verify.
+
+What closes that gap is an [anchor](/docs/integrity/anchors/) you do not control. Give the auditor a way to read
+it, such as read-only keys to the S3 bucket, and they check the bundle against it with `--anchor`:
+
+```bash
+AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… AWS_REGION=eu-west-1 \
+  npx auditeur verify --bundle acme.ndjson --keys audit-keys.json --anchor s3://acme-audit-anchors/
+```
+
+Each `checkpoint` line of the bundle is compared with the anchor's copy of the same sequence. Say you rewrote
+entry 2, computed every hash again and signed a new checkpoint with your real key. With the keys alone, that
+bundle is ok. Against the anchor, it is not:
+
+```text
+Checked 3 entries and 1 checkpoint of tenant_acme, sequences 1 to 3.
+Problem: {"kind":"anchor_disagrees","anchor":"s3://acme-audit-anchors/","sequence":3}
+Bundle: NOT ok
+```
+
+What `--anchor` reports:
+
+- `anchor_disagrees`: the anchor's copy of a checkpoint in the bundle is a different one.
+- `anchor_missing`: the anchor has no copy of a checkpoint in the bundle, but it has a newer one. Anchors receive
+  checkpoints oldest first, so this copy should be there.
+- `checkpoint_missing`: the anchor holds a signed checkpoint inside the bundle's range that the bundle left out.
+- A note, not a problem, when the anchor has no copy of the bundle's last checkpoint yet: the anchor is behind,
+  so it does not prove the last entries. Wait for the copy, and check again.
+
+The path of the URL is the anchor's `prefix` (leave it out for the default, `auditeur/`). The anchors you can read
+this way:
+
+| `--anchor`                   | Reads                                                                   | Credentials from the environment                                                                                        |
+| ---------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `s3://bucket/prefix/`        | [`s3Anchor`](/docs/integrity/anchors/#s3-with-object-lock)              | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`; `AWS_ENDPOINT_URL` for an S3-compatible store such as MinIO |
+| `r2://bucket/prefix/`        | [`r2Anchor`](/docs/integrity/anchors/#cloudflare-r2)                    | `CLOUDFLARE_ACCOUNT_ID`, and the R2 token's S3 keys in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`                  |
+| `file:path/to/anchor.ndjson` | [`fileAnchor`](/docs/integrity/anchors/#file)                           | none                                                                                                                    |
+| `https://…`                  | the `read` URL of a [`webhookAnchor`](/docs/integrity/anchors/#webhook) | none: the URL must answer without headers                                                                               |
+
+Give `--anchor` more than once to check several anchors. It works for the database too: `verify --tenant acme
+--anchor s3://…` is `verify({ anchors: true })` from the command line. In code, pass the anchors to
+`verifyBundle()`:
+
+```ts twoslash title="check-bundle-with-anchor.ts"
+import { createReadStream } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { s3Anchor } from 'auditeur/anchors';
+import { verifyBundle } from 'auditeur/verify';
+
+const publicKeys = JSON.parse(await readFile('audit-keys.json', 'utf8'));
+const anchor = s3Anchor({
+  accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
+  secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
+  region: 'eu-west-1',
+  bucket: 'acme-audit-anchors',
+});
+const report = await verifyBundle(createReadStream('acme.ndjson', 'utf8'), {
+  publicKeys,
+  anchors: [anchor],
+});
+```
+
+The anchor only helps while you cannot change it: a bucket with compliance-mode locks, or a server your customer
+runs. An auditor who reads an anchor you fully control learns nothing more than from the keys.

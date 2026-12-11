@@ -123,7 +123,6 @@ export {
   toText,
 } from './query/index.ts';
 export type {
-  ActorView,
   AuditEntryDTO,
   AuditEntryView,
   AuditPageDTO,
@@ -135,18 +134,14 @@ export type {
   ExportOptions,
   FilterAst,
   FilterInput,
-  Hidden,
-  OriginView,
   QueryOptions,
   QueryPage,
   ReadOperation,
   ReadPermission,
-  TargetView,
   TimeRange,
-  UserView,
 } from './query/index.ts';
 export type { ChangesView } from './query/view.ts';
-export type { DecodePermission, Redacted } from './decode.ts';
+export type { DecodePermission } from './decode.ts';
 export type { ResolvedTarget, ResolvedUser, Resolvers } from './pipeline/index.ts';
 export {
   certificateSignatureValid,
@@ -205,6 +200,7 @@ export type {
   KeyStore,
   NewEntry,
   NewHold,
+  OutboxHealth,
   AdapterQuery,
   PlaceHoldRequest,
   PurgePlan,
@@ -213,6 +209,8 @@ export type {
   PurgeRequest,
   PurgeResult,
   CleanUpRequest,
+  ForgetKeys,
+  PurgedKeys,
   AlertState,
   CloseCoalesceRequest,
   CoalesceHit,
@@ -269,19 +267,26 @@ export type {
   RewrapReport,
   SubjectExportOptions,
   TierPurge,
+  UnknownTier,
 } from './lifecycle/index.ts';
 export type {
   Actor,
   ActorType,
+  ActorView,
   ApiKeySnapshot,
   AuditEntry,
   Changes,
   EventSource,
+  Hidden,
   Origin,
+  OriginView,
   Outcome,
+  Redacted,
   Seal,
   TargetSnapshot,
+  TargetView,
   UserSnapshot,
+  UserView,
 } from './types.ts';
 export { presetsOf } from './source.ts';
 export { questionIn } from './compliance/evidence.ts';

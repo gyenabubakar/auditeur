@@ -4,9 +4,10 @@ import { namesFor } from '~/sql/names.ts';
 import { mutationWatcher } from '~/watch/watcher.ts';
 import type { PostgresDriver, SqlExecutor } from '~/executor.ts';
 import type { Names } from '~/sql/names.ts';
+import type { StorageSide } from '~/sql/schema.ts';
 import type { MutationWatcher } from '~/watch/watcher.ts';
 import * as delivery from './delivery.ts';
-import { healthOf, schemaProblems } from './health.ts';
+import { checkSchema, healthOf } from './health.ts';
 import { insertEntries, insertForwarded } from './insert.ts';
 import * as integrity from './integrity.ts';
 import { sqlKeyStore } from './key-store.ts';
@@ -37,6 +38,18 @@ export interface PostgresAdapter<Tx> extends DatabaseAdapter<Tx> {
   expectEveryMutationAudited(): void;
 }
 
+/** A split-storage database was asked for what only the other one holds. */
+export class WrongStorageSideError extends AuditConfigError {
+  constructor(readonly side: StorageSide) {
+    super(WRONG_SIDE[side]);
+  }
+}
+
+const WRONG_SIDE: Record<StorageSide, string> = {
+  log: 'This is the log database of split storage: it has no keys, no outbox and no coalescing counters, which live in the app database. Give this process both: the app database as database, and this one as storage.log.',
+  app: 'This is the app database of split storage: it holds the outbox and the keys, and the log lives in the log database. Give this process both: this one as database, and the log database as storage.log.',
+};
+
 /**
  * The Postgres adapter, on any driver a binding wraps. Before its first write or seal it checks
  * the tables, and throws `AuditConfigError` listing what is wrong.
@@ -46,36 +59,46 @@ export function postgresAdapter<Tx>(
   options: PostgresAdapterOptions = {},
 ): PostgresAdapter<Tx> {
   const n = namesFor(options.schema ?? null);
-  let checked: Promise<void> | undefined;
+  let checked: Promise<StorageSide | null> | undefined;
   let watcher: MutationWatcher | undefined;
 
   function ctx(exec: SqlExecutor): Ctx {
     return { exec, n };
   }
 
-  function ready(): Promise<void> {
-    checked ??= schemaProblems(ctx(driver.pool)).then((problems) => {
-      if (problems.length > 0) {
-        throw new AuditConfigError(`Auditeur's tables are not ready:\n- ${problems.join('\n- ')}`);
+  /**
+   * Checks the tables once, and that this database holds `side`'s tables: with split storage,
+   * the app database holds only the outbox, the keys and the coalescing counters.
+   */
+  async function ready(side: StorageSide): Promise<void> {
+    checked ??= checkSchema(ctx(driver.pool)).then((check) => {
+      if (check.problems.length > 0) {
+        throw new AuditConfigError(
+          `Auditeur's tables are not ready:\n- ${check.problems.join('\n- ')}`,
+        );
       }
+
+      return check.storage;
     });
     // Check again next time, after the tables may have been fixed.
     checked.catch(() => {
       checked = undefined;
     });
 
-    return checked;
+    const storage = await checked;
+
+    if (storage !== null && storage !== side) throw new WrongStorageSideError(storage);
   }
 
   /** The pool, once the tables are checked, so a missing table gives a clear error. */
-  async function checkedPool(): Promise<Ctx> {
-    await ready();
+  async function checkedPool(side: StorageSide = 'log'): Promise<Ctx> {
+    await ready(side);
 
     return ctx(driver.pool);
   }
 
   async function inTransaction<T>(fn: (ctx: Ctx) => Promise<T>): Promise<T> {
-    await ready();
+    await ready('log');
 
     return driver.transaction((exec) => fn(ctx(exec)));
   }
@@ -96,7 +119,7 @@ export function postgresAdapter<Tx>(
     capabilities: { transactions: 'interactive', sealing: 'both', maxBatch: null },
 
     async insert(tx, rows, insertOptions) {
-      await ready();
+      await ready('log');
 
       const seal = insertOptions?.seal === true;
 
@@ -118,13 +141,13 @@ export function postgresAdapter<Tx>(
       subjectsByEmail(await checkedPool(), tenantId, emailHmacs),
 
     async seal(tenantId, sealOptions) {
-      await ready();
+      await ready('log');
 
       return driver.transaction((exec) => sealPending(ctx(exec), tenantId, sealOptions.limit));
     },
 
     async pendingTenants(sealOptions) {
-      await ready();
+      await ready('log');
 
       return pendingTenants(ctx(driver.pool), sealOptions.limit);
     },
@@ -160,6 +183,8 @@ export function postgresAdapter<Tx>(
     planPurge: async (request) => lifecycle.planPurge(await checkedPool(), request),
     purge: (request) => lifecycle.purge(inTransaction, request),
     cleanUpPurges: (request) => lifecycle.cleanUpPurges(inTransaction, request),
+    forgetKeys: async (tenantId, gone) =>
+      lifecycle.forgetKeys(await checkedPool('app'), tenantId, gone),
     purgeRecords: async (tenantId) => lifecycle.purgeRecords(await checkedPool(), tenantId),
     tierCounts: async (tenantId) => lifecycle.tierCounts(await checkedPool(), tenantId),
     uncertifiedErasures: async (listOptions) =>
@@ -183,23 +208,28 @@ export function postgresAdapter<Tx>(
     setAlertState: async (state) => delivery.setAlertState(await checkedPool(), state),
 
     async coalesce(tx, hit) {
-      await ready();
+      await ready('app');
 
       return delivery.coalesce(tx === null ? ctx(driver.pool) : ctx(driver.inTransaction(tx)), hit);
     },
     closedCoalesceWindows: async (windowOptions) =>
-      delivery.closedWindows(await checkedPool(), windowOptions),
-    closeCoalesceWindow: (request) => delivery.closeWindow(inTransaction, request),
+      delivery.closedWindows(await checkedPool('app'), windowOptions),
+    async closeCoalesceWindow(request) {
+      await ready('app');
+
+      return delivery.closeWindow((fn) => driver.transaction((exec) => fn(ctx(exec))), request);
+    },
 
     async insertIntake(tx, rows) {
-      await ready();
+      await ready('app');
 
       if (tx === null) return driver.transaction((exec) => delivery.insertIntake(ctx(exec), rows));
 
       return delivery.insertIntake(ctx(driver.inTransaction(tx)), rows);
     },
-    intake: async (intakeOptions) => delivery.intake(await checkedPool(), intakeOptions.limit),
-    deleteIntake: async (keys) => delivery.deleteIntake(await checkedPool(), keys),
+    intake: async (intakeOptions) => delivery.intake(await checkedPool('app'), intakeOptions.limit),
+    deleteIntake: async (keys) => delivery.deleteIntake(await checkedPool('app'), keys),
+    intakeHealth: async () => delivery.intakeHealth(await checkedPool('app')),
     insertForwarded: (rows) => inTransaction((c) => insertForwarded(c, rows)),
 
     ...watching(),
@@ -219,6 +249,7 @@ export function postgresAdapter<Tx>(
         {
           names: n,
           executor: (tx) => (tx === null ? driver.pool : driver.inTransaction(tx as Tx)),
+          ready: () => ready('app'),
         },
         { kek, readWith },
         options.keyStore,

@@ -1,0 +1,67 @@
+---
+title: 'UI'
+description: 'Ready-made audit log pages for your customers: filter, saved questions, CSV export and a before and after view, installed as code you own.'
+icon: ph-layout
+---
+
+Your customers want to see what happened in their workspace: who changed a role, who exported data, which API
+key was refused. This section shows how to give them an audit log page in your app, built from blocks you install
+and then own.
+
+## What the page gives your customers
+
+The page reads the same log your app writes. A customer at Acme opens it and can:
+
+| They can                  | How it works                                                                                                                                                                              |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Filter the log            | Type `key:value` terms, such as `actor:ada@acme.dev outcome:denied created:2026-12`. The input suggests keys and shows why a term is wrong.                                               |
+| Ask a saved question      | A **Questions** menu lists ready filters, such as "Every role change", from your [compliance packs](/docs/compliance/packs/).                                                             |
+| Export what they see      | **Export CSV** downloads the entries that match the filter, streamed from your server.                                                                                                    |
+| Open one entry            | A side sheet shows everything: who, on what, from where, the request, the [seal](/docs/getting-started/how-it-works/#sealing-and-the-sealer), and a before and after table of the change. |
+| Read a long log           | The table loads the next page as they scroll and only draws the rows on screen, so a long log stays fast.                                                                                 |
+| Share a question          | The filter can live in the address, so `/audit?filter=outcome%3Adenied` is a link they can send.                                                                                          |
+| Read it in their language | The texts come in 12 languages, Arabic and Hebrew included, and the layout mirrors for right-to-left.                                                                                     |
+
+Each entry is described in a sentence such as "Ada Moreau changed the role of Lin Park to admin". The sentence
+comes from the event's `describe`, so your own events read as well as Auditeur's catalog does (see
+[Describing entries](/docs/reading/describing/)).
+
+What a customer sees also depends on who they are. Your server decides, per reader, whether personal data, such as
+names and emails, is shown decrypted, shown as "hidden", or whether they may read the log at all. The
+[SvelteKit page](/docs/ui/sveltekit/#decide-who-reads-what) shows how.
+
+## Frameworks
+
+| Framework | Status                                                                                        |
+| --------- | --------------------------------------------------------------------------------------------- |
+| SvelteKit | Available: [shadcn-svelte](https://shadcn-svelte.com) blocks and `@auditeur/svelte`.          |
+| React     | Planned: shadcn blocks ([issue #10](https://github.com/gyenabubakar/auditeur/issues/10)).     |
+| Vue       | Planned: shadcn-vue blocks ([issue #11](https://github.com/gyenabubakar/auditeur/issues/11)). |
+
+Not on Svelte today? The server half works with any framework: `toDTOPage()` turns a page of entries into plain
+JSON, with a `label`, a `description` in parts, the actor, the target and the changes. Draw it however you like.
+See [Reading from a browser](/docs/reading/browser/).
+
+## How the parts fit
+
+The page has three parts, and each one has a single job.
+
+- **Your server** holds every decision about access. A remote function (or an endpoint) reads one page with
+  `audit.bind(reader).query(input)`, where the reader comes from the session, never from the browser. Your
+  `authorize` function then decides what that reader sees. Every read is [itself logged](/docs/reading/querying/#every-read-is-logged), as `audit_log.viewed`.
+- **The headless state**, `@auditeur/svelte`, has no markup. `AuditLogState` keeps the filter, the entries, the
+  next-page cursor and the selected entry, and drops a slow answer when a newer filter has started. It talks to
+  your server only through an `AuditSource`: three plain async functions, `query`, `presets` and `export`.
+- **The blocks** are Svelte components that [shadcn-svelte](https://shadcn-svelte.com) copies into
+  `#lib/components/audit-log/`. They are not a package you update: they are your code. Change the markup, the
+  classes or the texts as you like.
+
+Why split it like this? The server part is the part that must be right for security, so it stays small and in your
+hands. The state part is the hard logic (paging, the order of answers, the filter in the address), so it lives in a
+tested package. And the look of the page belongs to your app, so it is plain code in your repository. If you
+want your own table, keep the state and drop the blocks.
+
+## Pages in this section
+
+1. [Add an audit log page to SvelteKit](/docs/ui/sveltekit/): a step-by-step tutorial, from `shadcn-svelte add` to
+   a working page with access rules, columns, languages and your own table.

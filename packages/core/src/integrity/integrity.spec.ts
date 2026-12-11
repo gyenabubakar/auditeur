@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MemberRoleUpdated } from '~/_test/events.ts';
+import { rewrittenHistory } from '~/_test/rewritten-history.ts';
 import { createInstance } from '~/auditeur.ts';
 import { diff } from '~/diff.ts';
 import { AuditConfigError, AuditPermissionError } from '~/errors.ts';
@@ -137,8 +138,8 @@ describe('anchors', () => {
     expect(first).toMatchObject({ checkpoints: 1, anchored: 1 });
     expect(first.anchorErrors).toHaveLength(1);
     expect((await t.audit.health()).anchors).toEqual([
-      { name: 'good', behind: 0, oldestMs: null },
-      { name: 'flaky', behind: 1, oldestMs: 0 },
+      { name: 'good', behind: 0, oldestMs: null, disagrees: 0 },
+      { name: 'flaky', behind: 1, oldestMs: 0, disagrees: 0 },
     ]);
 
     flaky.fail = false;
@@ -194,9 +195,116 @@ describe('anchors', () => {
 
     expect(await sealer.seal()).toMatchObject({ anchored: 1, anchorErrors: [] });
     expect((await sealer.health()).anchors).toEqual([
-      { name: 'locked', behind: 0, oldestMs: null },
+      { name: 'locked', behind: 0, oldestMs: null, disagrees: 0 },
     ]);
   });
+
+  it('publishes to an anchor whose credential can write but not read', async () => {
+    const copies: Checkpoint[] = [];
+    const writeOnly: Anchor = {
+      name: 'write-only',
+      async publish(checkpoint) {
+        copies.push(checkpoint);
+
+        return null;
+      },
+      fetch: async () => {
+        throw new Error('403 Forbidden');
+      },
+    };
+
+    const t = setup({ signing: SIGNING, checkpoints: { every: 1 }, anchors: [writeOnly] });
+
+    await t.write(1);
+
+    expect(await t.audit.seal()).toMatchObject({ anchored: 1, anchorErrors: [] });
+    expect(copies).toHaveLength(1);
+  });
+
+  // After a restore from an old backup, the sealer signs new checkpoints at sequences the
+  // anchors already hold copies of, from before the restore.
+  async function restored(anchor: Anchor & { stored: Map<number, Checkpoint> }) {
+    const before = setup({ signing: SIGNING, checkpoints: { every: 1 } });
+
+    for (let sequence = 1; sequence <= 2; sequence++) {
+      await before.write(1);
+      await before.audit.seal();
+    }
+
+    for (const copy of await before.database.checkpoints(TENANT, {
+      fromSequence: 1,
+      toSequence: null,
+      limit: 10,
+    })) {
+      anchor.stored.set(copy.sequence, copy);
+    }
+
+    // The restored database: a different entry at sequence 1, so a different checkpoint.
+    const after = setup({ signing: SIGNING, checkpoints: { every: 1 }, anchors: [anchor] });
+
+    after.tick(1000);
+    await after.write(1);
+
+    return after;
+  }
+
+  for (const [kind, overwrite] of [
+    ['refuses overwrites (an R2 bucket lock)', 'refuse'],
+    ['takes overwrites and keeps the first copy (S3 Object Lock, the file anchor)', 'keep'],
+  ] as const) {
+    it(`reports a restore and keeps going, when the anchor ${kind}`, async () => {
+      const anchor = {
+        name: 'locked',
+        stored: new Map<number, Checkpoint>(),
+        async publish(checkpoint: Checkpoint) {
+          if (anchor.stored.has(checkpoint.sequence)) {
+            if (overwrite === 'refuse') throw new Error('ObjectLockedByBucketPolicy');
+
+            return 'v2';
+          }
+
+          anchor.stored.set(checkpoint.sequence, checkpoint);
+
+          return 'v1';
+        },
+        fetch: async (_tenantId: string, sequence: number) => anchor.stored.get(sequence) ?? null,
+      };
+
+      const t = await restored(anchor);
+      const first = await t.audit.seal();
+
+      expect(first.anchored).toBe(0);
+      expect(first.anchorErrors.map((error) => error.message)).toEqual([
+        expect.stringContaining('Anchor locked holds a different checkpoint for tenant_acme at 1'),
+      ]);
+
+      const health = await t.audit.health();
+
+      expect(health.anchors).toEqual([{ name: 'locked', behind: 0, oldestMs: null, disagrees: 1 }]);
+      expect(health.warnings).toContainEqual(
+        expect.stringContaining('Anchor locked holds 1 checkpoint that differs'),
+      );
+
+      // Sequence 2 is in the anchor too, from before the restore: it disagrees as well.
+      await t.write(1);
+
+      expect((await t.audit.seal()).anchorErrors).toHaveLength(1);
+
+      // A later checkpoint is not blocked.
+      await t.write(1);
+
+      expect(await t.audit.seal()).toMatchObject({ anchored: 1, anchorErrors: [] });
+      expect([...anchor.stored.keys()]).toEqual([1, 2, 3]);
+
+      const report = await t.audit.verify({ tenantId: TENANT, anchors: true });
+
+      expect(report.ok).toBe(false);
+      expect(report.problems).toEqual([
+        { kind: 'anchor_disagrees', anchor: 'locked', sequence: 2 },
+        { kind: 'anchor_disagrees', anchor: 'locked', sequence: 1 },
+      ]);
+    });
+  }
 
   it('refuses two anchors with one name', () => {
     expect(() => setup({ anchors: [recordingAnchor('x'), recordingAnchor('x')] })).toThrow(
@@ -407,6 +515,65 @@ describe('bundles', () => {
     expect(report).toMatchObject({ ok: false, covered: false });
     expect(report.problems).toEqual([
       { kind: 'bundle_malformed', line: 1, reason: 'the range has no entries' },
+    ]);
+  });
+
+  it('catches a rewritten bundle, signed again with the real key, by its anchors', async () => {
+    const listed = recordingAnchor('listed');
+    const fetched: Anchor = {
+      name: 'fetched',
+      publish: async () => null,
+      fetch: async (_tenantId, sequence) =>
+        listed.copies.find((copy) => copy.sequence === sequence) ?? null,
+    };
+
+    const { honest, rewritten, publicKeys } = await rewrittenHistory([listed]);
+
+    // The keys alone cannot tell the two apart.
+    expect(await verifyBundle([rewritten], { publicKeys })).toMatchObject({ ok: true });
+
+    const report = await verifyBundle([rewritten], { publicKeys, anchors: [listed, fetched] });
+
+    expect(report.ok).toBe(false);
+    expect(report.problems).toEqual([
+      { kind: 'anchor_disagrees', anchor: 'listed', sequence: 2 },
+      { kind: 'anchor_disagrees', anchor: 'listed', sequence: 4 },
+      { kind: 'anchor_disagrees', anchor: 'fetched', sequence: 4 },
+      { kind: 'anchor_disagrees', anchor: 'fetched', sequence: 2 },
+    ]);
+    expect(await verifyBundle([honest], { publicKeys, anchors: [listed, fetched] })).toMatchObject({
+      ok: true,
+      problems: [],
+      notes: [],
+    });
+  });
+
+  it('reports anchored checkpoints a bundle lacks, and says when the anchor is behind', async () => {
+    const anchor = recordingAnchor();
+    const { honest, publicKeys } = await rewrittenHistory([anchor]);
+    const withoutFirst = honest
+      .split('\n')
+      .filter((line) => !(line.includes('"checkpoint"') && line.includes('"sequence":2,')))
+      .join('\n');
+
+    expect(
+      (await verifyBundle([withoutFirst], { publicKeys, anchors: [anchor] })).problems,
+    ).toEqual([{ kind: 'checkpoint_missing', anchor: 'rec', sequence: 2 }]);
+
+    const [first, last] = anchor.copies;
+
+    anchor.copies.splice(0, 2, last!);
+    expect((await verifyBundle([honest], { publicKeys, anchors: [anchor] })).problems).toEqual([
+      { kind: 'anchor_missing', anchor: 'rec', sequence: 2 },
+    ]);
+
+    anchor.copies.splice(0, 1, first!);
+
+    const behind = await verifyBundle([honest], { publicKeys, anchors: [anchor] });
+
+    expect(behind).toMatchObject({ ok: true, problems: [] });
+    expect(behind.notes).toEqual([
+      'Anchor rec has no copy of the checkpoint at 4 yet, so it does not prove the last entries of the bundle.',
     ]);
   });
 });

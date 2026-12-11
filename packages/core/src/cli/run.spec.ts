@@ -1,8 +1,12 @@
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { rewrittenHistory } from '~/_test/rewritten-history.ts';
 import { row } from '~/adapter-tests/rows.ts';
 import { createInstance } from '~/auditeur.ts';
 import { definePack } from '~/compliance/check.ts';
 import { defineEvent } from '~/events/index.ts';
+import { fileAnchor } from '~/integrity/anchors/file.ts';
 import { exportBundle } from '~/integrity/bundle.ts';
 import { checkpointTenant, DEFAULT_CHECKPOINTS } from '~/integrity/checkpointer.ts';
 import { generateSigningKey, importSigningKey } from '~/integrity/signing.ts';
@@ -41,6 +45,7 @@ function io(
     },
     database,
     now: () => new Date('2026-12-08T00:00:00Z'),
+    env: {},
     stdout: () => out,
     stderr: () => err,
   };
@@ -58,6 +63,21 @@ describe('the auditeur command', () => {
 
     expect(cli.stdout()).toContain('Key id: sig_2026_12');
     expect((await importSigningKey('sig_2026_12', privateKey)).keyId).toBe('sig_2026_12');
+  });
+
+  it('prints the config that type-tests/keys-generate.ts compiles', async () => {
+    const cli = io();
+    const typeTest = await readFile(
+      fileURLToPath(new URL('../../type-tests/keys-generate.ts', import.meta.url)),
+      'utf8',
+    );
+    const snippet = /\/\/ keys generate: start\n([\s\S]*?) {2}\/\/ keys generate: end/.exec(
+      typeTest,
+    )![1]!;
+
+    await runCli(['keys', 'generate'], cli);
+
+    expect(cli.stdout()).toContain(`In your config:\n${snippet}`);
   });
 
   it('verifies a bundle file against a JWKS file', async () => {
@@ -82,6 +102,7 @@ describe('the auditeur command', () => {
 
     expect(await runCli(['verify', '--bundle', 'b.ndjson', '--keys', 'keys.json'], cli)).toBe(0);
     expect(cli.stdout()).toContain('Bundle: ok');
+    expect(cli.stdout()).toContain('Checked 2 entries and 1 checkpoint of t,');
 
     const wrong = io({ ...files, 'b.ndjson': bundle.replace(/"hash":"[0-9a-f]/, '"hash":"x') });
 
@@ -92,6 +113,50 @@ describe('the auditeur command', () => {
 
     expect(await runCli(['verify', '--bundle', 'b.ndjson'], keyless)).toBe(1);
     expect(keyless.stdout()).toContain('No public keys were given');
+  });
+
+  it('compares a bundle with an anchor given by --anchor', async () => {
+    const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process
+      ?.env;
+    const path = `${env?.TMPDIR ?? '/tmp'}/auditeur-anchor-${crypto.randomUUID()}.ndjson`;
+    const { honest, rewritten, publicKeys } = await rewrittenHistory([fileAnchor({ path })]);
+    const files = {
+      'honest.ndjson': honest,
+      'rewritten.ndjson': rewritten,
+      'keys.json': JSON.stringify(publicKeys),
+    };
+
+    function args(bundle: string): string[] {
+      return ['verify', '--bundle', bundle, '--keys', 'keys.json', '--anchor', `file:${path}`];
+    }
+
+    const ok = io(files);
+
+    expect(await runCli(args('honest.ndjson'), ok)).toBe(0);
+    expect(ok.stdout()).toContain('Bundle: ok');
+
+    const caught = io(files);
+
+    expect(await runCli(args('rewritten.ndjson'), caught)).toBe(1);
+    expect(caught.stdout()).toContain(
+      `Problem: {"kind":"anchor_disagrees","anchor":"file:${path}","sequence":2}`,
+    );
+    expect(caught.stdout()).toContain('Bundle: NOT ok');
+  });
+
+  it('reads the credentials of an --anchor from the environment', async () => {
+    const bundle = ['verify', '--bundle', 'b.ndjson', '--anchor'];
+    const keyed = io();
+
+    keyed.env = { AWS_ACCESS_KEY_ID: 'AKID', AWS_SECRET_ACCESS_KEY: 'secret' };
+
+    await expect(runCli([...bundle, 's3://audit/'], io())).rejects.toThrow(
+      '--anchor s3://audit/ needs AWS_ACCESS_KEY_ID in the environment',
+    );
+    await expect(runCli([...bundle, 'r2://audit/'], keyed)).rejects.toThrow(
+      /needs CLOUDFLARE_ACCOUNT_ID/,
+    );
+    await expect(runCli([...bundle, 'ftp://audit/'], keyed)).rejects.toThrow(/use s3:\/\//);
   });
 
   it('parses the database commands, and runs them through @auditeur/postgres', async () => {
@@ -217,7 +282,8 @@ describe('coverage and evidence', () => {
       ),
     ).toBe(0);
     expect([...cli.written.keys()]).toEqual(['ev/README.md', 'ev/01-every-ping.csv']);
-    expect(cli.written.get('ev/README.md')).toContain('Every ping: **1** entries');
+    expect(cli.written.get('ev/README.md')).toContain('Every ping: **1** entry\n');
+    expect(cli.stdout()).toContain('Wrote 2 files to ev:');
 
     const empty = io({}, undefined, { './audit.js': {} });
 

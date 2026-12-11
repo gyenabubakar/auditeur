@@ -69,6 +69,7 @@ export async function scratch(database: Database, options: ScratchOptions): Prom
     await migrate(pgDriver(admin) as PostgresDriver<unknown>, {
       schema,
       partition: options.partition ?? null,
+      storage: options.storage ?? null,
     });
   }
 

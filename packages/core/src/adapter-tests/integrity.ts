@@ -201,13 +201,27 @@ export function describeIntegrity<Tx>(withHarness: WithHarness<Tx>): void {
       expect(await mine('a')).toEqual([made]);
       expect((await h.adapter.anchorLag('a')).behind).toBeGreaterThanOrEqual(1);
 
-      const receipt = { anchor: 'a', tenantId: 'tenant_anchor', sequence: 1, receipt: 'v1' };
+      const receipt = {
+        anchor: 'a',
+        tenantId: 'tenant_anchor',
+        sequence: 1,
+        receipt: 'v1',
+        disagrees: false,
+      };
 
       await h.adapter.insertAnchorReceipt(receipt);
-      await h.adapter.insertAnchorReceipt({ ...receipt, receipt: 'v2' });
+      await h.adapter.insertAnchorReceipt({ ...receipt, receipt: 'v2', disagrees: true });
 
       expect(await mine('a')).toEqual([]);
       expect(await mine('b')).toEqual([made]);
+      expect((await h.adapter.anchorLag('a')).disagrees).toBe(0);
+
+      const differs = `differs_${crypto.randomUUID()}`;
+
+      await h.adapter.insertAnchorReceipt({ ...receipt, anchor: differs, disagrees: true });
+
+      expect(await mine(differs)).toEqual([]);
+      expect((await h.adapter.anchorLag(differs)).disagrees).toBe(1);
     }));
 
   it('verifies an untouched chain with its signed checkpoints and anchor copies', () =>

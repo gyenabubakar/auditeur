@@ -27,7 +27,8 @@
     "version-packages": "changeset version && pnpm install --lockfile-only && pnpm format",
     "release": "changeset publish",
     "check": "pnpm format && pnpm typecheck && pnpm lint && pnpm knip && pnpm dup && pnpm test",
-    "check:ci": "pnpm format:check && pnpm typecheck && pnpm lint:check && pnpm knip && pnpm dup && pnpm test"
+    "check:ci": "pnpm format:check && pnpm typecheck && pnpm lint:check && pnpm knip && pnpm dup && pnpm test",
+    "site": "pnpm --filter @auditeur/website run dev"
   },
   "devDependencies": {
     "@changesets/cli": "^3.1.0",

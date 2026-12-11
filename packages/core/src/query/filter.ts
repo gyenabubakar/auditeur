@@ -32,10 +32,15 @@ export interface FilterAst {
   sealed?: boolean;
 }
 
-/** The plain-object form: single values may be given without an array. */
+/**
+ * The plain-object form: single values may be given without an array, and `created` takes the
+ * text a `created:` filter takes (`2026-03`, `>=2026-01-01`) as well as ranges.
+ */
 export type FilterInput = {
   [K in keyof FilterAst]?: FilterAst[K] extends (infer V)[] | undefined
-    ? V | readonly V[]
+    ? K extends 'created'
+      ? V | string | readonly (V | string)[]
+      : V | readonly V[]
     : FilterAst[K];
 };
 

@@ -1,5 +1,6 @@
 import { fromBase64Url } from '~/encoding.ts';
 import type { ChainLink, Checkpoint, PurgeRecord } from '~/adapter.ts';
+import { checkAnchors } from './anchor-check.ts';
 import { parseCheckpoint } from './checkpoint.ts';
 import { importVerifyingKey } from './signing.ts';
 import {
@@ -9,6 +10,7 @@ import {
   Problems,
   PurgedSequences,
 } from './walk.ts';
+import type { Anchor } from './anchor.ts';
 import type { BundleLine } from './bundle.ts';
 import type { Jwks, VerifyingKey } from './signing.ts';
 import type { VerifyProblem } from './walk.ts';
@@ -19,6 +21,12 @@ export interface VerifyBundleOptions {
    * bundle are used, which only proves the bundle is consistent with itself, and `ok` is false.
    */
   publicKeys?: Jwks | Record<string, string | JsonWebKey>;
+  /**
+   * Anchors to compare the bundle's checkpoints with, such as `s3Anchor()` with read access to
+   * the publisher's bucket. Keys alone cannot catch a bundle that whoever holds the database
+   * and the signing key changed and signed again: only the copies sent out before can.
+   */
+  anchors?: readonly Anchor[];
 }
 
 export interface BundleReport {
@@ -169,6 +177,10 @@ export async function verifyBundle(
 
   await checkSignatures(run.checkpoints.values(), keys, run.problems);
 
+  if (options.anchors !== undefined && options.anchors.length > 0) {
+    await compareWithAnchors(run, keys, options.anchors);
+  }
+
   const covered =
     run.checkpoints.has(header.to) &&
     walker.next > header.to &&
@@ -179,6 +191,39 @@ export async function verifyBundle(
   }
 
   return report(run, covered);
+}
+
+/** Runs once the header is read. */
+async function compareWithAnchors(
+  run: BundleRun,
+  keys: ReadonlyMap<string, VerifyingKey>,
+  anchors: readonly Anchor[],
+): Promise<void> {
+  const header = run.header!;
+  const checkpoints = [...run.checkpoints.values()].sort((a, b) => a.sequence - b.sequence);
+  const found = await checkAnchors(
+    {
+      tenantId: header.tenantId,
+      from: header.from,
+      to: header.to,
+      checkpoints,
+      keys,
+      problems: run.problems,
+      notes: run.notes,
+    },
+    anchors,
+  );
+  const last = checkpoints.at(-1);
+
+  if (last === undefined) return;
+
+  for (const [name, copies] of found) {
+    if (!copies.has(last.sequence)) {
+      run.notes.push(
+        `Anchor ${name} has no copy of the checkpoint at ${last.sequence} yet, so it does not prove the last entries of the bundle.`,
+      );
+    }
+  }
 }
 
 async function readLine(run: BundleRun, header: Header, line: BundleLine): Promise<void> {

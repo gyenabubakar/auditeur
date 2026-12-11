@@ -12,12 +12,17 @@ export function agentActor(options: AgentActorOptions): ActorInput {
   return { type: 'agent', name: options.name, onBehalfOf: options.onBehalfOf ?? null };
 }
 
-/** The `result` of an MCP `tools/call` response (spec revision 2026-07-28). */
-export interface McpToolResult {
-  /** `complete`, or `input_required` when the server needs more input first. */
-  resultType?: string;
-  isError?: boolean;
-}
+/**
+ * The `result` of an MCP `tools/call` response (spec revision 2026-07-28), or the
+ * `{ toolResult }` shape of servers older than revision 2024-11-05, which has no error flag.
+ */
+export type McpToolResult =
+  | {
+      /** `complete`, or `input_required` when the server needs more input first. */
+      resultType?: string | undefined;
+      isError?: boolean | undefined;
+    }
+  | { toolResult: unknown };
 
 /** A JSON-RPC error, as an MCP server returns for an unknown tool or a bad request. */
 export interface McpProtocolError {
@@ -87,7 +92,11 @@ function outcomeOf(options: ToolCallOptions): ToolCallOutcome {
 
   if (!options.result) return 'called';
 
-  if (options.result.resultType === 'input_required') return 'input_required';
+  const { result } = options;
 
-  return options.result.isError === true ? 'tool_error' : 'succeeded';
+  if ('toolResult' in result) return 'succeeded';
+
+  if (result.resultType === 'input_required') return 'input_required';
+
+  return result.isError === true ? 'tool_error' : 'succeeded';
 }

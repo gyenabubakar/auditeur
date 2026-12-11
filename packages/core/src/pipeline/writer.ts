@@ -20,8 +20,6 @@ export interface WriterDeps<Tx> {
   events: ReadonlySet<EventHandle>;
   sealing: SealingMode;
   keyStore(): Promise<KeyStore<unknown>>;
-  /** Where entries are sealed and read: `storage.remote`, else `database`. */
-  db: DatabaseAdapter<unknown>;
 }
 
 export interface Writer<Tx> {
@@ -45,11 +43,13 @@ const NO_LINKS: Links = { batchId: null, causedBy: () => null };
 const STAGED = new WeakSet<StagedEntry>();
 
 export function createWriter<Tx>(deps: WriterDeps<Tx>): Writer<Tx> {
-  const { options, events, sealing, db } = deps;
-  const { database } = options;
+  const { options, events, sealing } = deps;
+  // With split storage too: the outbox, the keys and the coalescing counters are all here, so a
+  // write needs only this database and its transaction.
+  const database = options.database as DatabaseAdapter<unknown>;
   const capabilities = database.capabilities;
-  // With split storage, `database` is only the outbox.
-  const remote = options.storage?.remote;
+  const defaultTier = options.retention?.default ?? null;
+  const split = options.storage !== undefined;
   const warned = new Set<string>();
 
   // From an extended event's original to the extension registered in its place.
@@ -95,8 +95,6 @@ export function createWriter<Tx>(deps: WriterDeps<Tx>): Writer<Tx> {
 
     const store = await deps.keyStore();
     const built: Built[] = [];
-    // The keys are in the remote store, which knows nothing of the app's transaction.
-    const keyTx = remote === undefined ? tx : null;
 
     for (const [index, item] of prepared.entries()) {
       const causedBy = index === 0 ? null : links.causedBy(built[0]!);
@@ -105,8 +103,9 @@ export function createWriter<Tx>(deps: WriterDeps<Tx>): Writer<Tx> {
         await build({
           prepared: item,
           keyStore: store,
-          tx: keyTx,
+          tx,
           resolvers: options,
+          defaultTier,
           causedBy,
           batchId: links.batchId,
         }),
@@ -115,25 +114,25 @@ export function createWriter<Tx>(deps: WriterDeps<Tx>): Writer<Tx> {
 
     if (
       prepared.length === 1 &&
-      (await heldBack(db, { tx: keyTx, prepared: prepared[0]!, store }))
+      (await heldBack(database, { tx, prepared: prepared[0]!, store }))
     ) {
       // Counted, not written: the window's summary entry will hold it.
-      return [{ ...built[0]!.entry, recordedAt: await db.now(), seal: null } as AuditEntry];
+      return [{ ...built[0]!.entry, recordedAt: await database.now(), seal: null } as AuditEntry];
     }
 
     let results: InsertResult[];
 
     try {
-      if (remote === undefined) {
-        results = await database.insert(
-          tx as Tx | null,
+      if (split) {
+        results = await database.insertIntake!(
+          tx,
           built.map((item) => item.row),
-          { seal: sealing === 'inline' },
         );
       } else {
-        results = await database.insertIntake!(
-          tx as Tx | null,
+        results = await database.insert(
+          tx,
           built.map((item) => item.row),
+          { seal: sealing === 'inline' },
         );
       }
     } catch (error) {
@@ -147,7 +146,7 @@ export function createWriter<Tx>(deps: WriterDeps<Tx>): Writer<Tx> {
 
     return Promise.all(
       results.map((result, index) => {
-        if (!result.inserted) return decodeEntry(result.entry, store, { tx: keyTx });
+        if (!result.inserted) return decodeEntry(result.entry, store, { tx });
 
         return {
           ...built[index]!.entry,
@@ -256,6 +255,7 @@ export function createWriter<Tx>(deps: WriterDeps<Tx>): Writer<Tx> {
       keyStore: await deps.keyStore(),
       tx: null,
       resolvers: options,
+      defaultTier,
       causedBy: null,
       batchId: null,
     });

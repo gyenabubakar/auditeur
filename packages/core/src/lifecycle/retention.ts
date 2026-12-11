@@ -4,7 +4,7 @@ import type { EventHandle } from '~/events/index.ts';
 export interface RetentionOptions {
   /** How long each tier keeps its entries: `90d`, `12w`, `18m` (months) or `7y`. */
   tiers: Record<string, string>;
-  /** The tier of events that name none. */
+  /** The tier of events that name none. Each entry stores its tier when it is written. */
   default: string;
 }
 

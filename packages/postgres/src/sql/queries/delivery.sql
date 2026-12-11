@@ -119,9 +119,9 @@ set cursor = excluded.cursor, last_fired_at = excluded.last_fired_at
 
 -- name: coalesce
 -- Counts one more entry in its window and returns the count after it.
--- $1: tenant, $2: action, $3: key hash, $4: window start, $5: window end.
-insert into {{coalesce}} (tenant_id, action, key_hash, window_start, window_end, count, first_at, last_at)
-values ($1, $2, $3, $4::timestamptz, $5::timestamptz, 1,
+-- $1: tenant, $2: action, $3: key hash, $4: window start, $5: window end, $6: after.
+insert into {{coalesce}} (tenant_id, action, key_hash, window_start, window_end, after, count, first_at, last_at)
+values ($1, $2, $3, $4::timestamptz, $5::timestamptz, $6::int, 1,
   date_trunc('milliseconds', clock_timestamp()), date_trunc('milliseconds', clock_timestamp()))
 on conflict (tenant_id, action, key_hash, window_start) do update
 set count = {{coalesce}}.count + 1, last_at = excluded.last_at
@@ -132,7 +132,7 @@ returning count::text as count
 select tenant_id, action, key_hash,
   to_char(window_start at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as window_start,
   to_char(window_end at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as window_end,
-  count::text as count,
+  after::text as after, count::text as count,
   to_char(first_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as first_at,
   to_char(last_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as last_at
 from {{coalesce}}
@@ -166,6 +166,11 @@ select entry::text as entry,
 from {{intake}}
 order by recorded_at, tenant_id, id
 limit $1::int
+
+-- name: intake_backlog
+select count(*)::text as pending,
+  round(extract(epoch from clock_timestamp() - min(recorded_at)) * 1000)::bigint::text as oldest
+from {{intake}}
 
 -- name: delete_intake
 -- $1: a JSON list of { tenant_id, id }.

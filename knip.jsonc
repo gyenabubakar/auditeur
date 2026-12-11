@@ -33,10 +33,22 @@
     "website": {
       // shadcn-svelte writes the ui components, so their exports are its own.
       "ignore": ["src/lib/components/ui/**"],
-      // The Cloudflare deploy configs are read by the cf and wrangler CLIs; src/lib/og.ts reads the static
-      // @fontsource files from node_modules by path.
-      "entry": ["cloudflare.config.ts", "wrangler.config.ts"],
-      "ignoreDependencies": ["@fontsource/geist", "@fontsource/merriweather"],
+      // The Cloudflare deploy configs are read by the cf and wrangler CLIs; the content collection loads the
+      // docs pages by glob; src/lib/og.ts reads the static @fontsource files from node_modules by path.
+      "entry": ["cloudflare.config.ts", "wrangler.config.ts", "content/**/*.mdx"],
+      // @lucide/svelte is imported by the shadcn-svelte blocks the docs render through the $registry alias. The
+      // rest are imported only by the docs' twoslash code blocks, which the build type-checks.
+      "ignoreDependencies": [
+        "@fontsource/geist",
+        "@fontsource/merriweather",
+        "@lucide/svelte",
+        "@auditeur/postgres",
+        "@auditeur/svelte",
+        "@modelcontextprotocol/sdk",
+        "@polar-sh/sdk",
+        "@valibot/to-json-schema",
+        "stripe",
+      ],
       "ignoreExportsUsedInFile": true,
     },
     "packages/postgres": {

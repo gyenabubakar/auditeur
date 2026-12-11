@@ -58,7 +58,7 @@ export async function build(request: BuildRequest): Promise<Built> {
     batchId: request.batchId,
     idempotencyKey: p.idempotencyKey,
     occurredAt: p.occurredAt,
-    tier: p.event.options.tier ?? null,
+    tier: p.event.options.tier ?? request.defaultTier,
   };
 
   const subjects = subjectRefs(actor, affectedUser);

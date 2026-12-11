@@ -66,7 +66,13 @@ export const iso27001: CompliancePack = definePack({
       id: 'A.5.16',
       title: 'Identity management',
       asks: 'Identities are managed over their whole life: created, used and removed.',
-      events: ['member.invited', 'member.joined', 'member.removed'],
+      events: [
+        'member.invited',
+        'member.joined',
+        'member.removed',
+        'auth.username_changed',
+        'auth.phone_number_changed',
+      ],
       evidence: [
         {
           question: 'Every identity added or removed',
@@ -86,6 +92,24 @@ export const iso27001: CompliancePack = definePack({
           filter:
             'action:member.invited action:member.joined action:member.removed outcome:allowed',
         },
+        {
+          question: 'Every change to a person’s username or phone number',
+          translations: {
+            de: 'Jede Änderung des Benutzernamens oder der Telefonnummer einer Person',
+            fr: 'Chaque modification du nom d’utilisateur ou du numéro de téléphone d’une personne',
+            es: 'Todos los cambios en el nombre de usuario o el número de teléfono de una persona',
+            'pt-BR':
+              'Todas as alterações no nome de usuário ou no número de telefone de uma pessoa',
+            it: 'Ogni modifica al nome utente o al numero di telefono di una persona',
+            nl: 'Elke wijziging van de gebruikersnaam of het telefoonnummer van een persoon',
+            ja: 'ユーザー名または電話番号のすべての変更',
+            'zh-CN': '人员用户名或电话号码的每一次变更',
+            ko: '사용자 이름 또는 전화번호의 모든 변경',
+            ar: 'كل تغيير في اسم مستخدم شخص أو رقم هاتفه',
+            he: 'כל שינוי בשם המשתמש או במספר הטלפון של אדם',
+          },
+          filter: 'action:auth.username_changed action:auth.phone_number_changed outcome:allowed',
+        },
       ],
       limits: [
         'Identities kept in another system, such as a company directory, log there.',
@@ -96,25 +120,34 @@ export const iso27001: CompliancePack = definePack({
       id: 'A.5.17',
       title: 'Authentication information',
       asks: 'Passwords, keys and other secrets are given out and managed in a controlled way.',
-      events: ['auth.password_changed', 'api_key.created', 'api_key.revoked'],
+      events: [
+        'auth.password_changed',
+        'auth.passkey_added',
+        'auth.passkey_removed',
+        'api_key.created',
+        'api_key.updated',
+        'api_key.revoked',
+      ],
       evidence: [
         {
-          question: 'Every password change and every key made or revoked',
+          question:
+            'Every password change, every passkey added or removed, and every key made, changed or revoked',
           translations: {
-            de: 'Jede Passwortänderung und jeder erstellte oder widerrufene Schlüssel',
-            fr: 'Tout changement de mot de passe et toute clé créée ou révoquée',
-            es: 'Todo cambio de contraseña y toda clave creada o revocada',
-            'pt-BR': 'Toda alteração de senha e toda chave criada ou revogada',
-            it: 'Ogni cambio di password e ogni chiave creata o revocata',
-            nl: 'Elke wachtwoordwijziging en elke aangemaakte of ingetrokken sleutel',
-            ja: 'すべてのパスワード変更と、作成または失効されたすべてのキー',
-            'zh-CN': '所有密码更改，以及所有创建或吊销的密钥',
-            ko: '모든 비밀번호 변경과 생성 또는 폐기된 모든 키',
-            ar: 'كل تغيير لكلمة مرور وكل مفتاح أُنشئ أو أُلغي',
-            he: 'כל שינוי סיסמה וכל מפתח שנוצר או בוטל',
+            de: 'Jede Passwortänderung, jeder hinzugefügte oder entfernte Passkey und jeder erstellte, geänderte oder widerrufene Schlüssel',
+            fr: 'Tout changement de mot de passe, toute clé d’accès ajoutée ou supprimée, et toute clé créée, modifiée ou révoquée',
+            es: 'Todo cambio de contraseña, toda llave de acceso añadida o eliminada, y toda clave creada, modificada o revocada',
+            'pt-BR':
+              'Toda alteração de senha, toda chave de acesso adicionada ou removida, e toda chave criada, alterada ou revogada',
+            it: 'Ogni cambio di password, ogni passkey aggiunta o rimossa, e ogni chiave creata, modificata o revocata',
+            nl: 'Elke wachtwoordwijziging, elke toegevoegde of verwijderde passkey, en elke aangemaakte, gewijzigde of ingetrokken sleutel',
+            ja: 'すべてのパスワード変更、追加または削除されたすべてのパスキー、作成・変更・失効されたすべてのキー',
+            'zh-CN': '所有密码更改、所有添加或移除的通行密钥，以及所有创建、更改或吊销的密钥',
+            ko: '모든 비밀번호 변경, 추가되거나 제거된 모든 패스키, 생성·변경·폐기된 모든 키',
+            ar: 'كل تغيير لكلمة مرور، وكل مفتاح مرور أُضيف أو أُزيل، وكل مفتاح أُنشئ أو عُدّل أو أُلغي',
+            he: 'כל שינוי סיסמה, כל מפתח גישה שנוסף או הוסר, וכל מפתח שנוצר, שונה או בוטל',
           },
           filter:
-            'action:auth.password_changed action:api_key.created action:api_key.revoked outcome:allowed',
+            'action:auth.password_changed action:auth.passkey_added action:auth.passkey_removed action:api_key.created action:api_key.updated action:api_key.revoked outcome:allowed',
         },
       ],
       limits: [
@@ -208,6 +241,8 @@ export const iso27001: CompliancePack = definePack({
         'auth.login_blocked',
         'auth.mfa_enabled',
         'auth.mfa_disabled',
+        'auth.sso_enabled',
+        'auth.sso_disabled',
       ],
       evidence: [
         {
@@ -228,21 +263,22 @@ export const iso27001: CompliancePack = definePack({
           filter: 'action:auth.login_failed action:auth.login_blocked',
         },
         {
-          question: 'Every time MFA was turned on or off',
+          question: 'Every time MFA or SSO was turned on or off',
           translations: {
-            de: 'Jedes Mal, wenn MFA ein- oder ausgeschaltet wurde',
-            fr: 'Chaque activation ou désactivation de la MFA',
-            es: 'Cada vez que se activó o desactivó la MFA',
-            'pt-BR': 'Toda vez que a MFA foi ativada ou desativada',
-            it: "Ogni volta che l'MFA è stata attivata o disattivata",
-            nl: 'Elke keer dat MFA aan- of uitgezet is',
-            ja: 'MFAが有効化または無効化されたすべての場合',
-            'zh-CN': '每次开启或关闭 MFA',
-            ko: 'MFA가 켜지거나 꺼진 모든 경우',
-            ar: 'كل مرة جرى فيها تفعيل المصادقة متعددة العوامل (MFA) أو تعطيلها',
-            he: 'כל פעם ש-MFA הופעל או כובה',
+            de: 'Jedes Mal, wenn MFA oder SSO ein- oder ausgeschaltet wurde',
+            fr: 'Chaque activation ou désactivation de la MFA ou du SSO',
+            es: 'Cada vez que se activó o desactivó la MFA o el SSO',
+            'pt-BR': 'Toda vez que a MFA ou o SSO foi ativado ou desativado',
+            it: "Ogni volta che l'MFA o l'SSO è stato attivato o disattivato",
+            nl: 'Elke keer dat MFA of SSO aan- of uitgezet is',
+            ja: 'MFAまたはSSOが有効化または無効化されたすべての場合',
+            'zh-CN': '每次开启或关闭 MFA 或 SSO',
+            ko: 'MFA 또는 SSO가 켜지거나 꺼진 모든 경우',
+            ar: 'كل مرة جرى فيها تفعيل المصادقة متعددة العوامل (MFA) أو SSO أو تعطيلهما',
+            he: 'כל פעם ש-MFA או SSO הופעלו או כובו',
           },
-          filter: 'action:auth.mfa_enabled action:auth.mfa_disabled outcome:allowed',
+          filter:
+            'action:auth.mfa_enabled action:auth.mfa_disabled action:auth.sso_enabled action:auth.sso_disabled outcome:allowed',
         },
       ],
       limits: [

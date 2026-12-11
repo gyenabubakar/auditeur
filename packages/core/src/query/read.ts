@@ -18,6 +18,8 @@ export interface AuthorizeRequest {
   reader: AuditContext | undefined;
   tenantId: string;
   operation: ReadOperation;
+  /** What the read asks for, so a rule can allow a narrow read, such as a person's own entries. */
+  filter: FilterAst;
 }
 
 /** What a reader may do. `pii` and `sensitive` choose what is decrypted or masked. */
@@ -88,7 +90,10 @@ export async function prepareRead(
     throw new AuditTenantError('Reads need a tenant: pass tenantId, or read inside a context');
   }
 
-  const permission = (await deps.authorize?.({ reader, tenantId, operation })) ?? { allow: true };
+  const filter = normalizeFilter(options.filter ?? {});
+  const permission = (await deps.authorize?.({ reader, tenantId, operation, filter })) ?? {
+    allow: true,
+  };
 
   if (!permission.allow) {
     throw new AuditPermissionError(`Not allowed to ${operation} the audit log of ${tenantId}`);
@@ -102,7 +107,7 @@ export async function prepareRead(
 
   return {
     tenantId,
-    filter: normalizeFilter(options.filter ?? {}),
+    filter,
     reader,
     permission: { pii: permission.pii ?? 'decrypt', sensitive: permission.sensitive ?? 'mask' },
   };

@@ -95,6 +95,12 @@ describe('toolCallInput', () => {
     expect(outcome({})).toMatchObject({ outcome: 'called' });
   });
 
+  it('reads the { toolResult } shape of servers older than revision 2024-11-05 as succeeded', () => {
+    const input = toolCallInput({ tool: params.name, result: { toolResult: { isError: true } } });
+
+    expect(input.metadata.outcome).toBe('succeeded');
+  });
+
   it('is accepted by log() with an agent actor', async () => {
     createInstance(
       { database: memoryAdapter(), events: [ToolCalled], keys: { kek: TEST_KEK } },

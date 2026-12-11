@@ -1,8 +1,8 @@
+import type { ActorView } from '~/types.ts';
 import { actorName, isRedacted, toText, userName } from './describe.ts';
-import { formatFilter } from './filter.ts';
-import { readPage } from './read.ts';
+import { loggedFilter, readPage } from './read.ts';
 import type { PreparedRead, QueryOptions, ReadDeps } from './read.ts';
-import type { ActorView, AuditEntryView } from './view.ts';
+import type { AuditEntryView } from './view.ts';
 
 export interface ExportOptions extends Omit<QueryOptions, 'cursor' | 'limit'> {
   format: 'csv' | 'ndjson';
@@ -48,7 +48,7 @@ export async function* exportLines(
   options: ExportOptions & { run: ExportRun; exportedAt: string },
 ): AsyncGenerator<string> {
   if (options.format === 'csv') {
-    yield `# filter: ${formatFilter(read.filter)}\n`;
+    yield `# filter: ${await loggedFilter(deps, read)}\n`;
     yield `# exported at: ${options.exportedAt}\n`;
     yield `# exported by: ${readerName(read)}\n`;
     yield `${COLUMNS.join(',')}\n`;

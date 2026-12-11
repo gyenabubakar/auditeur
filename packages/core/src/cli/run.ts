@@ -2,8 +2,12 @@ import { Command, CommanderError, InvalidArgumentError, Option } from 'commander
 import { AuditConfigError } from '~/errors.ts';
 import { generateSigningKey, importSigningKey } from '~/integrity/signing.ts';
 import { verifyBundle } from '~/integrity/verify-bundle.ts';
+import { counted } from '~/plural.ts';
+import type { Anchor } from '~/integrity/anchor.ts';
 import type { Jwks } from '~/integrity/signing.ts';
+import { anchorFrom } from './anchor-option.ts';
 import { complianceCommands } from './compliance-commands.ts';
+import type { Env } from './anchor-option.ts';
 
 /** Parsed options, as commander gives them to a command. */
 export type CommandOptions = Record<string, unknown>;
@@ -46,6 +50,8 @@ export interface CliIo {
   loadModule(path: string): Promise<unknown>;
   /** Writes a file, making its folder if needed. */
   writeFile(path: string, content: AsyncIterable<string>): Promise<void>;
+  /** The environment: `verify --anchor` reads the anchor's credentials from it. */
+  env: Env;
 }
 
 /** The exit code a command sets, when it is not 0. */
@@ -100,6 +106,7 @@ function program(io: CliIo, exit: Exit): Command {
     .option('--roles', 'also write least-rights roles (writer, sealer, eraser, purger)')
     .option('--inline', "with --roles: let the app's role seal inline")
     .addOption(partitionOption())
+    .addOption(storageOption())
     .option('--from <version>', 'only the migrations after this schema version', wholeNumber)
     .option('--out <path>', 'a folder, or a .sql file for every migration in one', '.')
     .action(runOn(io, exit, 'generate'));
@@ -109,6 +116,7 @@ function program(io: CliIo, exit: Exit): Command {
     description: "Apply Auditeur's migrations to the database",
   })
     .addOption(partitionOption())
+    .addOption(storageOption())
     .action(runOn(io, exit, 'migrate'));
 
   databaseCommand(cli, {
@@ -144,8 +152,17 @@ function program(io: CliIo, exit: Exit): Command {
     .option('--to <sequence>', 'the last sequence to check', wholeNumber)
     .option('--bundle <file>', 'check this bundle from exportBundle(), with no database')
     .option('--keys <file>', 'a JWKS file of the public keys you trust (from publicKeys())')
+    .option(
+      '--anchor <url>',
+      'compare the checkpoints with this anchor: s3://bucket/prefix/, r2://bucket/prefix/, file:path or https://… (repeatable)',
+      (value: string, previous: string[] = []) => [...previous, value],
+    )
     .option('--json', 'print the whole report as JSON')
     .action(async (options: CommandOptions) => {
+      if (options.anchor !== undefined) {
+        options.anchor = (options.anchor as string[]).map((value) => anchorFrom(value, io.env));
+      }
+
       if (options.bundle !== undefined) {
         exit.code = await verifyBundleCommand(options, io);
       } else if (options.tenant === undefined) {
@@ -222,30 +239,43 @@ function lifecycleCommands(cli: Command, io: CliIo, exit: Exit): void {
 
   for (const [name, description, add] of commands) {
     add(
-      databaseCommand(cli, { name, description })
+      logUrlOption(databaseCommand(cli, { name, description }))
         .requiredOption('--tenant <id>', 'the tenant')
         .requiredOption('--by <name>', 'who runs it, written into the entry it makes'),
     ).action(run(name));
   }
 
   // Every tenant's keys at once, so no --tenant.
-  databaseCommand(cli, {
-    name: 'rewrap-keys',
-    description:
-      'After a KEK rotation, wrap every data key with AUDITEUR_KEK; AUDITEUR_PREVIOUS_KEK unwraps the old ones',
-  })
+  logUrlOption(
+    databaseCommand(cli, {
+      name: 'rewrap-keys',
+      description:
+        'After a KEK rotation, wrap every data key with AUDITEUR_KEK; AUDITEUR_PREVIOUS_KEK unwraps the old ones',
+    }),
+  )
     .requiredOption('--by <name>', 'who runs it, written into the entries it makes')
     .option('--batch <n>', 'keys per batch, 1 to 10000 (default: 500)')
     .action(run('rewrap-keys'));
+}
+
+/** The lifecycle commands decrypt or destroy keys: with split storage they need both databases. */
+function logUrlOption(command: Command): Command {
+  return command.option(
+    '--log-url <url>',
+    'split storage: the log database URL; --url is then the app database (default: AUDITEUR_LOG_DATABASE_URL)',
+  );
 }
 
 function retentionOptions(command: Command): Command {
   return command
     .requiredOption(
       '--retention <tiers>',
-      'how long each tier keeps entries: standard=1y,noisy=90d',
+      "how long each tier keeps entries, every tier of the app's retention: standard=1y,noisy=90d",
     )
-    .option('--default-tier <tier>', 'the tier of events that name none');
+    .option(
+      '--default-tier <tier>',
+      "the app's retention.default: the tier of entries written with no retention option",
+    );
 }
 
 /** Runs one of `@auditeur/postgres`'s commands, or says it is missing. */
@@ -281,6 +311,13 @@ function databaseCommand(cli: Command, spec: CommandSpec): Command {
   return command.addOption(
     new Option('--schema <name>', 'the Postgres schema of the tables (default: the search_path)'),
   );
+}
+
+function storageOption(): Option {
+  return new Option(
+    '--storage <database>',
+    'split storage: only the tables of the app database (outbox, keys, coalescing counters) or of the log database (the rest)',
+  ).choices(['app', 'log']);
 }
 
 function partitionOption(): Option {
@@ -322,29 +359,34 @@ ${JSON.stringify(publicJwk)}
 
 In your config:
   signing: {
-    current: { keyId: '${keyId}', privateKey: process.env.AUDITEUR_SIGNING_KEY },
-    publicKeys: { /* earlier keys */ },
-  }
+    current: { keyId: '${keyId}', privateKey: process.env.AUDITEUR_SIGNING_KEY! },
+    publicKeys: {
+      // The public keys you used before, so their checkpoints still verify.
+    },
+  },
 `);
 }
 
 async function verifyBundleCommand(options: CommandOptions, io: CliIo): Promise<number> {
   const keys = options.keys as string | undefined;
   const publicKeys = keys === undefined ? undefined : (JSON.parse(await io.readFile(keys)) as Jwks);
-  const report = await verifyBundle(
-    io.readStream(options.bundle as string),
-    publicKeys === undefined ? {} : { publicKeys },
-  );
+  const anchors = options.anchor as Anchor[] | undefined;
+  const report = await verifyBundle(io.readStream(options.bundle as string), {
+    ...(publicKeys === undefined ? {} : { publicKeys }),
+    ...(anchors === undefined ? {} : { anchors }),
+  });
 
   if (options.json === true) {
     io.out(`${JSON.stringify(report, null, 2)}\n`);
   } else {
     io.out(
-      `Checked ${report.checked} entries and ${report.checkpoints} checkpoints of ${report.tenantId ?? '?'}, sequences ${report.from ?? '?'} to ${report.to ?? '?'}.\n`,
+      `Checked ${counted(report.checked, 'entry', 'entries')} and ${counted(report.checkpoints, 'checkpoint')} of ${report.tenantId ?? '?'}, sequences ${report.from ?? '?'} to ${report.to ?? '?'}.\n`,
     );
 
     if (report.purged > 0) {
-      io.out(`Of those, ${report.purged} entries were purged, as signed purge records list.\n`);
+      io.out(
+        `Of those, ${counted(report.purged, 'entry was', 'entries were')} purged, as signed purge records list.\n`,
+      );
     }
 
     for (const problem of report.problems) io.out(`Problem: ${JSON.stringify(problem)}\n`);

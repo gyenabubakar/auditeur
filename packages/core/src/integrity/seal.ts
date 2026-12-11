@@ -1,3 +1,4 @@
+import { startLoop } from '~/delivery/loop.ts';
 import { AuditAdapterError } from '~/errors.ts';
 import type { DatabaseAdapter, SealResult } from '~/adapter.ts';
 import type { Sealer, SealerOptions, SealRun, SealRunOptions } from '~/auditeur-types.ts';
@@ -107,45 +108,15 @@ export function startSealer(
   sealOnce: (options: SealRunOptions) => Promise<SealRun>,
   options: SealerOptions,
 ): Sealer {
-  const intervalMs = options.intervalMs ?? DEFAULT_SEAL_INTERVAL_MS;
-  const onError = options.onError ?? ((error: unknown) => console.error('auditeur sealer:', error));
-  let stopped = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let running: Promise<void> | undefined;
-
-  function schedule(delay: number): void {
-    if (stopped) return;
-
-    timer = setTimeout(() => {
-      running = tick();
-    }, delay);
-    // A sealer alone should not keep a Node process running.
-    (timer as { unref?: () => void }).unref?.();
-  }
-
-  async function tick(): Promise<void> {
-    let delay = intervalMs;
-
-    try {
+  return startLoop(
+    async () => {
       const run = await sealOnce(options.limit === undefined ? {} : { limit: options.limit });
 
-      for (const error of run.anchorErrors) onError(error);
-
-      if (run.more) delay = 0;
-    } catch (error) {
-      onError(error);
-    }
-
-    schedule(delay);
-  }
-
-  schedule(0);
-
-  return {
-    async stop() {
-      stopped = true;
-      clearTimeout(timer);
-      await running;
+      return { more: run.more, errors: run.anchorErrors };
     },
-  };
+    {
+      intervalMs: options.intervalMs ?? DEFAULT_SEAL_INTERVAL_MS,
+      onError: options.onError ?? ((error) => console.error('auditeur sealer:', error)),
+    },
+  );
 }

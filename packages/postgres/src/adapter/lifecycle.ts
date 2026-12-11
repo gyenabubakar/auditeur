@@ -6,6 +6,7 @@ import type {
   ErasureCertificate,
   Hold,
   PlaceHoldRequest,
+  PurgedKeys,
   PurgePlan,
   PurgePlanRequest,
   PurgeRecord,
@@ -19,7 +20,7 @@ import type {
   TierCount,
   UncertifiedErasure,
 } from 'auditeur';
-import { LIFECYCLE, READ } from '~/sql/query-files.ts';
+import { DELIVERY, KEYS, LIFECYCLE, READ } from '~/sql/query-files.ts';
 import type { Row } from '~/executor.ts';
 import { insertEntries } from './insert.ts';
 import { base64ToBase64Url, base64UrlToBase64 } from './integrity.ts';
@@ -158,9 +159,10 @@ export async function erase(inTx: InTransaction, request: EraseRequest): Promise
       subjectId,
     ]);
     const entry = await record(ctx, request);
-    const kidsDestroyed = (
-      await ctx.exec.query(LIFECYCLE(ctx.n, 'destroy_subject_keys'), [tenantId, subjectId])
-    ).map((row) => row.kid!);
+    const kidsDestroyed = await destroyKeys(ctx, request, {
+      query: 'destroy_subject_keys',
+      params: [tenantId, subjectId],
+    });
 
     await ctx.exec.query(LIFECYCLE(ctx.n, 'forget_subject'), [tenantId, subjectId]);
 
@@ -209,12 +211,35 @@ export async function redact(inTx: InTransaction, request: RedactRequest): Promi
     }
 
     const entry = await record(ctx, request);
-    const kidsDestroyed = (
-      await ctx.exec.query(LIFECYCLE(ctx.n, 'destroy_entry_keys'), [tenantId, entryId])
-    ).map((row) => row.kid!);
+    const kidsDestroyed = await destroyKeys(ctx, request, {
+      query: 'destroy_entry_keys',
+      params: [tenantId, entryId],
+    });
 
     return { entry, kidsDestroyed };
   });
+}
+
+/** The query that destroys the keys in this database, without split storage. */
+interface KeysHere {
+  query: 'destroy_subject_keys' | 'destroy_entry_keys';
+  params: string[];
+}
+
+/**
+ * Destroys keys with the named query, in this transaction. With split storage the keys are in
+ * the app database: the request destroys them there, before this transaction commits.
+ */
+async function destroyKeys(
+  ctx: Ctx,
+  request: EraseRequest | RedactRequest,
+  here: KeysHere,
+): Promise<string[]> {
+  if (request.destroyKeys !== undefined) return request.destroyKeys();
+
+  const rows = await ctx.exec.query(LIFECYCLE(ctx.n, here.query), here.params);
+
+  return rows.map((row) => row.kid!);
 }
 
 interface SubjectPage {
@@ -336,20 +361,48 @@ export async function cleanUpPurges(inTx: InTransaction, request: CleanUpRequest
 
     while (from !== null) {
       const start: string = from;
-      const [row] = await inTx((ctx) =>
-        ctx.exec.query(LIFECYCLE(ctx.n, 'purge_cleanup'), [
+
+      from = await inTx(async (ctx) => {
+        // With split storage, no copy from an outbox commits until the app database's keys
+        // are deleted: a person it mentions is either in the log already, or still in the
+        // outbox when forgetKeys looks.
+        if (request.forgetKeys !== undefined) {
+          await ctx.exec.query(DELIVERY(ctx.n, 'forward_lock'), [ctx.n.events]);
+        }
+
+        const [row] = await ctx.exec.query(LIFECYCLE(ctx.n, 'purge_cleanup'), [
           request.tenantId,
           purgeId,
           start,
           String(request.batch),
-        ]),
-      );
+        ]);
+        const batch = JSON.parse(row!.result!) as {
+          next: number | null;
+          entries: string[];
+          subjects: string[];
+        };
 
-      from = row!.next ?? null;
+        if (batch.next !== null && request.forgetKeys !== undefined) {
+          await request.forgetKeys({ entryIds: batch.entries, subjectIds: batch.subjects });
+        }
+
+        return batch.next === null ? null : String(batch.next);
+      });
     }
   }
 
   return pending.length;
+}
+
+/** In the app database of split storage: see `KEYS` `forget`. */
+export async function forgetKeys(ctx: Ctx, tenantId: string, gone: PurgedKeys): Promise<void> {
+  if (gone.entryIds.length === 0 && gone.subjectIds.length === 0) return;
+
+  await ctx.exec.query(KEYS(ctx.n, 'forget'), [
+    tenantId,
+    JSON.stringify(gone.entryIds),
+    JSON.stringify(gone.subjectIds),
+  ]);
 }
 
 export async function purgeRecords(ctx: Ctx, tenantId: string): Promise<PurgeRecord[]> {

@@ -10,7 +10,7 @@ export {
   setAuditLogContext,
   setAuditStreamsContext,
 } from './context.js';
-export { filterErrorText } from './filter-error.js';
+export { filterErrorText } from 'auditeur/filter';
 export { FilterInputState } from './filter-input.svelte.js';
 export type { FilterSuggestion } from './filter-input.svelte.js';
 export { filterTerms, withoutTerm } from './filter-terms.js';

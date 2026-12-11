@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AuditFilterError, AuditValidationError } from '~/errors.ts';
+import type { FilterProblem } from '~/errors.ts';
+import { FILTER_ERROR_TEXTS, filterErrorText } from './filter-errors.ts';
 import { filter, formatFilter, normalizeFilter, parseFilter } from './filter.ts';
 
 describe('the filter language', () => {
@@ -69,6 +71,15 @@ describe('the filter language', () => {
 
     expect(fromBuilder).toEqual(fromText);
     expect(fromObject).toEqual(fromText);
+    expect(normalizeFilter({ action: 'member.*', outcome: 'denied', created: '2026-03' })).toEqual(
+      fromText,
+    );
+    expect(
+      normalizeFilter({ created: ['2026-03', { gte: '2026-05-01', lt: '2026-06-01' }] }).created,
+    ).toEqual([
+      { gte: '2026-03-01T00:00:00.000Z', lt: '2026-04-01T00:00:00.000Z' },
+      { gte: '2026-05-01T00:00:00.000Z', lt: '2026-06-01T00:00:00.000Z' },
+    ]);
   });
 
   it('formats an AST back to text that parses to the same AST', () => {
@@ -115,5 +126,20 @@ describe('the filter language', () => {
       to: '2026-04-01T00:00:00.000Z',
     });
     expect(problemOf('actor:"Ada')).toEqual({ code: 'unclosedQuote' });
+
+    const problems = ['ada', 'who:ada', 'actor:', 'actor:"a\u0007"', 'created:2026-04..2026-03']
+      .concat(['actor:"Ada', ...Object.keys(FILTER_ERROR_TEXTS.en.badValue).map((k) => `${k}:§`)])
+      .map((text) => problemOf(text) as FilterProblem);
+
+    for (const [locale, text] of Object.entries(FILTER_ERROR_TEXTS)) {
+      for (const problem of problems) {
+        expect(filterErrorText(problem, text), `${problem.code} in ${locale}`).not.toBe('');
+      }
+    }
+
+    expect(filterErrorText(problemOf('land:DE') as FilterProblem, FILTER_ERROR_TEXTS.de)).toBe(
+      'Es gibt keinen Filter „land:“',
+    );
+    expect(filterErrorText(problemOf('ada') as FilterProblem)).toMatch(/^"ada" is not a filter/);
   });
 });

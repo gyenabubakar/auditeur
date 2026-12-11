@@ -40,7 +40,7 @@ const chapter =
   lesson && chapters.find((candidate) => candidate.id.split('/')[0] === lesson.id.split('/')[0])!;
 const isOverview = chapter?.id === lesson?.id;
 const { Content, headings } = await render(page);
-const edit = editUrl(page.id);
+const edit = page.filePath ? editUrl(page.filePath) : null;
 ---
 
 <Docs

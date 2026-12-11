@@ -4,6 +4,7 @@ import type {
   ErasureReceipt,
   Hold,
   KeyStore,
+  OutboxHealth,
   StreamLag,
 } from './adapter.ts';
 import type {
@@ -97,7 +98,7 @@ export interface AuditeurOptions<Tx> extends Resolvers {
   database: DatabaseAdapter<Tx>;
   /** Every event this instance writes (ADR 002). */
   events: readonly EventHandle[];
-  /** The KEK, for a key store in the same database, or a key store of your own. */
+  /** The KEK, for a key store in `database`, or a key store of your own. */
   keys: KekOptions | KeyStore<Tx>;
   tenant?: TenantOptions;
   /**
@@ -159,12 +160,18 @@ export interface AuditeurOptions<Tx> extends Resolvers {
    */
   streams?: StreamsOptions;
   /**
-   * Split storage, when the log must live in another database than the app's data: `database`
-   * then only holds an outbox, written in the app's transaction, and `forward()` copies it to
-   * `remote`, where entries are sealed, read and verified. Use it only when you must: it adds a
-   * step and a delay.
+   * Split storage, when the log must live in another database than the app's data. Use it only
+   * when you must: it adds a step and a delay.
+   *
+   * - `database`, the app's database, keeps what a write needs, all written in the app's
+   *   transaction: the outbox (`auditeur_intake`), the data keys (`auditeur_keys`) and the
+   *   coalescing counters (`auditeur_coalesce`).
+   * - `log` keeps everything else: entries, seals, checkpoints, holds, streams. Its data is
+   *   encrypted, and its keys are not in it. `forward()` copies the outbox there.
+   *
+   * Writes need only `database`. Anything that reads, decrypts, erases or delivers needs both.
    */
-  storage?: { remote: DatabaseAdapter<unknown> };
+  storage?: { log: DatabaseAdapter<unknown> };
 }
 
 export type SealingMode = 'deferred' | 'inline';
@@ -188,7 +195,10 @@ export interface SealRun {
   anchored: number;
   /** Erasure certificates signed in this run. */
   certificates: number;
-  /** Anchors that failed. They never fail the run: the copies are retried on the next one. */
+  /**
+   * Anchors that failed, and anchors that hold a different copy of a checkpoint. They never fail
+   * the run. A failed copy is retried on the next run; a different copy is kept and reported.
+   */
   anchorErrors: Error[];
 }
 
@@ -210,7 +220,12 @@ export interface Health {
   pending: number;
   /** How long the oldest unsealed entry has waited. Alert when it passes about 60 s. */
   oldestPendingMs: number | null;
-  /** What is wrong with the database tables. Empty when they are fine. */
+  /**
+   * With `storage.log`: entries in the outbox, not copied to the log database yet, so not in
+   * `pending`. Alert when `oldestPendingMs` passes about 60 s. `null` without split storage.
+   */
+  outbox: OutboxHealth | null;
+  /** What is wrong with the database tables, of both databases with split storage. */
   problems: string[];
   /** `false` when this instance knows no signing key: checkpoints cannot be made or checked. */
   signed: boolean;
@@ -231,6 +246,11 @@ export interface AnchorHealth {
   behind: number;
   /** How long the oldest of them has waited. */
   oldestMs: number | null;
+  /**
+   * Checkpoints whose copy in this anchor differs from the database's: the database was
+   * restored from an old backup, or changed. Should always be 0.
+   */
+  disagrees: number;
 }
 
 export interface TenantOptions {
@@ -343,7 +363,7 @@ export interface Auditeur<Tx> extends AuditWriter<Tx>, AuditReader {
    */
   deliver(options?: DeliverOptions): Promise<DeliveryRun>;
   startDelivery(options?: DeliverOptions & LoopOptions): Sealer;
-  /** With split storage: copies the outbox to the remote store, once. */
+  /** With split storage: copies the outbox to the log database, once. */
   forward(options?: { limit?: number }): Promise<ForwardRun>;
   startForwarder(options?: { limit?: number } & LoopOptions): Sealer;
   /**

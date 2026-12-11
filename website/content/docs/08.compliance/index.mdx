@@ -1,0 +1,63 @@
+---
+title: 'Compliance'
+description: 'How an audit log becomes evidence for SOC 2, ISO 27001, HIPAA and GDPR audits, and what compliance packs, evidence and coverage do.'
+icon: ph-clipboard-text
+---
+
+This section is for the day an auditor asks you to prove your security controls work. Auditeur turns your
+audit log into the files they ask for. It is built for SOC 2, ISO 27001, HIPAA and GDPR audits, but it does not make
+your app compliant: passing the audit is your team's work, and the auditor decides what is enough.
+
+## What an auditor asks for
+
+A security framework such as SOC 2 is a list of **controls**: rules your company says it follows, such as "only the
+right people can change roles". An auditor does not take your word for it. They pick a control and a period, and ask
+for proof that the control worked during that period:
+
+> Show me every privilege change in March 2026, and every attempt that was refused.
+
+That proof is called **evidence**. For many access and security controls, the best evidence is the audit log: each
+[entry](/docs/getting-started/how-it-works/#entry) says who did what, to what, when, and whether it was allowed.
+Three things make a log good evidence:
+
+- **It is complete.** Every place in your code that changes a role writes an entry. An empty answer must mean
+  "nothing happened", not "we forgot to log it".
+- **It cannot be changed in secret.** Entries are linked in a [hash chain](/docs/getting-started/how-it-works/#hash-chain)
+  and signed at [checkpoints](/docs/getting-started/how-it-works/#checkpoint), so the auditor can check that no row
+  was edited after the fact.
+- **It is easy to hand over.** The auditor gets files they can read, with the question, the filter that answered
+  it, and every matching entry.
+
+## What a compliance pack is
+
+A **pack** writes down one framework's controls as plain data. For each control it lists:
+
+- the [events](/docs/getting-started/how-it-works/#event) that are evidence for it (by action name, such as
+  `member.role_updated`);
+- the questions an auditor asks, each as a filter over the log;
+- its limits: what the log cannot show for that control.
+
+Auditeur ships four packs: `soc2`, `iso27001`, `hipaa` and `gdpr`. You can write your own with `definePack()`.
+
+The pack is also a check. When you pass it to `auditeur()`, startup fails if a control names an event your app has not
+registered. A pack that points at events you never write would give empty answers, and an empty answer looks like
+"nothing happened".
+
+## The pages, in reading order
+
+1. [Preparing for your first audit](/docs/compliance/first-audit/): a plan for a team with its first SOC 2 or
+   ISO 27001 audit coming.
+2. [Evidence](/docs/compliance/evidence/): answer a control's questions for a period, and export the folder the
+   auditor gets.
+3. [Compliance packs](/docs/compliance/packs/): turn packs on, what startup checks, and how to write your own.
+4. [Coverage](/docs/compliance/coverage/): find events a pack needs that your app never writes.
+5. The four packs, one page each, with every control, event and question:
+   [SOC 2](/docs/compliance/soc2/), [ISO 27001](/docs/compliance/iso27001/), [HIPAA](/docs/compliance/hipaa/) and
+   [GDPR](/docs/compliance/gdpr/).
+
+Not sure what to log in the first place? Start with [What to log](/docs/getting-started/what-to-log/).
+
+:::note[Not legal advice]
+The packs paraphrase each framework in their own words; they never quote it. They point at evidence an audit log can
+give. They are not a certification and not legal advice.
+:::

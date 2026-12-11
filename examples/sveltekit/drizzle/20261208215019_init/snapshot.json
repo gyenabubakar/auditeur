@@ -284,6 +284,26 @@
       "statementTarget": [
         "index",
         "public",
+        "auditeur_anchor_receipts",
+        "auditeur_anchor_receipts_disagrees"
+      ],
+      "writes": [
+        "s|idx|public.auditeur_anchor_receipts_disagrees",
+        "n|idx|public.auditeur_anchor_receipts_disagrees",
+        "e|idx|public.auditeur_anchor_receipts_disagrees",
+        "n|rel|public.auditeur_anchor_receipts_disagrees"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_anchor_receipts",
+        "n|sch|public",
+        "n|col|public.auditeur_anchor_receipts.anchor"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
         "auditeur_checkpoints",
         "auditeur_checkpoints_created"
       ],
@@ -929,6 +949,19 @@
     },
     {
       "schema": "public",
+      "table": "auditeur_anchor_receipts",
+      "name": "disagrees",
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
       "table": "auditeur_certificates",
       "name": "tenant_id",
       "type": "text",
@@ -1151,19 +1184,6 @@
     {
       "schema": "public",
       "table": "auditeur_coalesce",
-      "name": "key",
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "entityType": "columns"
-    },
-    {
-      "schema": "public",
-      "table": "auditeur_coalesce",
       "name": "window_start",
       "type": "timestamp with time zone",
       "typeSchema": null,
@@ -1179,6 +1199,19 @@
       "table": "auditeur_coalesce",
       "name": "window_end",
       "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_coalesce",
+      "name": "after",
+      "type": "integer",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -2473,6 +2506,26 @@
       "generated": null,
       "identity": null,
       "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_anchor_receipts",
+      "name": "auditeur_anchor_receipts_disagrees",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "anchor",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "\"disagrees\"",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
     },
     {
       "schema": "public",

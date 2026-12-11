@@ -72,6 +72,7 @@
   "devDependencies": {
     "@types/pg": "^8.23.1",
     "auditeur": "workspace:*",
+    "better-auth": "^1.7.30",
     "drizzle-kit": "1.0.0-rc.6",
     "drizzle-orm": "1.0.0-rc.6",
     "pg": "^8.23.1",

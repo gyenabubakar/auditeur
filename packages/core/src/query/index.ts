@@ -24,13 +24,4 @@ export type {
   ReadOperation,
   ReadPermission,
 } from './read.ts';
-export type {
-  ActorView,
-  AuditEntryView,
-  Description,
-  DescriptionPart,
-  Hidden,
-  OriginView,
-  TargetView,
-  UserView,
-} from './view.ts';
+export type { AuditEntryView, Description, DescriptionPart } from './view.ts';

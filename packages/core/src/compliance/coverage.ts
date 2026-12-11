@@ -1,4 +1,5 @@
 import { unmarkedFields } from '~/pipeline/unmarked.ts';
+import { counted } from '~/plural.ts';
 import type { DatabaseAdapter } from '~/adapter.ts';
 import type { Health } from '~/auditeur-types.ts';
 import type { EventHandle } from '~/events/types.ts';
@@ -135,7 +136,7 @@ function notWritten(check: PackCheck, seen: Written): CoverageFinding[] {
     findings.push({
       level: control === undefined || rare ? 'warning' : 'error',
       check: 'not_written',
-      message: `${action} is defined but has no entries in ${days} days${
+      message: `${action} is defined but has no entries in ${counted(days, 'day')}${
         control === undefined ? '' : ` (${control} expects it)`
       }. Is a call site missing?${control !== undefined && !rare ? ' If it is rare, list it in rare.' : ''}`,
     });
@@ -155,7 +156,7 @@ function healthFindings(health: Health): CoverageFinding[] {
     findings.push({
       level: 'warning',
       check: 'sealing',
-      message: `${health.pending} entries wait to be sealed, the oldest for ${Math.round(health.oldestPendingMs / 1000)} s: is the sealer running?`,
+      message: `${counted(health.pending, 'entry waits', 'entries wait')} to be sealed, the oldest for ${Math.round(health.oldestPendingMs / 1000)} s: is the sealer running?`,
     });
   }
 
@@ -164,7 +165,15 @@ function healthFindings(health: Health): CoverageFinding[] {
       findings.push({
         level: 'warning',
         check: 'anchors',
-        message: `anchor ${anchor.name} is ${anchor.behind} checkpoints behind`,
+        message: `anchor ${anchor.name} is ${counted(anchor.behind, 'checkpoint')} behind`,
+      });
+    }
+
+    if (anchor.disagrees > 0) {
+      findings.push({
+        level: 'warning',
+        check: 'anchors',
+        message: `anchor ${anchor.name} holds ${counted(anchor.disagrees, 'checkpoint that differs', 'checkpoints that differ')} from the database: run verify with anchors`,
       });
     }
   }

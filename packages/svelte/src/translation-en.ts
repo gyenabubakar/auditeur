@@ -1,3 +1,4 @@
+import { FILTER_ERROR_TEXTS } from 'auditeur/filter';
 import type { AuditTranslation } from './translation-types.js';
 
 export const en: AuditTranslation = {
@@ -119,24 +120,5 @@ export const en: AuditTranslation = {
       otlp: { label: 'OpenTelemetry (OTLP)', fields: { url: 'Logs endpoint' } },
     },
   },
-  filterErrors: {
-    notAFilter: (token) =>
-      `"${token}" is not a filter. There is no free-text search: use key:value, like actor:ada@example.com`,
-    unknownKey: (key) => `There is no "${key}:" filter`,
-    noValue: (key) => `${key}: needs a value`,
-    controlCharacters: (key) => `${key}: values cannot hold control characters`,
-    badValue: {
-      sealed: (value) => `sealed: is true or false, not "${value}"`,
-      actor_type: (value) =>
-        `actor_type: is user, api_key, system, agent, impersonation or anonymous, not "${value}"`,
-      outcome: (value) => `outcome: is allowed or denied, not "${value}"`,
-      country: (value) => `country: is two capital letters, like GH, not "${value}"`,
-      action: (value) =>
-        `action: is an action like member.role_updated, or a category like member.*, not "${value}"`,
-      created: (value) =>
-        `created: takes 2026, 2026-03, 2026-03-12, a time, a range like a..b, or >=a, not "${value}"`,
-    },
-    emptyRange: () => 'created: the range ends before it starts',
-    unclosedQuote: 'A quoted value is not closed',
-  },
+  filterErrors: FILTER_ERROR_TEXTS.en,
 };

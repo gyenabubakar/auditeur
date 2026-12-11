@@ -109,7 +109,8 @@ export const AuditLogStreamFailing = defineInternalEvent('audit_log.stream_faili
 
 /**
  * How many entries of one event and key a coalescing window held back. The key can hold an IP
- * or an id, so it is encrypted with the entry's own key.
+ * or an id, so the entry stores only `keyHash`: an HMAC of the key with the tenant's
+ * `secret-hmac` key, never the key itself.
  */
 export const AuditLogCoalesced = defineInternalEvent('audit_log.coalesced', {
   label: {

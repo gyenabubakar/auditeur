@@ -7,6 +7,7 @@ interface NodeOutput {
 interface NodeProcess {
   argv: string[];
   cwd(): string;
+  env: Record<string, string | undefined>;
   exitCode: number | undefined;
   exit(code: number): never;
   stdout: NodeOutput;

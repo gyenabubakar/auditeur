@@ -1,0 +1,20 @@
+---
+/**
+ * The frame around a docs illustration: grid paper behind the art, a caption under it.
+ * Put the art (an .astro file for still figures, a .svelte one with client:visible for moving ones) in the slot.
+ */
+interface Props {
+  caption: string;
+  /** No grid paper, for real UI shown live. */
+  plain?: boolean;
+}
+
+const { caption, plain = false } = Astro.props;
+---
+
+<figure class="doc-figure">
+  <div class:list={['doc-figure-art', !plain && 'grid-paper']}>
+    <slot />
+  </div>
+  <figcaption>{caption}</figcaption>
+</figure>

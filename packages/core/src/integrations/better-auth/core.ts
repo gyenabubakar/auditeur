@@ -11,7 +11,7 @@ import {
   AuthUserCreated,
   AuthUserDeleted,
 } from '~/catalog/auth.ts';
-import type { ActorInput } from '~/events/inputs.ts';
+import type { ActorInput, UserRef } from '~/events/inputs.ts';
 import { loginFailedInput, loginMethodOf, loginSucceededInput } from './helpers.ts';
 import {
   bodyOf,
@@ -33,12 +33,15 @@ const REVOKE_SESSION = '/revoke-session';
 export function coreHooks(write: Write): { before: Hook[]; after: Hook[] } {
   return {
     before: [
-      // After sign-out the session is gone, so it is read before.
+      // After sign-out the session is gone, so who it was is read before. The entry is written
+      // after: a sign-out must end the session even when the audit write then fails.
       on([SIGN_OUT], async (ctx) => {
         const session = await getSessionFromCtx(ctx);
         const actor = await sessionActor(ctx, session);
 
-        if (actor !== null) await write(ctx, AuthLogout, { actor });
+        if (session !== null && actor !== null) {
+          requestState(ctx).set('logout', { actor, affectedUser: userRef(session.user) });
+        }
       }),
       // The link's token is used up by the reset: whose it is must be read first.
       on([RESET_PASSWORD], async (ctx) => {
@@ -86,9 +89,18 @@ export function coreHooks(write: Write): { before: Hook[]; after: Hook[] } {
         if (login !== null) {
           await write(ctx, AuthLoginSucceeded, {
             actor: login.actor,
+            affectedUser: login.actor.user,
             metadata: { ...login.metadata },
           });
         }
+      }),
+      on([SIGN_OUT], async (ctx) => {
+        const logout = requestState(ctx).get('logout') as
+          { actor: ActorInput; affectedUser: UserRef } | undefined;
+
+        if (returnedOf(ctx) === null || logout === undefined) return;
+
+        await write(ctx, AuthLogout, logout);
       }),
       on(['/change-password'], async (ctx) => {
         const user = ctx.context.session?.user;
@@ -217,9 +229,11 @@ export function coreDatabaseHooks(write: Write, onUpdate: (update: UserUpdate) =
           if (ctx === null) return;
 
           const patches = requestState(ctx).get('patches') as Record<string, unknown>[] | undefined;
-          const patch = patches?.shift();
+          // Taken off the list only once logged: better-auth 1.6 runs a hook that threw once
+          // more, and that second run must fail the same way, not find no change to log.
+          const patch = patches?.[0];
 
-          if (patch === undefined) return;
+          if (patches === undefined || patch === undefined) return;
 
           const before = beforeOf(ctx, user.id);
 
@@ -238,6 +252,7 @@ export function coreDatabaseHooks(write: Write, onUpdate: (update: UserUpdate) =
           }
 
           await onUpdate({ ctx, patch, user, before });
+          patches.shift();
         },
       },
       delete: {

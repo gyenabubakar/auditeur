@@ -1,0 +1,248 @@
+---
+title: 'Split storage'
+description: 'Keep the audit log in its own Postgres database: entries go to an outbox in the app transaction, and forward() copies them across.'
+---
+
+import Figure from '$components/docs/figure.astro';
+import SplitStorage from '$components/docs/figures/delivery/split-storage.svelte';
+
+Split storage keeps the audit log in a different Postgres database from your app's data. You need it only when the
+log **must** live apart: a security team runs the log database, the log must stay in another region, or it needs
+its own backups and access rules. Most apps do not need it. Read [What it costs](#what-it-costs) before you turn it
+on.
+
+## The default: one database, one transaction
+
+By default the log lives in your app's database, and each entry is written in your own transaction (see
+[same transaction](/docs/getting-started/how-it-works/#same-transaction)). The entry exists only if the change it
+describes was committed, and the change cannot commit without its entry. That is the guarantee an audit log is for,
+and it is why Auditeur asks for your `tx`.
+
+A second database breaks that: one transaction cannot cover two databases. Split storage keeps the guarantee with an
+**outbox**: a small table in your app's database, `auditeur_intake`, that holds entries waiting to be copied.
+
+<Figure caption="One role change with split storage. Watch the dashed border: while the transaction is open it covers the change and the outbox row, never the log database. The entry crosses over only later, when forward() runs.">
+  <SplitStorage client:visible />
+</Figure>
+
+## What lives where
+
+A write needs only the app database. Everything it touches is there, and is written in your transaction:
+
+| Database                 | Tables                                                                                                                                                                                                    |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App (`database`)         | `auditeur_intake` (the outbox), `auditeur_keys` (every [data key](/docs/getting-started/how-it-works/#kek-and-data-keys)), `auditeur_coalesce` ([coalescing](/docs/delivery/alerts/#coalescing) counters) |
+| Log (`storage: { log }`) | everything else: entries, seals, chain heads, checkpoints, anchor receipts, holds, purge records, erasures, certificates, log streams and alert state                                                     |
+
+So the log database holds encrypted values without the keys to open them. Both have `auditeur_meta`, which says which
+database it is.
+
+Because the keys are in the app database, a write's new keys are created in your transaction: when it rolls back, no
+key is left behind. And a person's key is in one place only, so [erasing them](/docs/privacy/requests/) destroys it
+there, and their data in the log database is unreadable at once.
+
+## Set it up
+
+Create each database's tables with `--storage`, which picks its side (see [Setup](/docs/getting-started/setup/)):
+
+```bash
+npx auditeur migrate --storage app --url "$DATABASE_URL"
+npx auditeur migrate --storage log --url "$AUDIT_DATABASE_URL"
+```
+
+With a migrator, `npx auditeur generate --storage app` and `--storage log` write one migration for each database
+(`auditeur-0001-init-app.sql` and `auditeur-0001-init-log.sql`). With `--orm drizzle`, export only the app tables
+(`auditeurMeta`, `auditeurKeys`, `auditeurCoalesce`, `auditeurIntake`) from the app database's schema, and every
+other table from the log database's.
+
+Then give the instance both:
+
+```ts twoslash title="audit.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { Pool } from 'pg';
+
+const appPool = new Pool({ connectionString: process.env.DATABASE_URL });
+const logPool = new Pool({ connectionString: process.env.AUDIT_DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(appPool), // the outbox, the keys and the coalescing counters, in your transaction
+  storage: { log: pgAdapter(logPool) }, // where entries are sealed, read, verified and delivered
+  events: [MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+Your writes do not change. You still pass the app's transaction:
+
+```ts twoslash title="routes/members.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { Pool } from 'pg';
+
+const appPool = new Pool({ connectionString: process.env.DATABASE_URL });
+const logPool = new Pool({ connectionString: process.env.AUDIT_DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(appPool),
+  storage: { log: pgAdapter(logPool) },
+  events: [MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+const client = await appPool.connect();
+
+try {
+  await client.query('begin');
+  await client.query('update members set role = $1 where id = $2', ['admin', 'usr_lin']);
+  await audit.log(MemberRoleUpdated, {
+    tx: client,
+    tenantId: 'tenant_acme',
+    actor: { type: 'user', id: 'usr_ada' },
+    target: { id: 'usr_lin', name: 'Lin Park' },
+    affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },
+    changes: { before: { role: 'member' }, after: { role: 'admin' } },
+  });
+  await client.query('commit');
+} catch (error) {
+  await client.query('rollback');
+  throw error;
+} finally {
+  client.release();
+}
+```
+
+The entry is now a row in `auditeur_intake`, in the app's database. If the transaction rolls back, the row is gone
+with the change, and the log never sees it. The log database is not used at all: when it is down, writes still
+commit, and the entries wait in the outbox until it is back.
+
+## What needs which database
+
+| What                                                                                                                                                                                 | Needs                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| Writes: `log()`, `deny()`, `logBatch()`, `logLinked()`                                                                                                                               | the app database                                                                                                          |
+| `forward()`, `startForwarder()`                                                                                                                                                      | both                                                                                                                      |
+| Sealing and checking: `npx auditeur seal`, `npx auditeur verify`                                                                                                                     | the log database (`--url`)                                                                                                |
+| `npx auditeur health`                                                                                                                                                                | either: `--url` picks the database, and the output shows the outbox for the app one, the unsealed entries for the log one |
+| Anything that decrypts or touches keys: `query()`, `exportForSubject()`, `evidence()`, `erase()`, `redact()`, `purge()`, `hold()`, `rewrapKeys()`, `deliver()` and `startDelivery()` | both                                                                                                                      |
+| The privacy and retention commands: `npx auditeur erase`, `purge`, `export-subject`, `rewrap-keys`, ...                                                                              | both: `--url` for the app database, `--log-url` (or `AUDITEUR_LOG_DATABASE_URL`) for the log one                          |
+
+So every process that reads the log, runs the delivery worker or handles privacy requests gets the same config as the
+app: `database` and `storage: { log }`. A process given only one of the two fails at its first query with an
+`AuditConfigError` that says which database it has, and what to pass. For example, a worker given only the log
+database:
+
+```text
+AuditConfigError: This is the log database of split storage: it has no keys, no outbox and no coalescing counters,
+which live in the app database. Give this process both: the app database as database, and this one as storage.log.
+```
+
+The CLI commands say the same in terms of their options. For example `npx auditeur seal --url` with the app
+database fails with "--url is the app database of split storage, which holds no log. Pass the log database as
+--url."
+
+## Run the forwarder
+
+`forward()` moves entries from the outbox to the log database:
+
+1. It reads the oldest outbox rows (1000 by default, `limit` to change).
+2. It copies them to the log database. Rows the log database already has are skipped, so a copy that was cut short
+   can run again without making duplicates.
+3. Only then it deletes them from the outbox. If the process stops between 2 and 3, the next run copies them again,
+   and the log database keeps one.
+
+Entries keep the time they were first recorded in the outbox (`recordedAt`), not the time they were copied.
+
+In a long-running process, loop it. On serverless, call it from your scheduled job **before** `seal()`, so the
+entries it copies are [sealed](/docs/getting-started/how-it-works/#sealing-and-the-sealer) in the same run:
+
+```ts twoslash title="jobs/audit.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { Pool } from 'pg';
+
+const appPool = new Pool({ connectionString: process.env.DATABASE_URL });
+const logPool = new Pool({ connectionString: process.env.AUDIT_DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(appPool),
+  storage: { log: pgAdapter(logPool) },
+  events: [MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+// Long-running process: copy as entries arrive.
+const forwarder = audit.startForwarder({ intervalMs: 1000 });
+
+// Scheduled job: copy, then seal, then deliver.
+export async function auditJob() {
+  const copied = await audit.forward();
+  //    ^?
+  await audit.seal();
+  await audit.deliver();
+}
+```
+
+`startForwarder()` works like [`startDelivery()`](/docs/delivery/workers/#in-a-long-running-process): it runs again
+at once while `more` is `true`, waits `intervalMs` otherwise, and has a `stop()` that waits for the run in progress.
+Copies into the log database run one at a time, under a lock there, so running a forwarder in every app instance is
+safe. It does not make copying faster.
+
+## Watch the outbox
+
+With split storage, `audit.health()` has an `outbox` field: how many entries wait in `auditeur_intake`, and how long
+the oldest has waited, by the app database's clock. Without split storage it is `null`. Its `problems` cover both
+databases: one about the app database starts with `In the app database:`.
+
+```json title="Part of audit.health()"
+{
+  "pending": 0,
+  "oldestPendingMs": null,
+  "outbox": { "pending": 1840, "oldestPendingMs": 312000 },
+  "warnings": [
+    "The oldest of 1840 outbox entries has waited over a minute: run the forwarder (forward() or startForwarder()), and check that it can reach the log database."
+  ]
+}
+```
+
+`pending` and `oldestPendingMs` at the top count only what is in the log database and not sealed yet. When the
+forwarder stops, or cannot reach the log database, they stay at 0 while the outbox grows, so alert on `outbox` too:
+**alert when `outbox.oldestPendingMs` passes about 60 000 (one minute)**. Past one minute, `health()` also adds the
+warning above.
+
+While the log database is down, your app keeps working and the outbox grows: nothing is lost. `health()` itself
+needs both databases, so a health check that fails with a connection error is the other sign that the log database
+is down. Once it is back, the forwarder copies the backlog, 1000 entries per run, oldest first.
+
+## What it costs
+
+- **A delay.** An entry reaches the log only when the forwarder copies it, and is sealed after that. Until then,
+  `query()`, `verify()`, streams and alerts do not see it. `audit.health()` counts both: `pending` is what is not
+  sealed in the log database, and `outbox` is what waits to be copied (see [Watch the outbox](#watch-the-outbox)).
+- **Another worker.** Nothing is copied while no forwarder runs. Entries wait in the outbox and are not lost, but
+  the log falls behind.
+- **Readers need both databases.** Reading, delivery and privacy requests decrypt with keys from the app database,
+  so they fail while it is down, and the log database alone is never enough (see
+  [What needs which database](#what-needs-which-database)).
+- **Two databases in one erasure.** `erase()` and `redact()` check the holds and write their entry in the log
+  database, and destroy the keys in the app database before that transaction commits. If the log database fails
+  after the keys are destroyed, the data is already unreadable but the erasure has no entry yet: run `erase()` again
+  to record it. A purge deletes the keys of purged entries in the app database too, but keeps a person's key while an
+  entry in the outbox still mentions them.
+- **Backups.** The keys are in the app database's backups, not the log database's: see
+  [Backups](/docs/postgres/backups/#the-problem-with-backups).
+- **Idempotency keys work later.** A repeated [`idempotencyKey`](/docs/postgres/write-path/#idempotency) is dropped when it is copied, so the log keeps one
+  entry. But the second call still gets an entry back, a new one: the first one lives in the other database, so it
+  cannot be returned.
+- **No [inline sealing](/docs/postgres/sealer/#deferred-or-inline).** Entries are sealed in the log database, after they are copied, so `sealing: 'inline'` is
+  refused at startup with `AuditConfigError`.
+
+:::tip[You may not need it]
+If the reason for split storage is "a compromised app must not be able to rewrite the log", you can get that inside
+one database. [Database roles](/docs/postgres/roles/) stop the app from changing entries,
+[signed checkpoints](/docs/integrity/signing/) make a rewritten chain detectable, and
+[anchors](/docs/integrity/anchors/) keep copies of each checkpoint where the app cannot reach them.
+:::

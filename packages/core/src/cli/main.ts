@@ -72,6 +72,7 @@ try {
     },
     database: async () => (await postgresCli())?.databaseCommands() ?? null,
     now: () => new Date(),
+    env: process.env,
     loadModule: async (path) => {
       // oxlint-disable-next-line import/no-nodejs-modules -- the command line runs on Node
       const { pathToFileURL } = await import('node:url');

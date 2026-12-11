@@ -156,13 +156,16 @@ export function createInstance<Tx>(
     return keyringPromise;
   }
 
-  // With split storage, `database` is only the outbox: everything else is the remote store.
-  const db = options.storage?.remote ?? (database as DatabaseAdapter<unknown>);
+  // With split storage, `database` keeps the outbox, the keys and the coalescing counters, and
+  // the log is in `storage.log`.
+  const app = database as DatabaseAdapter<unknown>;
+  const split = options.storage !== undefined;
 
   checkStorage(options, sealing);
   watchMutations(options);
 
-  const writes = createWriter({ options, events, sealing, keyStore, db });
+  const db = options.storage?.log ?? app;
+  const writes = createWriter({ options, events, sealing, keyStore });
   const unbound = writes.bind(null);
   const readDeps: ReadDeps = {
     db,
@@ -195,6 +198,7 @@ export function createInstance<Tx>(
   const lifecycleDeps: LifecycleDeps = {
     db,
     keyStore,
+    app: split ? app : null,
     keyring,
     retention: options.retention,
     read: readDeps,
@@ -213,12 +217,12 @@ export function createInstance<Tx>(
       streams: options.streams ?? {},
       record: writes.record,
       closeCoalesceWindows: () =>
-        closeCoalesceWindows({ db, events: byAction, record: writes.record }, DEFAULT_SEAL_LIMIT),
+        closeCoalesceWindows({ db: app, outbox: split, record: writes.record }, DEFAULT_SEAL_LIMIT),
     };
   }
 
   function forwardDeps() {
-    return { intake: database as DatabaseAdapter<unknown>, remote: db };
+    return { intake: app, log: db };
   }
 
   async function sealOnce(runOptions: SealRunOptions = {}): Promise<SealRun> {
@@ -253,7 +257,15 @@ export function createInstance<Tx>(
     seal: sealOnce,
     startSealer: (sealerOptions = {}) => startSealer(sealOnce, sealerOptions),
     health: () =>
-      health({ db, keyring, anchors, sealing, retention: options.retention !== undefined }),
+      health({
+        db,
+        app,
+        intake: split ? app : null,
+        keyring,
+        anchors,
+        sealing,
+        retention: options.retention !== undefined,
+      }),
     async verify(verifyOptions) {
       const ring = await keyring();
 

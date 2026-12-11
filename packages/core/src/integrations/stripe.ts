@@ -10,7 +10,8 @@ export interface StripeEvent {
   livemode: boolean;
   /** The connected account the event came from, for Connect. */
   account?: string | null;
-  data: { object: { id?: string } & Record<string, unknown> };
+  /** Any Stripe object: its `id`, when it has one, is the target. (Stripe's types have no index signature.) */
+  data: { object: object };
 }
 
 export interface StripeEventMetadata {
@@ -35,7 +36,8 @@ export interface StripeLogInput {
  * hold personal data and secrets.
  */
 export function fromStripeEvent(event: StripeEvent): StripeLogInput {
-  const objectId = event.data.object.id;
+  const object = event.data.object;
+  const objectId = 'id' in object ? object.id : undefined;
 
   if (typeof event.id !== 'string' || event.id === '') {
     throw new AuditValidationError('Stripe event has no id');

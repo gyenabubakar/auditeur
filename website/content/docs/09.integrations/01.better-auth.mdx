@@ -1,0 +1,620 @@
+---
+title: 'better-auth'
+description: 'A better-auth plugin that writes sign-ins, password changes, sessions, two-factor, passkeys, API keys, SSO, admin and organization changes to the audit log, and shows each person their own activity.'
+---
+
+import Figure from '$components/docs/figure.astro';
+import TwoTransactions from '$components/docs/figures/integrations/two-transactions.svelte';
+
+`auditeur/integrations/better-auth` is a [better-auth](https://www.better-auth.com) plugin. It watches what
+better-auth does and writes catalog events for it: sign-ups, sign-ins, failed sign-ins, sign-outs, password and email
+changes, ended sessions, linked accounts, and, when you use them, better-auth's two-factor, admin, organization,
+passkey, API key, SSO, username and phone number plugins. It also gives each signed-in person their own activity
+(see [A person's own activity](#a-persons-own-activity)). Use it when better-auth handles sign-in in your app and you
+need those actions in the audit log.
+
+## Before you start
+
+- **The log needs Postgres; better-auth does not.** Auditeur stores its log in Postgres (and in memory, for
+  tests). better-auth can stay on any database it supports: the plugin only uses better-auth's adapter to look up
+  users and sessions, and writes each entry through the `transaction` you give it, on Auditeur's Postgres. An app
+  with better-auth on SQLite, MySQL or MongoDB needs a Postgres database for the log.
+- **better-auth 1.5 or later 1.x.** The peer dependency is `better-auth@^1.5.0`. The plugin's tests run against real
+  better-auth 1.5.0, 1.5.6, 1.6.0, 1.6.35 and 1.7, with the passkey, SSO and API key packages of the same version.
+  Version 1.4 is not supported: its SSO plugin removes a provider at another path, and its API key plugin is not the
+  `@better-auth/api-key` package.
+- **better-auth is optional.** It is an optional peer dependency of `auditeur`. Only this subpath imports it, so an app
+  that does not import `auditeur/integrations/better-auth` never loads it.
+- **The entry is not in better-auth's transaction, even on the same Postgres.** better-auth gives a plugin no way into
+  its transaction, so it saves its change first, then the plugin writes the entry. Read
+  [When the audit write fails](#when-the-audit-write-fails) before you go live.
+
+## Set it up
+
+The plugin writes events from the catalog (see [the catalog](/docs/getting-started/catalog/)). Your Auditeur
+instance must know every event it may write. `betterAuthEvents(plugins)` gives you that list, for the better-auth
+plugins you use. So keep one list of better-auth plugins, and give it to both:
+
+```ts twoslash title="auth-plugins.ts"
+import { organization, twoFactor } from 'better-auth/plugins';
+
+// One list, given to both: better-auth runs these plugins, and Auditeur gets their events.
+export const plugins = [twoFactor(), organization()];
+```
+
+```ts twoslash title="audit.ts"
+// @filename: auth-plugins.ts
+import { organization, twoFactor } from 'better-auth/plugins';
+
+export const plugins = [twoFactor(), organization()];
+// @filename: audit.ts
+// ---cut---
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { betterAuthEvents } from 'auditeur/integrations/better-auth';
+import { drizzle } from 'drizzle-orm/postgres';
+import { plugins } from './auth-plugins';
+
+export const db = drizzle(process.env.DATABASE_URL!);
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [...betterAuthEvents(plugins)], // plus your own events
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+```ts twoslash title="auth.ts"
+// @filename: auth-plugins.ts
+import { organization, twoFactor } from 'better-auth/plugins';
+
+export const plugins = [twoFactor(), organization()];
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { betterAuthEvents } from 'auditeur/integrations/better-auth';
+import { drizzle } from 'drizzle-orm/postgres';
+import { plugins } from './auth-plugins';
+
+export const db = drizzle(process.env.DATABASE_URL!);
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [...betterAuthEvents(plugins)],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: auth.ts
+// ---cut---
+import { auditeur } from 'auditeur/integrations/better-auth';
+import { betterAuth } from 'better-auth';
+import { drizzleAdapter } from 'better-auth/adapters/drizzle';
+import { audit, db } from './audit';
+import { plugins } from './auth-plugins';
+
+export const auth = betterAuth({
+  database: drizzleAdapter(db, { provider: 'pg' }),
+  emailAndPassword: { enabled: true },
+  plugins: [
+    ...plugins,
+    auditeur({
+      audit,
+      // Each organization is a tenant. Account entries (sign-ins and so on) have no organization.
+      tenantId: (request) => request.organizationId ?? 'tenant_accounts',
+      transaction: (write) => db.transaction(write),
+    }),
+    // A cookie plugin, such as sveltekitCookies() or nextCookies(), goes here, last.
+  ],
+});
+```
+
+Both functions are called `auditeur`: the one from `auditeur` makes your instance, the one from
+`auditeur/integrations/better-auth` makes the plugin. In a file that needs both, import one under another name, such
+as `import { auditeur as createAuditeur } from 'auditeur'`.
+
+The plugin has three options:
+
+| Option        | What it is                                                                                                                                                         |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `audit`       | Your Auditeur instance. Its `events` must include `betterAuthEvents(plugins)`. It also reads with it, for `/auditeur/activity`.                                    |
+| `tenantId`    | The [tenant](/docs/getting-started/how-it-works/#tenant) of each entry: a string, or a function. See [Tenants](#tenants).                                          |
+| `transaction` | Opens a transaction on Auditeur's database, for the events that must be written in one (such as `auth.password_changed`). Pass `(write) => db.transaction(write)`. |
+
+Why does the plugin need `transaction`? Some catalog events, such as `auth.password_changed`, are not standalone: you
+must log them inside a transaction (see [Same transaction](/docs/getting-started/how-it-works/#same-transaction)).
+In your own code, that is the transaction that makes the change. But better-auth has already committed its change
+when the plugin runs, so the plugin opens a new transaction for the entry. Sign-ins, sign-outs and ended sessions are
+standalone and do not use it.
+
+### Tenants
+
+Every entry belongs to one tenant: the workspace or customer whose log it is in. `tenantId` is either one fixed id
+(for an app with a single tenant) or a function. The function gets:
+
+| Field            | What it holds                                                                                        |
+| ---------------- | ---------------------------------------------------------------------------------------------------- |
+| `user`           | The person the entry is about. `null` for a failed sign-in with an identifier that names no account. |
+| `organizationId` | The organization of an organization, team or role entry. `null` for the rest.                        |
+| `ctx`            | better-auth's request, to read a header or the path. `null` for a change made outside a request.     |
+
+With the organization plugin, return `organizationId` when it is set. Then each organization's entries go to its own
+tenant, and its admins can read and export its log, and only its log. Sign-ins and the other account entries have no
+organization: give them the tenant you keep for people, such as one for the whole app (`tenant_accounts` above) or
+one per user.
+
+### Where it goes in `plugins`
+
+better-auth runs the plugins' `after` hooks in the order they are listed. A plugin listed after this one could still
+change the session. For example, `twoFactor()` deletes the session that a password sign-in made, and asks for the code.
+If `auditeur()` ran before it, it would log a sign-in that did not happen.
+
+So `auditeur()` goes **after every plugin that has `after` hooks**. The one exception is a cookie plugin
+(`sveltekitCookies`, `nextCookies` and so on, any plugin whose id ends in `cookies`). better-auth wants that one last,
+and it only copies cookies.
+
+### Errors when better-auth starts
+
+The plugin checks two things when better-auth starts. If one is wrong, the first request (or `await auth.$context`)
+throws `AuditConfigError`:
+
+- **A plugin with `after` hooks comes after this one.** A wrong order is never accepted quietly, because it would put
+  false sign-ins in the log.
+
+  ```text
+  The auditeur plugin must come after two-factor in better-auth's plugins: they run after it and can change the
+  session it logs. Only a cookie plugin, such as sveltekitCookies, may come after it.
+  ```
+
+- **The Auditeur instance lacks an event the plugin would write.** For example, `twoFactor()` is in better-auth's
+  plugins, but not in the list you gave `betterAuthEvents()`.
+
+  ```text
+  The auditeur plugin writes auth.mfa_enabled, auth.mfa_disabled, auth.mfa_backup_codes_regenerated,
+  auth.login_blocked, which the Auditeur instance does not have. Pass betterAuthEvents(plugins), with the same
+  plugins you give better-auth, in auditeur({ events }).
+  ```
+
+## What it writes
+
+`betterAuthEvents(plugins)` returns 10 core events, plus the events of each better-auth plugin in `plugins` that this
+plugin knows. The plugin writes each group only when its better-auth plugin is there.
+
+```ts twoslash title="events.ts"
+import { betterAuthEvents } from 'auditeur/integrations/better-auth';
+// ---cut---
+import { admin, organization, phoneNumber, twoFactor, username } from 'better-auth/plugins';
+
+betterAuthEvents([]).length; // 10: the core events
+betterAuthEvents([twoFactor(), admin()]).length; // 19: plus 4 for two-factor and 5 for admin
+betterAuthEvents([organization({ teams: { enabled: true } })]).length; // 25: plus 10 for organizations and 5 for teams
+betterAuthEvents([username(), phoneNumber()]).length; // 12: plus 1 for each
+```
+
+The plugins in their own packages add theirs the same way: `passkey()` from `@better-auth/passkey` adds 3,
+`apiKey()` from `@better-auth/api-key` adds 5, and `sso()` from `@better-auth/sso` adds 4.
+
+The tables below list every better-auth action the plugin records, and the entry it writes. "Through `transaction`"
+marks the events that are not standalone.
+
+### Always
+
+| better-auth action                                                                                                                         | Entry                                                                                                                                         | Through `transaction` |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| A user is created: sign-up, first OAuth sign-in, an admin creating one                                                                     | `auth.user_created`                                                                                                                           | yes                   |
+| A sign-in, or a sign-up that signs the user in                                                                                             | `auth.login_succeeded`, with the account as `affectedUser`                                                                                    | no                    |
+| A refused sign-in (`/sign-in/*`, one-tap, a passkey, a phone code), or an OAuth, SSO or magic-link callback that comes back with `?error=` | `auth.login_failed`                                                                                                                           | no                    |
+| `/sign-out`                                                                                                                                | `auth.logout`, with the account as `affectedUser`, written after the session is removed                                                       | no                    |
+| `/change-password`                                                                                                                         | `auth.password_changed` (`reset: false`), then `auth.sessions_revoked` (`reason: 'password_changed'`) when it ended the other sessions        | yes, then no          |
+| `/reset-password` (the link in the reset email)                                                                                            | `auth.password_changed` (`reset: true`), then `auth.sessions_revoked` (`reason: 'password_reset'`) when `revokeSessionsOnPasswordReset` is on | yes, then no          |
+| A first password added to an account that signed up another way                                                                            | `auth.password_changed` (`reset: false`)                                                                                                      | yes                   |
+| `/revoke-session` (one of the user's own sessions)                                                                                         | `auth.sessions_revoked` (`count: 1, reason: 'user'`)                                                                                          | no                    |
+| `/revoke-sessions`, `/revoke-other-sessions`                                                                                               | `auth.sessions_revoked` (`reason: 'user'`)                                                                                                    | no                    |
+| The email changes, at once or by the confirmation link                                                                                     | `auth.email_changed`, with the old and the new address                                                                                        | yes                   |
+| An OAuth account is linked                                                                                                                 | `auth.account_linked` (`provider`)                                                                                                            | yes                   |
+| `/unlink-account`                                                                                                                          | `auth.account_unlinked` (`provider`)                                                                                                          | yes                   |
+| A user is deleted: `/delete-user`, its confirmation link, or an admin                                                                      | `auth.user_deleted`                                                                                                                           | yes                   |
+
+What is not a sign-in:
+
+- Switching between signed-in accounts (`/multi-session/set-active`).
+- An admin starting or stopping impersonation (that is `impersonation.started` and `impersonation.ended`).
+- A request that replaces a session the user already had, such as turning on two-factor.
+- `/revoke-session` with a token that is not the user's own. better-auth answers "success" and removes nothing, so
+  the plugin writes nothing.
+
+### With `twoFactor()`
+
+| better-auth action                                                                                                 | Entry                                                          | Through `transaction` |
+| ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- | --------------------- |
+| Two-factor turns on: the first right code after `/two-factor/enable`, or `/enable` with `skipVerificationOnEnable` | `auth.mfa_enabled` (`method`: `totp` or `otp`)                 | yes                   |
+| `/two-factor/disable`                                                                                              | `auth.mfa_disabled`                                            | yes                   |
+| `/two-factor/generate-backup-codes`                                                                                | `auth.mfa_backup_codes_regenerated` (the codes are never read) | yes                   |
+| A wrong code at sign-in                                                                                            | `auth.login_failed` (`reason: 'mfa_failed'`)                   | no                    |
+| A wrong code that hits better-auth's limit                                                                         | `auth.login_blocked` (`reason: 'account_locked'`)              | no                    |
+| The right code at sign-in                                                                                          | `auth.login_succeeded` (`method: 'password'`, `mfa: true`)     | no                    |
+
+`/two-factor/enable` alone writes nothing while better-auth still waits for the first code: two-factor is set up, but
+not on yet. A wrong code typed by a signed-in user who is setting two-factor up is not a failed sign-in, so it writes
+nothing either.
+
+### With `admin()`
+
+| better-auth action                                     | Entry                                                                | Through `transaction` |
+| ------------------------------------------------------ | -------------------------------------------------------------------- | --------------------- |
+| `/admin/set-role`                                      | `user.role_updated`, with the old and the new role                   | yes                   |
+| `/admin/ban-user`                                      | `user.banned` (`reason`, `expiresAt`)                                | yes                   |
+| `/admin/unban-user`                                    | `user.unbanned`                                                      | yes                   |
+| A ban that ended, lifted when the user signs in        | `user.unbanned`, by the `better-auth` system actor                   | yes                   |
+| `/admin/impersonate-user`, `/admin/stop-impersonating` | `impersonation.started`, `impersonation.ended`                       | no                    |
+| `/admin/set-user-password`                             | `auth.password_changed` (`reset: false`)                             | yes                   |
+| `/admin/revoke-user-session`                           | `auth.sessions_revoked` (`count: 1, reason: 'admin'`)                | no                    |
+| `/admin/revoke-user-sessions`                          | `auth.sessions_revoked` (`reason: 'admin'`)                          | no                    |
+| `/admin/create-user`                                   | `auth.user_created` (`method: 'admin'`), with the admin as the actor | yes                   |
+| `/admin/remove-user`                                   | `auth.user_deleted`                                                  | yes                   |
+
+While an admin acts as someone else, every entry has the impersonation actor: the admin is the `operator` and the
+person is the `subject`. The ban reason is free text that can name people, so the catalog stores it encrypted with
+`sensitive()`.
+
+### With `organization()`
+
+The organization is the tenant of these entries: `tenantId` gets it as `organizationId`.
+
+| better-auth action                 | Entry                                                                                                    | Through `transaction` |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------- |
+| `/organization/create`             | `workspace.created`                                                                                      | yes                   |
+| `/organization/update`             | `workspace.renamed` when the name changed, `workspace.settings_updated` for any other field that changed | yes                   |
+| `/organization/delete`             | `workspace.deleted`                                                                                      | yes                   |
+| `/organization/invite-member`      | `member.invited` (`email`, `role`), with the invited person as `affectedUser` when they have an account  | yes                   |
+| `/organization/accept-invitation`  | `member.joined` (`role`, `invitationId`)                                                                 | yes                   |
+| `/organization/reject-invitation`  | `member.invitation_rejected`                                                                             | yes                   |
+| `/organization/cancel-invitation`  | `member.invitation_canceled` (`email`)                                                                   | yes                   |
+| `/organization/update-member-role` | `member.role_updated`, with the old and the new role                                                     | yes                   |
+| `/organization/remove-member`      | `member.removed`                                                                                         | yes                   |
+| `/organization/leave`              | `member.removed` (`reason: 'left'`)                                                                      | yes                   |
+
+With `teams: { enabled: true }`:
+
+| better-auth action                 | Entry                                        |
+| ---------------------------------- | -------------------------------------------- |
+| `/organization/create-team`        | `team.created`                               |
+| `/organization/update-team`        | `team.updated`, with the fields that changed |
+| `/organization/remove-team`        | `team.deleted`                               |
+| `/organization/add-team-member`    | `team.member_added`                          |
+| `/organization/remove-team-member` | `team.member_removed`                        |
+
+With `dynamicAccessControl: { enabled: true }`, for the roles an organization defines:
+
+| better-auth action          | Entry                                                           |
+| --------------------------- | --------------------------------------------------------------- |
+| `/organization/create-role` | `role.created` (`permission`)                                   |
+| `/organization/update-role` | `role.updated`, with the role name and permissions that changed |
+| `/organization/delete-role` | `role.deleted`                                                  |
+
+All team and role events go through `transaction`. An update that changes nothing writes nothing.
+
+### With `passkey()`
+
+From `@better-auth/passkey`.
+
+| better-auth action               | Entry                                                                       | Through `transaction` |
+| -------------------------------- | --------------------------------------------------------------------------- | --------------------- |
+| `/passkey/verify-registration`   | `auth.passkey_added` (`passkeyId`, `name`), the owner as `affectedUser`     | yes                   |
+| `/passkey/update-passkey`        | `auth.passkey_renamed` (`passkeyId`), the old and the new name in `changes` | yes                   |
+| `/passkey/delete-passkey`        | `auth.passkey_removed` (`passkeyId`, `name`)                                | yes                   |
+| `/passkey/verify-authentication` | `auth.login_succeeded` (`method: 'passkey'`), or `auth.login_failed`        | no                    |
+
+The name of a passkey, such as "Ada's phone", can name its owner, so the catalog encrypts it under their key. A
+rename to the name it already has writes nothing. A
+passkey registered with `createSession` also signs the person in: that is an `auth.login_succeeded` too.
+
+### With `apiKey()`
+
+From `@better-auth/api-key`. A key that belongs to a person has them as `affectedUser`. A key that belongs to an
+organization (`references: 'organization'`) writes to the organization's tenant: `tenantId` gets it as
+`organizationId`.
+
+| better-auth action                                   | Entry                                                                                        | Through `transaction` |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------- |
+| `/api-key/create`                                    | `api_key.created`: the name, the scopes and when it ends, and a keyed fingerprint of the key | yes                   |
+| `/api-key/update`: name, `enabled`, end date, limits | `api_key.updated`, with the old and the new value of each field that changed                 | yes                   |
+| `/api-key/update`: `permissions`                     | `api_key.scopes_updated`, scopes written as `resource:action`, such as `project:write`       | yes                   |
+| `/api-key/delete`                                    | `api_key.revoked`                                                                            | yes                   |
+| better-auth removes a key past its end date          | `api_key.expired`, with better-auth (`{ type: 'system', name: 'better-auth' }`) as the actor | yes                   |
+
+The key itself is never stored: `api_key.created` keeps only a fingerprint of it (see
+[the catalog](/docs/getting-started/catalog/#api-keys)). A key's `metadata` is your own data, so `api_key.updated`
+leaves it out. When your server creates or changes a key for a person with no session (`userId` in the body), that
+person is the actor.
+
+better-auth removes expired keys on its own: when someone uses a key past its end date, now and then when a key
+endpoint is called, and when your server calls `auth.api.deleteAllExpiredApiKeys()`. It has no hook for this, so the
+plugin watches better-auth's database adapter and logs each expired key that is removed, once, even when two of these
+clean-ups run at the same time. These entries are written outside a request, so `tenantId` gets `ctx: null`. A key
+that a person deletes is only `api_key.revoked`, even when it had expired. Keys kept only in secondary storage
+(`storage: 'secondary-storage'` without `fallbackToDatabase`) never reach the adapter, so their removal is not logged.
+
+### With `sso()`
+
+From `@better-auth/sso`. A provider of an organization writes to the organization's tenant.
+
+| better-auth action                                               | Entry                                                                                                              | Through `transaction` |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------- |
+| `/sso/register`                                                  | `auth.sso_enabled` (`protocol`: `oidc` or `saml`, `domains`)                                                       | yes                   |
+| `/sso/update-provider`                                           | `auth.sso_updated`: the old and the new `issuer`, `domains` and `domainVerified` in `changes`, and `configChanged` | yes                   |
+| `/sso/verify-domain`                                             | `auth.sso_domain_verified` (`domains`)                                                                             | yes                   |
+| `/sso/delete-provider`                                           | `auth.sso_disabled`                                                                                                | yes                   |
+| A sign-in through SSO (`/sso/callback`, `/sso/saml2/sp/acs/...`) | `auth.login_succeeded` (`method: 'sso'`), or `auth.login_failed` on `?error=`                                      | no                    |
+
+The target of these entries is the provider, by its `providerId`. A provider's OIDC and SAML settings hold secrets,
+such as the client secret, so `auth.sso_updated` never stores them: `configChanged: true` only says they changed. An
+update that changes nothing writes nothing. A first SSO sign-in also creates the user: `auth.user_created`
+(`method: 'sso'`).
+
+`auth.sso_domain_verified` is written for each domain check that better-auth passes, on every supported version. But
+better-auth 1.5.0 can only check a provider whose `domain` is written as a URL, such as `https://acme.dev`: for
+`acme.dev`, or for several domains, it refuses the check, so nothing is verified and nothing is logged. better-auth
+1.5.6 and later check both forms.
+
+### With `username()` and `phoneNumber()`
+
+| better-auth action                                                        | Entry                                                                  | Through `transaction` |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------- | --------------------- |
+| A new username, from `/update-user` or an admin                           | `auth.username_changed`, with the old and the new username             | yes                   |
+| A new phone number: `/phone-number/verify` with `updatePhoneNumber: true` | `auth.phone_number_changed`, with the old and the new number           | yes                   |
+| `/sign-in/username`, `/sign-in/phone-number`                              | `auth.login_succeeded` (`method: 'password'`), or `auth.login_failed`  | no                    |
+| `/phone-number/verify` to sign in                                         | `auth.login_succeeded` (`method: 'phone_otp'`), or `auth.login_failed` | no                    |
+
+A username set at sign-up is part of `auth.user_created`, not a change. Usernames and phone numbers are personal
+data: the catalog encrypts both values under the person's key. A failed sign-in keeps the phone number that was tried
+as its `identifier`.
+
+## What each field holds
+
+Here is a failed sign-in and a password change, as `audit.query()` returns them (some fields left out):
+
+```json title="auth.login_failed"
+{
+  "action": "auth.login_failed",
+  "tenantId": "tenant_accounts",
+  "actor": { "type": "anonymous" },
+  "affectedUser": { "id": "usr_ada", "email": "ada@acme.dev", "name": "Ada Moreau" },
+  "origin": { "ip": "203.0.113.9", "userAgent": "Mozilla/5.0 (Macintosh) Firefox/140.0", "country": null },
+  "metadata": { "identifier": "ada@acme.dev", "reason": "invalid_credentials" }
+}
+```
+
+```json title="auth.password_changed"
+{
+  "action": "auth.password_changed",
+  "tenantId": "tenant_accounts",
+  "actor": { "type": "user", "user": { "id": "usr_ada", "email": "ada@acme.dev", "name": "Ada Moreau" } },
+  "affectedUser": { "id": "usr_ada", "email": "ada@acme.dev", "name": "Ada Moreau" },
+  "origin": { "ip": "203.0.113.9", "userAgent": "Mozilla/5.0 (Macintosh) Firefox/140.0", "country": null },
+  "metadata": { "reset": false }
+}
+```
+
+| Field              | What the plugin puts there                                                                                                                                                                                                                                                                                                                       |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `actor`            | The signed-in user: `{ type: 'user', user: { id, email, name } }`. The user comes from the session this request created (sign-in, sign-up), else the current session. A failed sign-in has the `anonymous` actor. A change better-auth makes with no one signed in, such as lifting an ended ban, has `{ type: 'system', name: 'better-auth' }`. |
+| `affectedUser`     | The person the entry is about: on a sign-in or sign-out, the account itself. On a failed sign-in, the account whose email was tried, found with better-auth's own user lookup. So `affected_user:` finds everything about one account.                                                                                                           |
+| `origin.ip`        | From better-auth's `getIP()`, which follows your `advanced.ipAddress` settings and trusted proxies.                                                                                                                                                                                                                                              |
+| `origin.userAgent` | The request's `User-Agent` header.                                                                                                                                                                                                                                                                                                               |
+| `requestId`        | Not set. The session id would stay the same across many requests, so it is not a request id.                                                                                                                                                                                                                                                     |
+
+The IP address, the user agent and every email and name are personal data. Auditeur stores them encrypted under the
+person's own key, so erasing that person hides them. See
+[Personal data markers](/docs/getting-started/how-it-works/#personal-data-markers) and
+[Erasure](/docs/getting-started/how-it-works/#erasure-crypto-shredding).
+
+**Sign-in, `metadata`:**
+
+- `method`: `password` (email, username, phone number, and sign-up), `oauth` (social sign-in, generic OAuth and
+  one-tap), `passkey`, `sso`, `magic_link`, `email_otp`, `phone_otp`, `email_link`, `anonymous`, `siwe` or
+  `one_time_token`. For a sign-in path the plugin does not know, such as another plugin's, it is the path without its
+  first `/`, such as `custom/verify`.
+- `mfa`: `true` when the sign-in ended with a two-factor code.
+
+**Failed sign-in, `metadata`:**
+
+- `identifier`: the email that was tried, as it was typed, else the username, else the phone number, else `unknown`
+  (as for a refused social sign-in or passkey). The password and the rest of the request body are never read, however
+  deep they sit in it.
+- `reason`: `invalid_credentials` for a wrong email, username or password. Else better-auth's error code in lower
+  case, such as `email_not_verified`, `provider_not_found` or `access_denied`.
+
+The catalog encrypts `identifier` under the key of the account it names, so erasing that person hides it too. Only an
+email is looked up: a username, a phone number, or an email that names no account, gives no `affectedUser`, and the identifier is
+encrypted under the entry's own key instead. `auth.login_failed` also folds repeats: past
+5 failures for the same identifier from the same IP in 10 minutes, only a count is kept. See
+[the catalog](/docs/getting-started/catalog/#auth).
+
+## A person's own activity
+
+Most apps show each person what happened to their account: their sign-ins, failed sign-ins, password and email
+changes, two-factor, passkeys and ended sessions. The plugin adds one endpoint for it:
+
+| Endpoint                 | Server                            | Browser (with `auditeurClient()`) |
+| ------------------------ | --------------------------------- | --------------------------------- |
+| `GET /auditeur/activity` | `auth.api.listAuditeurActivity()` | `authClient.auditeur.activity()`  |
+
+It needs a session, and answers one page of `audit.query()`, newest first: `{ entries, nextCursor }`. The query
+options `limit`, `cursor` and `locale` work as in [Pages and order](/docs/reading/querying/#pages-and-order). It finds
+the entries whose `affectedUser` is the signed-in person, in the tenant your `tenantId` function gives for them
+(with `organizationId: null`). Every entry the plugin writes about one account has that account as `affectedUser`,
+so this is the whole history of the account. Changes inside an organization go to its own tenant, and are not part of
+it.
+
+It is the normal read path, nothing special: it reads as the signed-in person, so your
+[`authorize`](/docs/reading/querying/#who-may-read-what) decides what they see, personal data is masked as it allows,
+and the read is logged as `audit_log.viewed`. The browser can only read through it: no endpoint writes an entry.
+
+`authorize` now gets the read's `filter`, so a rule can allow a narrow read that it would refuse in full.
+`readsOwnActivity(request)` is that rule: it is `true` when the reader is a person and asks only for entries about
+themselves, as this endpoint does.
+
+```ts twoslash title="audit.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { betterAuthEvents, readsOwnActivity } from 'auditeur/integrations/better-auth';
+import { drizzle } from 'drizzle-orm/postgres';
+
+export const db = drizzle(process.env.DATABASE_URL!);
+
+// Your app's own rules for every other read, such as an admin reading the whole log.
+declare function adminRules(request: Parameters<typeof readsOwnActivity>[0]): { allow: boolean };
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: betterAuthEvents(),
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  authorize: (request) =>
+    readsOwnActivity(request) ? { allow: true, pii: 'decrypt' } : adminRules(request),
+});
+```
+
+In the browser, add the client plugin. It holds only the server plugin's types, no server code:
+
+```ts twoslash title="auth-client.ts"
+import { auditeurClient } from 'auditeur/integrations/better-auth/client';
+import { createAuthClient } from 'better-auth/client';
+
+export const authClient = createAuthClient({ plugins: [auditeurClient()] });
+
+const { data } = await authClient.auditeur.activity({ query: { limit: 20 } });
+//      ^?
+```
+
+A refused read answers 403, a bad cursor or limit 400, and a request with no session 401.
+
+## When the audit write fails
+
+The plugin does not write the entry in the same transaction as better-auth's change, even when both are on the same
+Postgres. It cannot, as better-auth 1.5 to 1.7 are built:
+
+- better-auth runs a plugin's `before` hooks, then the endpoint, then its `after` hooks. The endpoint opens and commits
+  its own transactions inside, so an `after` hook always runs once the change is committed.
+- better-auth queues its database `after` hooks until its transaction commits.
+- Its database `before` hooks run inside the transaction, but get only better-auth's own adapter, never the driver's
+  transaction that Auditeur would need, and an update's `before` hook is not told which row it changes.
+- Many changes run in no transaction at all: a sign-in or a sign-out is one statement, and better-auth's Drizzle
+  adapter uses no transactions unless you turn on its `transaction` option.
+
+So the change and the entry are two separate writes, in this order.
+
+<Figure caption="A password change through the plugin. Watch the two boxes in Postgres: the first turns solid (committed) before the second opens, so when the second is rolled back, the browser gets a 500 while the new password stays saved.">
+  <TwoTransactions client:visible />
+</Figure>
+
+If writing the entry fails (Postgres is down, a validation error, a bug in your `tenantId` function), the plugin
+throws. better-auth passes that error on, so **the auth request fails, after the change was saved**. The plugin never
+catches the error itself, and never logs it away: you never get a change with no error. (better-auth 1.5 and 1.6 run a
+database hook that threw a second time; the plugin's hooks fail the same way the second time, so the error still
+reaches the request.) Each request fails in the way that is safe for it. Here is what happens in each case, checked
+with better-auth and Auditeur on one Postgres:
+
+| Request          | What the user sees                      | What is saved                                           | Why this way                                                                                                                   |
+| ---------------- | --------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Sign-up          | HTTP 500, empty body, no session cookie | The new user, with no `auth.user_created` entry         | No one is signed in by it. Their next sign-in is logged. A second sign-up answers `422 USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`. |
+| Sign-in          | HTTP 500, no session cookie             | A session row the browser never got                     | No one can use the session. A second sign-in works, and is logged.                                                             |
+| Change password  | HTTP 500                                | The new password, with no `auth.password_changed` entry | The new password is saved before any hook runs. A second try answers `400 INVALID_PASSWORD`: the old one no longer works.      |
+| Sign-out         | HTTP 500                                | The session is removed, with no `auth.logout` entry     | A person must always be able to end a session: the entry is written after it is removed, not before.                           |
+| Any other change | HTTP 500                                | The change, with no entry                               | As for a password change.                                                                                                      |
+
+A retry can repeat an action. A user who sees an error for a change that worked will often try again. Some actions
+refuse the second try, as the table shows. Others run again: `/two-factor/generate-backup-codes` makes a second set,
+and the user never saw the first one. Each retry that works writes its own entry, so the log shows what really
+happened, but the action may have happened twice.
+
+:::warning[What to do about it]
+Treat a failing audit write like a failing database: alert on it and fix it fast. Keep Auditeur's tables in the same
+Postgres as better-auth's, so one is rarely down while the other is up. Show users a message such as "Something went
+wrong. Check whether your change was saved before you try again." for a 500 from the auth routes.
+:::
+
+For your own code, outside better-auth, you can write the entry in the same transaction as the change, so both are
+saved or neither is. See [Same transaction](/docs/getting-started/how-it-works/#same-transaction) and
+[The write path](/docs/postgres/write-path/).
+
+## What it does not write
+
+- **Rate limits and captcha refusals.** better-auth refuses these before any endpoint runs, so no hook sees them.
+- **Changes with no hook.** The organization plugin's tables have no database hooks, so the plugin reads each change
+  from the endpoint's answer. A change made another way is not seen: a server-only endpoint such as
+  `auth.api.addMember()`, or a direct `internalAdapter` call.
+- **Plugins it does not know.** Write their events yourself with the helpers below. (A sign-in through such a plugin
+  is still logged, with the path as its `method`.)
+- **What an API key does.** A request made with an API key is not a sign-in. Log what the key does with your own
+  events, with the key as the actor.
+- **Reads.** Calls such as `/get-session`, `/list-sessions` or `/auditeur/activity` write nothing. (A read of the log
+  itself is logged by Auditeur, as `audit_log.viewed`.)
+
+## The helpers, for your own wiring
+
+The plugin is built on four plain functions, exported from the same subpath. Use them to log from your own better-auth
+hooks, for an action the plugin does not cover, or if you want to wire things your own way. Each turns better-auth's
+hook context into the input of a catalog event, and returns `null` when the request is not one it records.
+
+| Function                               | Returns                                                              | For                           |
+| -------------------------------------- | -------------------------------------------------------------------- | ----------------------------- |
+| `loginSucceededInput(ctx, options?)`   | `{ actor, origin, metadata }` when this request signed the user in   | `AuthLoginSucceeded`          |
+| `loginFailedInput(ctx, options?)`      | `{ actor, origin, metadata }` for a sign-in that better-auth refused | `AuthLoginFailed`             |
+| `passwordChangedInput(ctx, options?)`  | `{ actor, affectedUser, origin, metadata }` after `/change-password` | `AuthPasswordChanged`         |
+| `fromBetterAuthSession(ctx, options?)` | `{ actor, origin }` for the signed-in user                           | `AuthLogout`, your own events |
+
+Here they are in better-auth's own `hooks.after`, without the plugin, for an app that only wants sign-ins:
+
+```ts twoslash title="auth.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { AuthLoginFailed, AuthLoginSucceeded } from 'auditeur/events/auth';
+import { drizzle } from 'drizzle-orm/postgres';
+
+export const db = drizzle(process.env.DATABASE_URL!);
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [AuthLoginSucceeded, AuthLoginFailed],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: auth.ts
+// ---cut---
+import { AuthLoginFailed, AuthLoginSucceeded } from 'auditeur/events/auth';
+import { loginFailedInput, loginSucceededInput } from 'auditeur/integrations/better-auth';
+import { betterAuth } from 'better-auth';
+import { drizzleAdapter } from 'better-auth/adapters/drizzle';
+import { createAuthMiddleware, getIP } from 'better-auth/api';
+import { db } from './audit';
+
+export const auth = betterAuth({
+  database: drizzleAdapter(db, { provider: 'pg' }),
+  emailAndPassword: { enabled: true },
+  hooks: {
+    after: createAuthMiddleware(async (ctx) => {
+      const ip = ctx.headers ? getIP(ctx.headers, ctx.context.options) : null;
+      const tenantId = 'tenant_accounts';
+
+      const failed = loginFailedInput(ctx, { ip });
+      if (failed) await AuthLoginFailed.log({ tenantId, ...failed });
+
+      const login = loginSucceededInput(ctx, { ip });
+      if (login) await AuthLoginSucceeded.log({ tenantId, ...login });
+    }),
+  },
+});
+```
+
+Things to know:
+
+- **Pass `ip`.** Use `getIP(ctx.headers, ctx.context.options)` from `better-auth/api` (`getIp` before better-auth
+  1.7). Without it, only a session
+  created by this request gives an IP, because an older session's stored IP is where it signed in, not where this
+  request came from.
+- **`loginFailedInput()` cannot know whose account it is.** It only reads the identifier. Add `affectedUser` when you
+  know it, as the plugin does, so the identifier is encrypted under that person's key.
+- **`loginSucceededInput()` is strict.** It returns `null` unless this request created a session and the user had none
+  before. Turning on two-factor replaces the session, and that is not a sign-in. Pass `method` to name a sign-in path
+  of your own, such as `{ method: 'passkey' }`.
+- **`passwordChangedInput()` has no `tx`.** `AuthPasswordChanged` is not standalone, so open a transaction for it,
+  as the plugin does with `transaction`.

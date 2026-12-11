@@ -40,6 +40,8 @@ export interface KeyStoreConnection {
   names: Names;
   /** Runs SQL in the given transaction, or outside any when `tx` is `null`. */
   executor(tx: unknown): SqlExecutor;
+  /** Resolves once the key table can be used, before the store's first query. */
+  ready?(): Promise<void>;
 }
 
 interface Cached {
@@ -104,8 +106,14 @@ export function sqlKeyStore(
     return key;
   }
 
+  async function executor(tx: unknown): Promise<SqlExecutor> {
+    await db.ready?.();
+
+    return db.executor(tx);
+  }
+
   async function keysFor(tx: unknown, tenantId: string, request: KeyRequest): Promise<KeySet> {
-    const exec = db.executor(tx);
+    const exec = await executor(tx);
     const entry = request.entry ? await newKey(kek, 'entry') : null;
     const wanted: WantedKey[] = [
       ...request.subjects.map((subject) => ({ scope: 'subject' as const, subject })),
@@ -188,7 +196,7 @@ export function sqlKeyStore(
 
       if (hit !== undefined && hit.expires > Date.now()) return hit.key;
 
-      const [row] = await db.executor(tx).query(KEYS(n, 'get'), [tenantId, kid]);
+      const [row] = await (await executor(tx)).query(KEYS(n, 'get'), [tenantId, kid]);
 
       // Not cached: a key `tx` sees may yet roll back, and a missing one may yet commit.
       if (row === undefined) return null;
@@ -204,19 +212,25 @@ export function sqlKeyStore(
     },
 
     async destroy(tenantId, kids) {
-      await db.executor(null).query(KEYS(n, 'destroy'), [tenantId, JSON.stringify(kids)]);
+      const rows = await (
+        await executor(null)
+      ).query(KEYS(n, 'destroy'), [tenantId, JSON.stringify(kids)]);
 
       for (const kid of kids) cache.delete(`${tenantId}\u0000${kid}`);
+
+      return rows.map((row) => row.kid!);
     },
 
     async subjectKids(tenantId, subjectId) {
-      const rows = await db.executor(null).query(KEYS(n, 'subject_kids'), [tenantId, subjectId]);
+      const rows = await (
+        await executor(null)
+      ).query(KEYS(n, 'subject_kids'), [tenantId, subjectId]);
 
       return rows.map((row) => row.kid!);
     },
 
     async rewrap(limit, after) {
-      const exec = db.executor(null);
+      const exec = await executor(null);
       const [fromTenant, fromKid] = after === null ? ['', ''] : (JSON.parse(after) as string[]);
       const due = await exec.query(KEYS(n, 'rewrap_due'), [kek.id, limit, fromTenant, fromKid]);
       const changes = await Promise.all(

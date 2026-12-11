@@ -4,7 +4,7 @@
   "type": "module",
   "description": "The shadcn-svelte blocks of Auditeur. A plain Svelte + Vite app, with no SvelteKit, so the blocks cannot depend on it.",
   "scripts": {
-    "build": "node scripts/write-registry.ts && prettier --write registry.json --log-level=error && shadcn-svelte registry build ./registry.json --output dist/r",
+    "build": "node scripts/write-registry.ts && prettier --write registry.json --log-level=error && shadcn-svelte registry build ./registry.json --output dist/r/svelte",
     "test": "vitest run",
     "test:install": "node scripts/install-test.ts",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json",

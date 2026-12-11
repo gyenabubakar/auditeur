@@ -3,7 +3,7 @@
 //   node bench/query.ts
 //
 // Needs the packages built (`pnpm build`) and a Postgres with room on disk: the test servers in
-// compose.yaml keep their data in memory, too small for this. docs/postgres/performance.md has
+// compose.yaml keep their data in memory, too small for this. The /docs/postgres/performance/ page has
 // the `docker run` for the default BENCH_URL. The entries are made in SQL, with
 // small bodies: only the search columns matter to these queries.
 import { randomUUID } from 'node:crypto';

@@ -1,0 +1,918 @@
+---
+title: 'Add an audit log page to SvelteKit'
+description: 'Build an audit log page in SvelteKit with the shadcn-svelte blocks: server reads with access rules, filter, questions, export and 12 languages.'
+---
+
+import Figure from '$components/docs/figure.astro';
+import LiveAuditLog from '$components/docs/live/live-audit-log.svelte';
+
+This tutorial builds the audit log page your customers open in your SvelteKit app. You install the blocks, write
+the server side that reads the log as the signed-in person, and put the blocks on a page.
+
+`examples/sveltekit` in the repository is a full app built this way, with Playwright tests. When a step here is
+not clear, read the same file there.
+
+## What you will build
+
+<Figure plain caption="The finished page, running here on a real Auditeur in your browser. Type a filter such as outcome:denied, pick a question, open an entry for its details, or export the rows as CSV.">
+  <LiveAuditLog client:only="svelte" />
+</Figure>
+
+Before you start, you need:
+
+- a SvelteKit 3 app with Svelte 5 and Tailwind 4, set up with `npx shadcn-svelte@1.8.2 init`;
+- an `audit` instance in `src/lib/server/audit.ts`, as in [Setup](/docs/getting-started/setup/);
+- a sign-in that tells your server who the person is. Any library works; the example uses
+  [better-auth](/docs/integrations/better-auth/).
+
+## Install the blocks
+
+```bash
+npx shadcn-svelte@1.8.2 add https://auditeur.dev/r/svelte/audit-log.json
+```
+
+shadcn-svelte copies the source of the blocks into your app, and installs what they use: the `@auditeur/svelte`
+and `auditeur` packages, `@lucide/svelte` for icons, and the shadcn-svelte parts `badge`, `button`, `input`,
+`popover`, `sheet`, `skeleton` and `table`. You get:
+
+```text
+src/lib/components/
+├── audit-log/          the blocks: Root, Toolbar, Filter, Presets, Export, Table, Column, Detail, ...
+├── audit-shared/       the filter input, shared with the log streams blocks
+└── ui/                 the shadcn-svelte parts the blocks use
+```
+
+The folders follow the `components` and `ui` aliases in your `components.json`, and the imports inside the blocks
+are written with your aliases: `#lib` in a SvelteKit 3 app, or whatever your `components.json` names.
+
+The blocks are now your code. There is no package to update and nothing to configure: to change a class, a label or
+the markup, edit the file.
+
+:::tip
+`https://auditeur.dev/r/svelte/audit-streams.json` installs the log streams blocks, a page where your customers send
+their log to their own tools. See [Log streams](/docs/delivery/streams/).
+:::
+
+## Know who is reading
+
+Every read must come from the server's idea of who is signed in, never from something the browser sends. Put the
+signed-in member in `locals` in your `handle` hook, and type it in `src/app.d.ts`:
+
+```ts twoslash title="src/app.d.ts"
+// @filename: src/app.d.ts
+// ---cut---
+declare global {
+  namespace App {
+    interface Locals {
+      /** The signed-in member, or null when no one is signed in. */
+      member: {
+        id: string;
+        name: string;
+        email: string;
+        role: 'admin' | 'editor' | 'viewer';
+        /** The workspace they belong to, such as tenant_acme. */
+        tenantId: string;
+      } | null;
+    }
+  }
+}
+
+export {};
+```
+
+`tenantId` is the [tenant](/docs/getting-started/how-it-works/#tenant): the customer workspace whose log this is.
+The reader only ever sees their own tenant's entries.
+
+## Decide who reads what
+
+Your `authorize` function runs inside every read, with the reader's [context](/docs/getting-started/how-it-works/#context)
+(who is acting, and in which tenant). It returns a `ReadPermission`: may they read, and do they see personal
+data decrypted or masked. Personal data here means the values Auditeur encrypts per person, such as names, emails
+and IP addresses (see [personal data markers](/docs/getting-started/how-it-works/#personal-data-markers)).
+
+At Acme, admins read everything, editors read with personal data hidden, and viewers read nothing:
+
+```ts twoslash title="src/lib/server/audit.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import type { ReadPermission } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+
+type Role = 'admin' | 'editor' | 'viewer';
+
+// Your app's lookup: the member's role in that workspace, or null.
+declare function roleOf(userId: string, tenantId: string): Promise<Role | null>;
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  authorize: async ({ reader, tenantId }) => {
+    const actor = reader?.actor;
+
+    if (actor?.type !== 'user') return { allow: false };
+
+    const id = 'user' in actor ? actor.user.id : actor.id;
+
+    return readPermissionOf(await roleOf(id, tenantId));
+  },
+});
+
+export function readPermissionOf(role: Role | null): ReadPermission {
+  if (role === 'admin') return { allow: true, pii: 'decrypt' };
+
+  if (role === 'editor') return { allow: true, pii: 'mask' };
+
+  return { allow: false };
+}
+```
+
+The `database`, `events` and `keys` are your instance from Setup. The new part is `authorize`. It looks the role
+up again instead of trusting the context, so a role taken away a second ago already counts.
+
+Switch the reader and watch the same log change:
+
+<Figure plain caption="The same log read by Ada, an admin, by Jon, an editor, and by Sam, a member. For Jon the names arrive in the browser as { $redacted: 'pii' } and the blocks draw them as hidden; the ids and the new role stay readable. Sam's read is refused.">
+  <LiveAuditLog readers client:only="svelte" />
+</Figure>
+
+Masking happens on the server, before the JSON leaves it, so the browser of an editor never holds the names. A
+value whose person was erased reads as `{ "$redacted": "erased" }` and shows as "erased" (see
+[erasure](/docs/getting-started/how-it-works/#erasure-crypto-shredding)).
+
+:::danger[Without authorize, everyone reads everything]
+With no `authorize`, every read is allowed and personal data is decrypted. Anyone who can reach your audit routes
+then reads every name and email in their tenant. Always pass `authorize` before you ship this page.
+:::
+
+`authorize` also refuses reads with no user in the context, such as a job that reads outside a context. If one of
+your jobs must read, give it a context of its own and allow it there. [Querying](/docs/reading/querying/) explains
+every field of `ReadPermission`, `sensitive` and `crossTenant` included.
+
+## The reader on the server
+
+Both the remote functions and the export endpoint need the same thing: the signed-in member, as an Auditeur
+context. One helper gives it:
+
+```ts twoslash title="src/lib/server/audit-reader.ts"
+// @paths: {"#lib/*": ["./src/lib/*"]}
+// @filename: src/app.d.ts
+declare global {
+  namespace App {
+    interface Locals {
+      member: {
+        id: string;
+        name: string;
+        email: string;
+        role: 'admin' | 'editor' | 'viewer';
+        tenantId: string;
+      } | null;
+    }
+  }
+}
+export {};
+// @filename: src/lib/server/audit.ts
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import type { ReadPermission } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+type Role = 'admin' | 'editor' | 'viewer';
+declare function roleOf(userId: string, tenantId: string): Promise<Role | null>;
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  authorize: async ({ reader, tenantId }) => {
+    const actor = reader?.actor;
+    if (actor?.type !== 'user') return { allow: false };
+    const id = 'user' in actor ? actor.user.id : actor.id;
+    return readPermissionOf(await roleOf(id, tenantId));
+  },
+});
+export function readPermissionOf(role: Role | null): ReadPermission {
+  if (role === 'admin') return { allow: true, pii: 'decrypt' };
+  if (role === 'editor') return { allow: true, pii: 'mask' };
+  return { allow: false };
+}
+// @filename: src/lib/server/audit-reader.ts
+// ---cut---
+import { error } from '@sveltejs/kit';
+import { getRequestEvent } from '$app/server';
+import { readPermissionOf } from '#lib/server/audit';
+
+/** The signed-in member as the reader: every read is logged as theirs. */
+export function readerContext() {
+  const { member } = getRequestEvent().locals;
+
+  if (member === null) error(401, 'Sign in first');
+
+  // authorize refuses them anyway; this answers with a 403, not a server error.
+  if (!readPermissionOf(member.role).allow) error(403, 'Only admins and editors read the log');
+
+  return {
+    tenantId: member.tenantId,
+    actor: {
+      type: 'user' as const,
+      user: { id: member.id, email: member.email, name: member.name },
+    },
+  };
+}
+```
+
+Each read through this context is [itself written to the log](/docs/reading/querying/#every-read-is-logged), as an `audit_log.viewed` entry with the filter and
+the number of entries returned, once per reader and filter every 10 minutes. So "who looked at the audit log" is
+a question the log can answer.
+
+## Read pages with remote functions
+
+The blocks never call your database. They call an `AuditSource`: up to three plain async functions that you write.
+
+| Function  | Called when                                            | Returns                         |
+| --------- | ------------------------------------------------------ | ------------------------------- |
+| `query`   | the page opens, the filter changes, the reader scrolls | one page of entries, as JSON    |
+| `presets` | the Questions menu loads                               | the saved questions             |
+| `export`  | the reader clicks Export CSV                           | the file, as a stream or a Blob |
+
+Remote functions are the shortest way to write `query` and `presets`. They are still experimental in SvelteKit 3,
+so turn them on first:
+
+```ts twoslash title="vite.config.ts"
+import { sveltekit } from '@sveltejs/kit/vite';
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+  plugins: [sveltekit({ experimental: { remoteFunctions: true } })],
+});
+```
+
+Then, next to the page:
+
+```ts twoslash title="src/routes/audit/audit.remote.ts"
+// @paths: {"#lib/*": ["./src/lib/*"]}
+// @filename: src/app.d.ts
+declare global {
+  namespace App {
+    interface Locals {
+      member: {
+        id: string;
+        name: string;
+        email: string;
+        role: 'admin' | 'editor' | 'viewer';
+        tenantId: string;
+      } | null;
+    }
+  }
+}
+export {};
+// @filename: src/lib/server/audit.ts
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import type { ReadPermission } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+type Role = 'admin' | 'editor' | 'viewer';
+declare function roleOf(userId: string, tenantId: string): Promise<Role | null>;
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  authorize: async ({ reader, tenantId }) => {
+    const actor = reader?.actor;
+    if (actor?.type !== 'user') return { allow: false };
+    const id = 'user' in actor ? actor.user.id : actor.id;
+    return readPermissionOf(await roleOf(id, tenantId));
+  },
+});
+export function readPermissionOf(role: Role | null): ReadPermission {
+  if (role === 'admin') return { allow: true, pii: 'decrypt' };
+  if (role === 'editor') return { allow: true, pii: 'mask' };
+  return { allow: false };
+}
+// @filename: src/lib/server/audit-reader.ts
+import { error } from '@sveltejs/kit';
+import { getRequestEvent } from '$app/server';
+export function readerContext() {
+  const { member } = getRequestEvent().locals;
+  if (member === null) error(401, 'Sign in first');
+  if (!readPermissionOf(member.role).allow) error(403, 'Only admins and editors read the log');
+  return {
+    tenantId: member.tenantId,
+    actor: {
+      type: 'user' as const,
+      user: { id: member.id, email: member.email, name: member.name },
+    },
+  };
+}
+import { readPermissionOf } from '#lib/server/audit';
+// @filename: src/routes/audit/audit.remote.ts
+// ---cut---
+import { presetsOf, toDTOPage } from 'auditeur';
+import { soc2 } from 'auditeur/packs/soc2';
+import { PresetsInput, QueryInput } from 'auditeur/schemas';
+import { command, query } from '$app/server';
+import { audit } from '#lib/server/audit';
+import { readerContext } from '#lib/server/audit-reader';
+
+export const readAudit = command(QueryInput, async (input) =>
+  toDTOPage(await audit.bind(readerContext()).query(input)),
+);
+
+export const auditPresets = query(PresetsInput, (input) => {
+  readerContext();
+
+  return presetsOf(soc2, input.locale);
+});
+```
+
+Line by line:
+
+- `QueryInput` and `PresetsInput` from `auditeur/schemas` check what the browser sent, with the rules Auditeur
+  itself uses. A filter with an unknown key is a 400, not a silent empty page. The input has no `tenantId`: the
+  tenant comes from `readerContext()`, never from the browser.
+- `audit.bind(context)` gives a reader that runs as that person. `query(input)` asks `authorize`, reads one page,
+  decrypts or masks, and describes each entry in the reader's locale.
+- `toDTOPage()` turns the page into plain JSON that is safe to send: `{ entries, nextCursor }`.
+- `presetsOf(soc2, locale)` turns the questions of the SOC 2 [compliance pack](/docs/compliance/packs/) into
+  presets, such as "Every role change" with its filter. Pass your own packs too: the example app lists its own
+  pack first, then SOC 2's. `readerContext()` runs first only to refuse a reader who is not signed in.
+
+:::note[Why readAudit is a command]
+A remote `query` caches its answer per input. Then "Try again" after an error, or loading the newest entries
+again with the same filter, would get the old answer and never reach the server. A `command` always runs.
+:::
+
+## Stream the export from an endpoint
+
+A remote function sends its whole result at once. An export can be many megabytes, so it is a normal endpoint
+that streams:
+
+```ts twoslash title="src/routes/audit/export/+server.ts"
+// @paths: {"#lib/*": ["./src/lib/*"]}
+// @filename: src/app.d.ts
+declare global {
+  namespace App {
+    interface Locals {
+      member: {
+        id: string;
+        name: string;
+        email: string;
+        role: 'admin' | 'editor' | 'viewer';
+        tenantId: string;
+      } | null;
+    }
+  }
+}
+export {};
+// @filename: src/lib/server/audit.ts
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import type { ReadPermission } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+type Role = 'admin' | 'editor' | 'viewer';
+declare function roleOf(userId: string, tenantId: string): Promise<Role | null>;
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  authorize: async ({ reader, tenantId }) => {
+    const actor = reader?.actor;
+    if (actor?.type !== 'user') return { allow: false };
+    const id = 'user' in actor ? actor.user.id : actor.id;
+    return readPermissionOf(await roleOf(id, tenantId));
+  },
+});
+export function readPermissionOf(role: Role | null): ReadPermission {
+  if (role === 'admin') return { allow: true, pii: 'decrypt' };
+  if (role === 'editor') return { allow: true, pii: 'mask' };
+  return { allow: false };
+}
+// @filename: src/lib/server/audit-reader.ts
+import { error } from '@sveltejs/kit';
+import { getRequestEvent } from '$app/server';
+export function readerContext() {
+  const { member } = getRequestEvent().locals;
+  if (member === null) error(401, 'Sign in first');
+  if (!readPermissionOf(member.role).allow) error(403, 'Only admins and editors read the log');
+  return {
+    tenantId: member.tenantId,
+    actor: {
+      type: 'user' as const,
+      user: { id: member.id, email: member.email, name: member.name },
+    },
+  };
+}
+import { readPermissionOf } from '#lib/server/audit';
+// @filename: src/routes/audit/export/+server.ts
+// ---cut---
+import { error } from '@sveltejs/kit';
+import type { RequestEvent } from '@sveltejs/kit';
+import { ExportInput } from 'auditeur/schemas';
+import { audit } from '#lib/server/audit';
+import { readerContext } from '#lib/server/audit-reader';
+
+const TYPES = { csv: 'text/csv; charset=utf-8', ndjson: 'application/x-ndjson' };
+
+export async function POST(event: RequestEvent): Promise<Response> {
+  const result = await ExportInput['~standard'].validate(await event.request.json());
+
+  if (result.issues) error(400, result.issues[0]?.message ?? 'This export is not valid');
+
+  // bind(), not context.run(): the stream is read after this handler returns.
+  const stream = await audit.bind(readerContext()).exportStream(result.value);
+
+  return new Response(stream, { headers: { 'content-type': TYPES[result.value.format] } });
+}
+```
+
+`audit.context.run(context, fn)` keeps the context only while `fn` runs. The response body is read after `POST`
+returns, so a context set that way would be gone by then. `bind()` holds the context in the reader itself.
+
+The export goes through `authorize` too, as its own operation, and is logged as `audit_log.exported`. An editor's
+CSV has the same hidden values as their screen.
+
+In your app, import `RequestEvent` from `./$types` instead: it is the same type, made for this route.
+
+## Guard the page
+
+The remote functions already refuse a reader who may not read. The page's `load` function decides what to show
+before any of that runs: send people who are signed out to the sign-in page, and tell viewers they cannot read
+the log instead of showing them an error.
+
+```ts twoslash title="src/routes/audit/+page.server.ts"
+// @paths: {"#lib/*": ["./src/lib/*"]}
+// @filename: src/app.d.ts
+declare global {
+  namespace App {
+    interface Locals {
+      member: {
+        id: string;
+        name: string;
+        email: string;
+        role: 'admin' | 'editor' | 'viewer';
+        tenantId: string;
+      } | null;
+    }
+  }
+}
+export {};
+// @filename: src/lib/server/audit.ts
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import type { ReadPermission } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+type Role = 'admin' | 'editor' | 'viewer';
+declare function roleOf(userId: string, tenantId: string): Promise<Role | null>;
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  authorize: async ({ reader, tenantId }) => {
+    const actor = reader?.actor;
+    if (actor?.type !== 'user') return { allow: false };
+    const id = 'user' in actor ? actor.user.id : actor.id;
+    return readPermissionOf(await roleOf(id, tenantId));
+  },
+});
+export function readPermissionOf(role: Role | null): ReadPermission {
+  if (role === 'admin') return { allow: true, pii: 'decrypt' };
+  if (role === 'editor') return { allow: true, pii: 'mask' };
+  return { allow: false };
+}
+// @filename: src/routes/audit/+page.server.ts
+// ---cut---
+import { redirect } from '@sveltejs/kit';
+import type { RequestEvent } from '@sveltejs/kit';
+import { readPermissionOf } from '#lib/server/audit';
+
+export function load({ locals }: RequestEvent) {
+  if (locals.member === null) redirect(303, '/login');
+
+  return { canRead: readPermissionOf(locals.member.role).allow };
+}
+```
+
+The entries are not loaded here. The blocks load them in the browser through `readAudit`, page by page, so the
+page opens fast and the filter can change without a full reload.
+
+## The page
+
+Now put the blocks on the page and give them the source:
+
+```svelte
+<!-- src/routes/audit/+page.svelte -->
+<script lang="ts">
+  import type { AuditSource } from 'auditeur';
+  import * as AuditLog from '#lib/components/audit-log/index.js';
+  import { auditPresets, readAudit } from './audit.remote';
+  import type { PageProps } from './$types';
+
+  let { data }: PageProps = $props();
+
+  const source: AuditSource = {
+    query: (input) => readAudit(input),
+    presets: (input) => auditPresets(input),
+    export: async (input) => {
+      const response = await fetch('/audit/export', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+
+      if (!response.ok || response.body === null) {
+        throw new Error(`The export failed (${response.status})`);
+      }
+
+      return response.body;
+    },
+  };
+</script>
+
+<h1 class="text-2xl font-semibold">Audit log</h1>
+
+{#if !data.canRead}
+  <p class="text-muted-foreground text-sm">Only admins and editors read the audit log.</p>
+{:else}
+  <AuditLog.Root {source}>
+    <AuditLog.Toolbar>
+      <AuditLog.Filter />
+      <AuditLog.Presets />
+      <AuditLog.Export format="csv" />
+    </AuditLog.Toolbar>
+    <AuditLog.Table>
+      <AuditLog.Column field="occurredAt" />
+      <AuditLog.Column field="actor" />
+      <AuditLog.Column field="description" />
+      <AuditLog.Column field="outcome" />
+    </AuditLog.Table>
+    <AuditLog.Detail />
+    <AuditLog.Pagination />
+  </AuditLog.Root>
+{/if}
+```
+
+Open `/audit`. This is what each block does:
+
+| Block             | What the reader sees                                                                                                  |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `Root`            | Nothing itself. It makes the state, loads the first page, and passes the state to every block inside it.              |
+| `Toolbar`         | A row that holds the filter and the buttons.                                                                          |
+| `Filter`          | An input for `key:value` terms, with suggestions and a clear message when a term is wrong.                            |
+| `Presets`         | A **Questions** button with the saved questions. Picking one sets its filter.                                         |
+| `Export`          | An **Export CSV** button. It downloads `audit-log-2026-12-10.csv` with the entries that match the filter.             |
+| `Table`, `Column` | The entries, newest first. A click on a row, or Enter on it, opens the detail sheet.                                  |
+| `Detail`          | The side sheet: the sentence, when, who, on what, from where, the request, the seal, and the before and after values. |
+| `Pagination`      | The count, such as "142 entries", once the last page is in.                                                           |
+
+Leave out a block you don't want. Without `Presets` there is no Questions button, and with no `export` in the
+source the Export button does not show.
+
+There is no free-text search: the filter only takes `key:value` terms, such as `actor:ada@acme.dev`,
+`action:member.*` or `created:2026-12`. A word on its own gets the message "is not a filter". The keys are listed
+in [Querying](/docs/reading/querying/).
+
+In the detail sheet, **Seal** says "Sealed as #4821 at" and a time once the sealer has linked the entry into the tenant's [hash
+chain](/docs/getting-started/how-it-works/#hash-chain), and "Not sealed yet" for the few moments before (see [sealing and the sealer](/docs/getting-started/how-it-works/#sealing-and-the-sealer)).
+The request id is a link: it sets the filter to every entry written by that same request.
+
+The table loads the next page as the reader scrolls near the end, and only draws the rows on screen. It scrolls
+with the page, not in a box of its own. Add this to your stylesheet, so the page does not jump sideways when the
+scrollbar appears as entries load:
+
+```css
+html {
+  scrollbar-gutter: stable;
+}
+```
+
+### Columns
+
+Each `Column` is one column, in the order you write them. The built-in fields:
+
+| `field`        | Header (English) | Shows                                              |
+| -------------- | ---------------- | -------------------------------------------------- |
+| `occurredAt`   | When             | When it happened                                   |
+| `recordedAt`   | Recorded         | When the log recorded it                           |
+| `actor`        | Who              | A person, an API key, an AI agent or the system    |
+| `action`       | Action           | The event's label, such as "Role changed"          |
+| `description`  | What happened    | "Ada Moreau changed the role of Lin Park to admin" |
+| `outcome`      | Outcome          | Allowed or Denied                                  |
+| `target`       | On               | What it was done to                                |
+| `affectedUser` | Affected user    | The person it was about                            |
+| `changes`      | Changes          | What changed, such as `role editor → admin`        |
+| `country`      | Country          | Where the request came from, as a country name     |
+| `requestId`    | Request          | The request, to find every entry it wrote          |
+
+`header` renames a column. `width` sets its width, such as `8rem` or `10%`; columns without one share what is
+left. A `cell` snippet draws the cell yourself. A column of your own is a `header` and a `cell`, with no `field`:
+
+```svelte
+<AuditLog.Column field="actor" header="By" />
+<AuditLog.Column header="Plan" width="8rem">
+  {#snippet cell(entry)}{entry.metadata.plan ?? ''}{/snippet}
+</AuditLog.Column>
+```
+
+### Questions of your own
+
+Questions can also live in the page, with no server code. `Preset` children of `Presets` come before the source's
+questions:
+
+```svelte
+<AuditLog.Presets>
+  <AuditLog.Preset question="Who was refused this month?" filter="outcome:denied created:2026-12" />
+  <AuditLog.Preset question="What did AI agents do?" filter="actor_type:agent" />
+</AuditLog.Presets>
+```
+
+### The filter in the address
+
+`syncFilterWithUrl()` keeps the filter in the query string. A reader can then send a question as a link, such as
+`/audit?filter=outcome%3Adenied`, and the back and forward buttons move between filters. Call it in a small
+component, and place it inside `AuditLog.Root`:
+
+```svelte
+<!-- src/routes/audit/sync-filter.svelte -->
+<script lang="ts">
+  import { syncFilterWithUrl } from '@auditeur/svelte/kit';
+
+  syncFilterWithUrl();
+</script>
+```
+
+```svelte
+<AuditLog.Root {source}>
+  <SyncFilter />
+  <AuditLog.Toolbar>...</AuditLog.Toolbar>
+  ...
+</AuditLog.Root>
+```
+
+It must be inside the root because it finds the log's state through Svelte context. The query string key is
+`filter`; pass another one as the second argument, `syncFilterWithUrl(undefined, 'q')`.
+
+### Links to people and targets
+
+`user` and `target` snippets on the root draw a person or a target everywhere the blocks show one: actors, the
+people behind API keys and agents, affected users. Use them to link to your own pages:
+
+```svelte
+<script lang="ts">
+  import { isRedacted, userLabel } from '#lib/components/audit-log/format.js';
+</script>
+
+<AuditLog.Root {source}>
+  {#snippet user(view)}
+    <a href="/members/{view.id}">{userLabel(view)}</a>
+  {/snippet}
+  {#snippet target(view)}
+    <a href="/{view.type}s/{view.id}">{isRedacted(view.name) ? view.id : (view.name ?? view.id)}</a>
+  {/snippet}
+  ...
+</AuditLog.Root>
+```
+
+When both the name and the email of a person are hidden from the reader, the blocks show the "hidden" badge and do
+not call your `user` snippet. When only one is hidden, `userLabel()` gives the first one the reader may see, else
+the id. The `target` snippet is called even when the target's name is hidden, so check it with `isRedacted()`.
+
+## Languages
+
+The blocks' texts come in twelve languages, and so do the labels and sentences of every event in Auditeur's
+catalog:
+
+| Translation | Language             | `locale` |
+| ----------- | -------------------- | -------- |
+| `en`        | English              | `en`     |
+| `de`        | German               | `de`     |
+| `fr`        | French               | `fr`     |
+| `es`        | Spanish              | `es`     |
+| `ptBR`      | Brazilian Portuguese | `pt-BR`  |
+| `ja`        | Japanese             | `ja`     |
+| `zhCN`      | Simplified Chinese   | `zh-CN`  |
+| `it`        | Italian              | `it`     |
+| `nl`        | Dutch                | `nl`     |
+| `ko`        | Korean               | `ko`     |
+| `ar`        | Arabic               | `ar`     |
+| `he`        | Hebrew               | `he`     |
+
+Pass a translation and a locale to the root:
+
+```svelte
+<script lang="ts">
+  import { de } from '@auditeur/svelte/translations';
+</script>
+
+<AuditLog.Root {source} translation={de} locale="de">
+```
+
+The two do different jobs. `translation` holds the blocks' own texts, such as "Fragen" for the Questions button.
+`locale` goes to your source with every call, so the server writes each entry's label and sentence in it, and the
+blocks format dates and country names with it. A locale such as `de-AT` falls back to `de`, `zh` finds `zh-CN`,
+and anything else gets English. Change `locale` later and the page loads again in the new language.
+
+Your own events need the same languages in their `label` and `describe`, or they fall back to English (see
+[Describing entries](/docs/reading/describing/)).
+
+### Change a few labels
+
+A translation is a plain object of type `AuditTranslation`. To change a few texts, spread an existing one and
+replace what you want:
+
+```ts twoslash title="src/lib/audit-texts.ts"
+import { en } from '@auditeur/svelte/translations';
+import type { AuditTranslation } from '@auditeur/svelte/translations';
+
+export const acmeTexts: AuditTranslation = {
+  ...en,
+  log: {
+    ...en.log,
+    presets: { ...en.log.presets, button: 'Saved questions' },
+    columns: { ...en.log.columns, actor: 'Member' },
+  },
+};
+```
+
+Then pass `translation={acmeTexts}`. For a language Auditeur does not have, write a whole `AuditTranslation`:
+TypeScript lists every text it needs, so you cannot forget one.
+
+### Right to left
+
+Arabic and Hebrew read right to left. Their translations set `direction: 'rtl'`, and the root passes it on as
+`dir`. The layout mirrors, the detail sheet opens from the left, and the arrows in the changes column point the
+other way. For a right-to-left language of your own, set `direction: 'rtl'` in its translation.
+
+Names, emails, values and targets are wrapped in `<bdi>`, so an English name keeps its order inside an Arabic
+sentence, and an Arabic name inside an English one. Code stays left to right in every language: actions such as
+`member.role_updated`, filters and request ids.
+
+The blocks use `start` and `end` classes (`ps-2`, `text-start`), never `left` and `right`. When you change your
+copy of the blocks, do the same, or the right-to-left layout breaks.
+
+## Without remote functions
+
+If you would rather not turn on an experimental feature, `query` is one more endpoint, the same shape as the
+export:
+
+```ts twoslash title="src/routes/audit/query/+server.ts"
+// @paths: {"#lib/*": ["./src/lib/*"]}
+// @filename: src/app.d.ts
+declare global {
+  namespace App {
+    interface Locals {
+      member: {
+        id: string;
+        name: string;
+        email: string;
+        role: 'admin' | 'editor' | 'viewer';
+        tenantId: string;
+      } | null;
+    }
+  }
+}
+export {};
+// @filename: src/lib/server/audit.ts
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import type { ReadPermission } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+type Role = 'admin' | 'editor' | 'viewer';
+declare function roleOf(userId: string, tenantId: string): Promise<Role | null>;
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  authorize: async ({ reader, tenantId }) => {
+    const actor = reader?.actor;
+    if (actor?.type !== 'user') return { allow: false };
+    const id = 'user' in actor ? actor.user.id : actor.id;
+    return readPermissionOf(await roleOf(id, tenantId));
+  },
+});
+export function readPermissionOf(role: Role | null): ReadPermission {
+  if (role === 'admin') return { allow: true, pii: 'decrypt' };
+  if (role === 'editor') return { allow: true, pii: 'mask' };
+  return { allow: false };
+}
+// @filename: src/lib/server/audit-reader.ts
+import { error } from '@sveltejs/kit';
+import { getRequestEvent } from '$app/server';
+export function readerContext() {
+  const { member } = getRequestEvent().locals;
+  if (member === null) error(401, 'Sign in first');
+  if (!readPermissionOf(member.role).allow) error(403, 'Only admins and editors read the log');
+  return {
+    tenantId: member.tenantId,
+    actor: {
+      type: 'user' as const,
+      user: { id: member.id, email: member.email, name: member.name },
+    },
+  };
+}
+import { readPermissionOf } from '#lib/server/audit';
+// @filename: src/routes/audit/query/+server.ts
+// ---cut---
+import { error, json } from '@sveltejs/kit';
+import type { RequestEvent } from '@sveltejs/kit';
+import { toDTOPage } from 'auditeur';
+import { QueryInput } from 'auditeur/schemas';
+import { audit } from '#lib/server/audit';
+import { readerContext } from '#lib/server/audit-reader';
+
+export async function POST(event: RequestEvent): Promise<Response> {
+  const result = await QueryInput['~standard'].validate(await event.request.json());
+
+  if (result.issues) error(400, result.issues[0]?.message ?? 'This query is not valid');
+
+  return json(toDTOPage(await audit.bind(readerContext()).query(result.value)));
+}
+```
+
+And the source posts to it:
+
+```ts twoslash title="src/routes/audit/+page.svelte (script)"
+import type { AuditSource } from 'auditeur';
+
+const source: AuditSource = {
+  query: async (input) => {
+    const response = await fetch('/audit/query', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+
+    if (!response.ok) throw new Error(`The audit log could not load (${response.status})`);
+
+    return response.json();
+  },
+};
+```
+
+Leave out `presets` here, or add a third endpoint for it the same way. When `query` throws, the table shows "The
+audit log could not load" with a **Try again** button.
+
+## Your own table
+
+To keep your app's own table, skip the blocks and use the state behind them from `@auditeur/svelte`:
+
+- `AuditLogState` loads, pages, filters, exports and holds the selected entry. It is the same state `Root` makes.
+- `AuditLogRows` keeps a long log fast in any table. Only the rows in view are in `items`. It follows the window
+  or a parent that scrolls, loads the next page near the end, and keeps rows it scrolls to clear of a sticky
+  `<thead>`.
+
+```svelte
+<script lang="ts">
+  import { AuditLogRows, AuditLogState } from '@auditeur/svelte';
+  import { toText } from 'auditeur';
+  import type { AuditSource } from 'auditeur';
+  import { onMount, untrack } from 'svelte';
+
+  let { source }: { source: AuditSource } = $props();
+
+  const log = new AuditLogState({ source: untrack(() => source) });
+  const rows = new AuditLogRows(log);
+
+  onMount(() => log.refresh());
+</script>
+
+<table>
+  <tbody {@attach rows.attach}>
+    {#if rows.before > 0}<tr style:height="{rows.before}px"></tr>{/if}
+    {#each rows.items as row (row.key)}
+      <tr data-index={row.index} {@attach rows.measure} onclick={() => log.select(row.entry)}>
+        <td>{row.entry.label}</td>
+        <td>{toText(row.entry.description)}</td>
+      </tr>
+    {/each}
+    {#if rows.after > 0}<tr style:height="{rows.after}px"></tr>{/if}
+  </tbody>
+</table>
+```
+
+Make `AuditLogRows` while the component starts, not later: it sets up effects. Each row needs `data-index`, so a
+measured row is placed right. Rows count as 40px until measured; pass `{ rowHeight }` as the second argument if
+yours are taller.
+
+`toText()` turns a description into a plain sentence. For links inside it, walk `row.entry.description` yourself:
+it is a list of parts (`text`, `actor`, `user`, `target`, `value`, `redacted`).
+
+## What the blocks do not do
+
+- **They do not decide who reaches the page.** Your `load` function and `readerContext()` do that, and
+  `authorize` is the last check on every read. The blocks only draw what the server sends.
+- **They do not search free text.** The filter is `key:value` terms, which all use indexes. See
+  [Querying](/docs/reading/querying/).
+- **They do not prove the log is intact.** Seal numbers show that an entry was sealed, but checking the hash chain
+  is `audit.verify()` on your server. The example app's `load` runs it and shows a "Chain verified" badge over the
+  log. See [Verify](/docs/integrity/verify/).

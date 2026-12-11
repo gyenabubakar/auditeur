@@ -23,18 +23,18 @@ import {
 import { diff } from '~/diff.ts';
 import {
   bodyOf,
+  findRow,
   isObject,
   on,
   requestState,
   returnedOf,
   sessionOf,
+  stringOf,
   userByEmail,
   userById,
   userRef,
 } from './record.ts';
-import type { Ctx, Hook, Write } from './record.ts';
-
-type Row = Record<string, unknown> & { id: string };
+import type { Ctx, Hook, Row, Write } from './record.ts';
 
 const P = '/organization';
 
@@ -249,7 +249,7 @@ export function teamHooks(write: Write): { before: Hook[]; after: Hook[] } {
 
         if (teamMember === null) return;
 
-        const team = await find(ctx, 'team', String(teamMember.teamId));
+        const team = await findRow(ctx, 'team', { id: String(teamMember.teamId) });
         const user = await userById(ctx, String(teamMember.userId));
 
         if (team === null || user === null) return;
@@ -331,14 +331,8 @@ export function roleHooks(write: Write): { before: Hook[]; after: Hook[] } {
   };
 }
 
-async function find(ctx: Ctx, model: string, id: string): Promise<Row | null> {
-  return (
-    (await ctx.context.adapter.findOne<Row>({ model, where: [{ field: 'id', value: id }] })) ?? null
-  );
-}
-
 async function remember(ctx: Ctx, model: string, id: string): Promise<void> {
-  const row = await find(ctx, model, id);
+  const row = await findRow(ctx, model, { id });
 
   if (row !== null) requestState(ctx).set(model, row);
 }
@@ -348,7 +342,7 @@ async function findRole(ctx: Ctx): Promise<Row | null> {
   const body = bodyOf(ctx);
   const id = stringOf(body.roleId);
 
-  if (id !== null) return find(ctx, 'organizationRole', id);
+  if (id !== null) return findRow(ctx, 'organizationRole', { id });
 
   const name = stringOf(body.roleName);
   const organizationId = stringOf(body.organizationId) ?? (await activeOrganization(ctx));
@@ -413,8 +407,4 @@ function withMetadata(row: Row): Row {
 
 function pick(row: Row, keys: readonly string[]): Record<string, unknown> {
   return Object.fromEntries(keys.filter((key) => key in row).map((key) => [key, row[key]]));
-}
-
-function stringOf(value: unknown): string | null {
-  return typeof value === 'string' && value !== '' ? value : null;
 }

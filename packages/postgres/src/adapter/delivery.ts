@@ -10,6 +10,7 @@ import type {
   InsertResult,
   IntakeEntry,
   NewEntry,
+  OutboxHealth,
   StoredEntry,
   Stream,
   StreamDelivered,
@@ -213,6 +214,7 @@ export async function coalesce(ctx: Ctx, hit: CoalesceHit): Promise<number> {
     hit.keyHash,
     hit.windowStart,
     hit.windowEnd,
+    String(hit.after),
   ]);
 
   return Number(row!.count);
@@ -233,6 +235,7 @@ export async function closedWindows(
     keyHash: row.key_hash!,
     windowStart: row.window_start!,
     windowEnd: row.window_end!,
+    after: Number(row.after),
     count: Number(row.count),
     firstAt: row.first_at!,
     lastAt: row.last_at!,
@@ -250,8 +253,12 @@ export function closeWindow(inTx: InTransaction, request: CloseCoalesceRequest):
       window.windowStart,
     ]);
 
-    // Another sealer closed it first: its summary is already written.
-    if (removed.length > 0 && request.recorded !== null) {
+    // Another worker closed it first: its summary is already written.
+    if (removed.length === 0 || request.recorded === null) return;
+
+    if (request.outbox) {
+      await insertIntake(ctx, [request.recorded.entry]);
+    } else {
       await insertEntries(ctx, [request.recorded.entry], request.recorded.seal);
     }
   });
@@ -298,6 +305,15 @@ export async function intake(ctx: Ctx, limit: number): Promise<IntakeEntry[]> {
 
     return { entry: { ...entry, body: fromBase64(entry.body) }, recordedAt: row.recorded_at! };
   });
+}
+
+export async function intakeHealth(ctx: Ctx): Promise<OutboxHealth> {
+  const [row] = await ctx.exec.query(DELIVERY(ctx.n, 'intake_backlog'), []);
+
+  return {
+    pending: Number(row!.pending),
+    oldestPendingMs: row!.oldest === null ? null : Number(row!.oldest),
+  };
 }
 
 export async function deleteIntake(

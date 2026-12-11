@@ -214,6 +214,36 @@ describe('audit.query()', () => {
     expect(filters[1]).toContain(filters[0]!.replace('affected_user:', ''));
   });
 
+  it('writes an email in a filter as a keyed hash in the CSV too, like the export entry', async () => {
+    const t = setup();
+
+    await t.roleChange('usr_ada', 'ada@example.com');
+
+    let csv = '';
+
+    await inContext(t, async () => {
+      for await (const chunk of t.audit.export({
+        format: 'csv',
+        filter: 'affected_user:ada@example.com',
+      })) {
+        csv += chunk;
+      }
+    });
+
+    const exported = t.database
+      .entries()
+      .find((entry) => entry.index.action === 'audit_log.exported')!;
+    const { filter } = (
+      JSON.parse(new TextDecoder().decode(exported.body)) as {
+        metadata: { filter: string };
+      }
+    ).metadata;
+
+    expect(csv.split('\n')[0]).toBe(`# filter: ${filter}`);
+    expect(csv.split('\n')[0]).toMatch(/email:[0-9a-f]{16}/);
+    expect(csv.split('\n').slice(0, 3).join('\n')).not.toContain('ada@example.com');
+  });
+
   it('upcasts old versions on read, and describes in the locale asked for, then English', async () => {
     const t = setup();
     // An entry written by version 1 of the event, before `name` became `title`.

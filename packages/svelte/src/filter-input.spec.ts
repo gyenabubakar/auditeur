@@ -1,5 +1,5 @@
+import { filterErrorText } from 'auditeur/filter';
 import { describe, expect, it } from 'vitest';
-import { filterErrorText } from './filter-error.ts';
 import { FilterInputState } from './filter-input.svelte.ts';
 import { filterTerms, withoutTerm } from './filter-terms.ts';
 import { de } from './translation-de.ts';

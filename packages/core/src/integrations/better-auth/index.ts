@@ -19,6 +19,7 @@ export type {
   LoginSucceededOptions,
   PasswordChangedInput,
 } from './helpers.ts';
+export { readsOwnActivity } from './activity.ts';
 export { betterAuthEvents } from './events.ts';
 export type { PluginLike } from './events.ts';
 export { auditeur } from './plugin.ts';

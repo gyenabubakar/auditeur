@@ -106,6 +106,10 @@
       "types": "./dist/integrations/better-auth/index.d.ts",
       "import": "./dist/integrations/better-auth.js"
     },
+    "./integrations/better-auth/client": {
+      "types": "./dist/integrations/better-auth/client.d.ts",
+      "import": "./dist/integrations/better-auth-client.js"
+    },
     "./integrations/stripe": {
       "types": "./dist/integrations/stripe.d.ts",
       "import": "./dist/integrations/stripe.js"
@@ -159,7 +163,7 @@
     "valibot": "^1.6.0"
   },
   "peerDependencies": {
-    "better-auth": "^1.7.0",
+    "better-auth": "^1.5.0",
     "vitest": ">=3.0.0"
   },
   "peerDependenciesMeta": {
@@ -171,7 +175,11 @@
     }
   },
   "devDependencies": {
+    "@better-auth/api-key": "^1.7.30",
+    "@better-auth/passkey": "^1.7.30",
+    "@better-auth/sso": "^1.7.30",
     "@cloudflare/vitest-plugin": "~1.10.3",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/pg": "^8.23.1",
     "arktype": "^3.0.4",
     "better-auth": "^1.7.30",

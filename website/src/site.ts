@@ -18,6 +18,7 @@ export const site = {
   branch: 'main',
 };
 
-export function editUrl(entryId: string) {
-  return site.repo ? `${site.repo}/edit/${site.branch}/website/content/${entryId}.md` : null;
+/** `filePath` is the entry's path from the website folder, such as `content/docs/01.start/index.mdx`. */
+export function editUrl(filePath: string) {
+  return site.repo ? `${site.repo}/edit/${site.branch}/website/${filePath}` : null;
 }

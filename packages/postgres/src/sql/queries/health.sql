@@ -23,3 +23,11 @@ join pg_trigger t on t.tgrelid = to_regclass(x.name) and not t.tgisinternal
 
 -- name: schema_version
 select value from {{meta}} where key = 'schema_version'
+
+-- name: meta_exists
+-- $1: the meta table's qualified name.
+select to_regclass($1)::text as found
+
+-- name: storage
+-- With split storage, which database this is: app or log. No row without split storage.
+select value from {{meta}} where key = 'storage'

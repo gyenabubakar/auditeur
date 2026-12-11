@@ -1,0 +1,206 @@
+---
+title: 'Drizzle'
+description: "Use Auditeur with Drizzle's own Postgres driver: the instance, the typed tx, a full transaction and what this driver cannot do."
+---
+
+`@auditeur/postgres/drizzle` runs Auditeur on Drizzle's own Postgres driver, `drizzle-orm/postgres`, from drizzle-orm
+1.0 (`1.0.0-rc.6` or later). Read this page if your app uses Drizzle. Drizzle on another driver, such as
+`drizzle-orm/node-postgres` or `drizzle-orm/postgres-js`, is not supported.
+
+The tables come from the [quickstart](/docs/getting-started/setup/): you re-export Auditeur's tables from your schema,
+so drizzle-kit creates them with yours, and you put the insert-only triggers in a custom migration.
+
+## The instance
+
+This file makes the database, the Auditeur instance, and tells TypeScript which transaction type `log()` takes. The
+`members` table stands for one of your own tables.
+
+```ts twoslash title="src/db.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { pgTable, text } from 'drizzle-orm/pg-core';
+import { drizzle } from 'drizzle-orm/postgres';
+
+export const members = pgTable('members', {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  email: text().notNull(),
+  role: text().notNull(),
+});
+
+export const db = drizzle(process.env.DATABASE_URL!);
+
+const database = drizzleAdapter(db);
+
+export const audit = auditeur({
+  database,
+  events: [MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+
+declare module 'auditeur' {
+  interface Register {
+    database: typeof database;
+  }
+}
+```
+
+The `Register` block matters. Drizzle's transaction type carries your relations, so it is different in every app.
+`Register` tells Auditeur which adapter you use, and from it `log()` learns the exact type of your `tx`. Without it,
+`tx` is typed `unknown` and TypeScript accepts anything.
+
+`AUDITEUR_KEK` is the key-encryption key: 32 random bytes that protect every data key
+([KEK and data keys](/docs/getting-started/how-it-works/#kek-and-data-keys)). Keep it in your secret store, never in
+the database.
+
+### Options
+
+`drizzleAdapter(db, options)` takes:
+
+| Option                | What it does                                                                                                                                                                             |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schema`              | The Postgres schema of the tables, such as `'audit'`, when you made them with `auditeurTables({ schema: 'audit' })`. By default, names are found through the connection's `search_path`. |
+| `keyStore.cacheTtlMs` | How long an unwrapped data key stays in memory for reads. Default `60_000`. See [the key cache](/docs/postgres/backups/#the-key-cache).                                                  |
+
+## A complete transaction
+
+Ada Moreau (`usr_ada`), an admin of Acme, makes Lin Park (`usr_lin`) an admin. The role change and the entry go in one
+`db.transaction()`:
+
+```ts twoslash title="src/members.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { pgTable, text } from 'drizzle-orm/pg-core';
+import { drizzle } from 'drizzle-orm/postgres';
+export const members = pgTable('members', {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  email: text().notNull(),
+  role: text().notNull(),
+});
+export const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+export const audit = auditeur({
+  database,
+  events: [MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+declare module 'auditeur' {
+  interface Register {
+    database: typeof database;
+  }
+}
+// ---cut---
+import { eq } from 'drizzle-orm';
+
+// Lin's row, as your app loaded it.
+declare const member: { id: string; name: string; email: string; role: string };
+
+const entry = await db.transaction(async (tx) => {
+  await tx.update(members).set({ role: 'admin' }).where(eq(members.id, member.id));
+
+  return MemberRoleUpdated.log({
+    tx,
+    // Usually set once per request with audit.context.run().
+    tenantId: 'tenant_acme',
+    actor: { type: 'user', id: 'usr_ada' },
+    target: { id: member.id, name: member.name },
+    affectedUser: { id: member.id, email: member.email, name: member.name },
+    changes: { before: { role: member.role }, after: { role: 'admin' } },
+  });
+});
+
+console.log(entry.id, entry.seal);
+//                          ^?
+```
+
+`entry.seal` is `null` here: the entry is committed, but the sealer has not linked it into the chain yet. See
+[running the sealer](/docs/postgres/sealer/).
+
+The `tenantId` and `actor` are written inline here so the example is complete. In an app you set them once per request
+([context](/docs/getting-started/how-it-works/#context)).
+
+### Pass `tx`, never `db`
+
+The entry must go through the same connection as the change. TypeScript stops you if you pass `db`:
+
+```ts twoslash title="src/members.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+export const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+export const audit = auditeur({
+  database,
+  events: [MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+declare module 'auditeur' {
+  interface Register {
+    database: typeof database;
+  }
+}
+declare const member: { id: string; name: string; email: string; role: string };
+// ---cut---
+// @errors: 2739
+await MemberRoleUpdated.log({
+  tx: db,
+  target: { id: member.id, name: member.name },
+  affectedUser: { id: member.id, email: member.email, name: member.name },
+  changes: { before: { role: member.role }, after: { role: 'admin' } },
+});
+```
+
+At run time, a `tx` that has no `execute()` method is refused with `AuditAdapterError`. Drizzle adds its own guard:
+inside a `db.transaction()` callback, a query on `db` throws, because it would take a second connection and run outside
+your transaction.
+
+### Denials commit on their own
+
+A denial is an entry for an action your app refused, such as Lin trying to change a role without the right to. It has
+no `tx`:
+
+```ts twoslash title="src/members.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+export const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+export const audit = auditeur({
+  database,
+  events: [MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+declare module 'auditeur' {
+  interface Register {
+    database: typeof database;
+  }
+}
+// ---cut---
+await MemberRoleUpdated.deny({
+  tenantId: 'tenant_acme',
+  actor: { type: 'user', id: 'usr_lin' },
+  target: { id: 'usr_sam', name: 'Sam Okafor' },
+  affectedUser: { id: 'usr_sam', email: 'sam@acme.dev', name: 'Sam Okafor' },
+  reason: 'Only admins can change roles',
+});
+```
+
+`deny()`, and Auditeur's own work such as sealing, run on a connection of their own. So a denial is kept even when your
+transaction rolls back after it, which is the point: the refused attempt is what you want on record.
+
+## What this driver cannot do
+
+- **No prepared statements for raw SQL.** Drizzle's driver cannot run Auditeur's queries as named prepared statements,
+  so each entry adds about 2.19 ms at p50, against 1.37 ms with [node-postgres](/docs/postgres/node-postgres/). See
+  [performance](/docs/postgres/performance/).
+- **`db.batch()` is not a transaction the [unaudited-change check](/docs/postgres/unaudited-changes/) can see.** Its
+  changes to an audited table are always reported, even when the batch also writes an entry. Use `db.transaction()`
+  for audited changes.
+- **`bulkUpdate()` changes are not seen** by the unaudited-change check.
+- **Stacks in an unaudited-change report** point to the code that opened the transaction, not the line that made the
+  change. The app's stack frames are lost once a Drizzle query is awaited.

@@ -1,11 +1,13 @@
 import { AuditHoldError, AuditValidationError } from '~/errors.ts';
 import type {
   DatabaseAdapter,
+  EraseRequest,
   ErasureCertificate,
   ErasureReceipt,
   Hold,
   PurgeRecord,
   Recorded,
+  RedactRequest,
   StoredEntry,
   SubjectRef,
   TierCount,
@@ -70,6 +72,16 @@ export function memoryLifecycle(state: MemoryState): MemoryLifecycle {
     );
 
     return run;
+  }
+
+  /** The keys `pick` finds in this adapter, unless the request destroys them elsewhere. */
+  async function destroyKeys(
+    request: EraseRequest | RedactRequest,
+    pick: Parameters<MemoryKeyStore['destroyWhere']>[1],
+  ): Promise<string[]> {
+    if (request.destroyKeys !== undefined) return request.destroyKeys();
+
+    return state.keyStores().flatMap((store) => store.destroyWhere(request.tenantId, pick));
   }
 
   function entriesOf(tenantId: string): StoredEntry[] {
@@ -155,14 +167,10 @@ export function memoryLifecycle(state: MemoryState): MemoryLifecycle {
         }
 
         const entry = await state.record(request);
-        const kidsDestroyed = state
-          .keyStores()
-          .flatMap((store) =>
-            store.destroyWhere(
-              request.tenantId,
-              (k) => k.scope === 'subject' && k.owner === request.subjectId,
-            ),
-          );
+        const kidsDestroyed = await destroyKeys(
+          request,
+          (k) => k.scope === 'subject' && k.owner === request.subjectId,
+        );
 
         for (const listed of state.directory) {
           const [tenant, , subject] = listed.split('\u0000');
@@ -205,14 +213,10 @@ export function memoryLifecycle(state: MemoryState): MemoryLifecycle {
         }
 
         const entry = await state.record(request);
-        const kidsDestroyed = state
-          .keyStores()
-          .flatMap((store) =>
-            store.destroyWhere(
-              request.tenantId,
-              (k) => k.scope === 'entry' && k.owner === request.entryId,
-            ),
-          );
+        const kidsDestroyed = await destroyKeys(
+          request,
+          (k) => k.scope === 'entry' && k.owner === request.entryId,
+        );
 
         return { entry, kidsDestroyed };
       }),
@@ -290,6 +294,9 @@ export function memoryLifecycle(state: MemoryState): MemoryLifecycle {
         const unused = [...subjects].filter(
           (subject) => !entriesOf(record.tenantId).some((stored) => mentions(stored, subject)),
         );
+
+        await request.forgetKeys?.({ entryIds: [...goneIds], subjectIds: unused });
+
         for (const store of state.keyStores()) {
           store.deleteWhere(
             record.tenantId,

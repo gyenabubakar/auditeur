@@ -86,7 +86,8 @@
       ["tenant_id", "text", true],
       ["sequence", "bigint", true],
       ["receipt", "text", false],
-      ["published_at", "timestamp with time zone", true]
+      ["published_at", "timestamp with time zone", true],
+      ["disagrees", "boolean", true]
     ],
     "auditeur_holds": [
       ["tenant_id", "text", true],
@@ -152,6 +153,7 @@
       ["key_hash", "text", true],
       ["window_start", "timestamp with time zone", true],
       ["window_end", "timestamp with time zone", true],
+      ["after", "integer", true],
       ["count", "bigint", true],
       ["first_at", "timestamp with time zone", true],
       ["last_at", "timestamp with time zone", true]

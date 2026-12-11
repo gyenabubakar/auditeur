@@ -1,0 +1,618 @@
+---
+title: 'Log streams'
+description: "A log stream sends one tenant's sealed entries to its own webhook, S3 bucket, Datadog, Splunk or OpenTelemetry collector."
+---
+
+import Figure from '$components/docs/figure.astro';
+import StreamCursor from '$components/docs/figures/delivery/stream-cursor.svelte';
+
+A log stream sends one [tenant's](/docs/getting-started/how-it-works/#tenant) entries to a place that tenant chose,
+as the entries are [sealed](/docs/getting-started/how-it-works/#sealing-and-the-sealer). Use it when a customer asks "can we get our audit log in our SIEM?": their admin sets up
+a stream on their settings page, and from then on every new entry reaches their Splunk, Datadog, S3 bucket or
+webhook without your help.
+
+Each tenant owns its streams. Inside a [context](/docs/getting-started/how-it-works/#context) of one tenant, naming
+another tenant's `tenantId` is refused, the same as for reads (see [Querying](/docs/reading/querying/#tenants)).
+
+The examples on this page use this instance:
+
+```ts twoslash title="audit.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { Pool } from 'pg';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+## Set up a stream, end to end
+
+Ada Moreau, an admin of Acme, opens the "Log streams" page of your app, picks "Webhook", pastes the URL of Acme's
+collector and a secret, and saves. Your handler runs this:
+
+```ts twoslash title="routes/settings/streams.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { Pool } from 'pg';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+import { webhook } from 'auditeur/destinations';
+
+// What Ada typed into the form.
+declare const form: { url: string; secret: string };
+
+const stream = await audit.context.run(
+  { tenantId: 'tenant_acme', actor: { type: 'user', id: 'usr_ada' } },
+  () =>
+    audit.streams.create({
+      destination: webhook({ url: form.url, secret: form.secret }),
+      filter: 'action:auth.*',
+    }),
+);
+```
+
+`streams.create()` checks the URL, encrypts the destination's settings with a key of the tenant (they hold the
+secret), saves the stream, and writes an `audit_log.stream_created` entry in Acme's log. It returns the stream
+without its settings. `streams.list()` shows the same shape, and never the settings:
+
+```json title="stream"
+{
+  "tenantId": "tenant_acme",
+  "streamId": "stream_01JF8Q2W7CK3V9T5XHZ4M6B1RA",
+  "destinationType": "webhook",
+  "filter": "action:auth.*",
+  "pii": "mask",
+  "cursor": 1203,
+  "status": "active",
+  "failures": 0,
+  "lastError": null,
+  "lastDeliveredAt": null,
+  "nextAttemptAt": null,
+  "createdAt": "2026-12-10T09:14:02.318Z"
+}
+```
+
+The cursor starts at Acme's newest sealed entry, `1203`, so only entries sealed from now on are sent. Give
+`from: 'start'` to send the whole log.
+
+Next, Ada clicks "Send a test". `streams.test()` sends one made-up entry, so she can check the URL and the secret
+without waiting for a real failed login:
+
+```ts twoslash title="routes/settings/streams.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { Pool } from 'pg';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+declare const stream: { tenantId: string; streamId: string };
+// ---cut---
+const result = await audit.streams.test(stream);
+//    ^?
+```
+
+The test entry is not from the log and is not stored. Its action is `audit_log.stream_tested`, its sequence is `0`,
+and its `metadata` is `{ "test": true }`. A failed send is the answer (`{ ok: false, error }`), not a thrown error,
+so you can show the error to Ada. Each test is logged as `audit_log.stream_tested`, with whether it worked.
+
+Nothing real is sent yet. A worker you run sends the batches: see [Running the workers](/docs/delivery/workers/).
+Once it runs, Acme's collector gets a request for each batch.
+
+## What the receiver gets
+
+The webhook destination sends each batch as one `POST` with a JSON body:
+
+```text title="request"
+POST /auditeur HTTP/1.1
+Host: siem.acme.example
+Content-Type: application/json
+X-Auditeur-Signature: t=1796894118,v1=8c1f0e2b9d4a7c36e5b1f08a2d9c47e31b6a5f0c8d2e9b7a4c1f3e6d8b0a2c5e
+```
+
+```json title="body"
+{
+  "tenantId": "tenant_acme",
+  "streamId": "stream_01JF8Q2W7CK3V9T5XHZ4M6B1RA",
+  "fromSequence": 1204,
+  "toSequence": 1204,
+  "checkpoint": null,
+  "entries": [
+    {
+      "id": "01JF8R3D5N0QK2B7W4T9YXC6HM",
+      "tenantId": "tenant_acme",
+      "action": "auth.login_failed",
+      "eventVersion": 1,
+      "source": "internal",
+      "actor": { "type": "anonymous" },
+      "target": null,
+      "affectedUser": {
+        "id": "usr_lin",
+        "email": { "$redacted": "pii" },
+        "name": { "$redacted": "pii" }
+      },
+      "outcome": "allowed",
+      "denialReason": null,
+      "changes": null,
+      "metadata": { "identifier": { "$redacted": "pii" }, "reason": "invalid_credentials" },
+      "origin": {
+        "ip": { "$redacted": "pii" },
+        "userAgent": { "$redacted": "pii" },
+        "country": "FR"
+      },
+      "requestId": "req_7Hq2",
+      "causedBy": null,
+      "batchId": null,
+      "idempotencyKey": null,
+      "tier": null,
+      "occurredAt": "2026-12-10T09:15:16.904Z",
+      "recordedAt": "2026-12-10T09:15:16.904Z",
+      "seal": {
+        "sequence": 1204,
+        "prevHash": "e2958b7f40c1d6a3b8f27e05c9d1a4b6f3e8c2d7a0b5e9f1c4d8a2b6e0f3c7d1",
+        "hash": "7ab3d61c2f90e4b8a5d1c7f3e09b2a6d4c8f1e5b7a3d9c0f2e6b8a4d1c5f7e93",
+        "sealedAt": "2026-12-10T09:15:17.112Z"
+      },
+      "description": [
+        { "kind": "text", "text": "A login as " },
+        { "kind": "redacted", "reason": "pii" },
+        { "kind": "text", "text": " failed" }
+      ],
+      "label": "Login failed"
+    }
+  ]
+}
+```
+
+A few things to see in it:
+
+- Each entry is the same shape your own app reads with `audit.query()`: the
+  [actor, target and affected user](/docs/getting-started/how-it-works/#actor-target-and-affected-user), the
+  changes, and a `description` a UI can show.
+- Personal data is masked, as `{ "$redacted": "pii" }`, because the stream's `pii` setting is `mask`, the default.
+  See [Options](#options).
+- `seal.sequence` is the entry's place in Acme's chain. Batches come in order, and `fromSequence` and `toSequence`
+  are the first and last sequence in the batch. There can be gaps between batches: entries that do not match the
+  stream's filter are skipped.
+- `checkpoint` is the signed [checkpoint](/docs/getting-started/how-it-works/#checkpoint) at `toSequence` when the
+  sealer made one at exactly that entry, and `null` otherwise. With it, the receiver holds a signed proof of where
+  the chain stood.
+
+The other destinations send the same entries in the format their system expects:
+
+| Destination | Sends                                                                                    | Each entry becomes                                                                          |
+| ----------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `webhook`   | One JSON `POST` per batch, signed with `X-Auditeur-Signature`                            | An item of `entries`, as above                                                              |
+| `s3`        | One NDJSON object per batch (one entry per line), with Object Lock if you set `lockDays` | One line                                                                                    |
+| `datadog`   | Logs intake API v2, split to fit Datadog's limits (1000 logs, 5 MB per request)          | One log: `message` is the entry as JSON; `ddtags` has `tenant:`, `stream:` and `action:`    |
+| `splunk`    | HTTP Event Collector, `/services/collector/event`                                        | One event: `event` is the entry; `fields` has `tenant` and `stream`; `time` is `occurredAt` |
+| `otlp`      | OTLP/HTTP with JSON, one request per batch                                               | One log record: `body` is the entry as JSON; `WARN` for denied entries, `INFO` for the rest |
+
+S3 writes each batch under a key that sorts by tenant, stream, day and sequence:
+
+```text title="S3 object key"
+auditeur/tenant_acme/stream_01JF8Q2W7CK3V9T5XHZ4M6B1RA/2026/12/10/00000000000000001204-00000000000000001206.ndjson
+```
+
+## Only sealed entries, at least once
+
+A stream reads the sealed log, from its cursor. The cursor moves only after the destination accepts a batch (an
+HTTP `2xx` answer). So:
+
+- an entry whose transaction rolled back is never sent: it was never sealed;
+- entries are sent in order of their sequence, after they are sealed;
+- a send that fails, or a worker that is stopped after sending but before moving the cursor, sends the same entries
+  again.
+
+<Figure caption="Two delivery runs of one stream. Watch the cursor under the log: the first send gets a 500 and the cursor stays, so the next run sends the same three entries again. 1207 is sent only once it is sealed.">
+  <StreamCursor client:visible />
+</Figure>
+
+So delivery is **at least once**: a receiver will sometimes get an entry twice. Exactly once is not possible across
+two systems without the receiver's help. The receiver's help is small: store entries by `entry.id`, and skip an id
+it already has. [Checking a webhook](#checking-a-webhook) shows this.
+
+## Options
+
+```ts twoslash title="streams.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { Pool } from 'pg';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+import { s3 } from 'auditeur/destinations';
+
+await audit.streams.create({
+  tenantId: 'tenant_acme',
+  streamId: 'acme-archive',
+  destination: s3({
+    bucket: 'acme-audit-archive',
+    region: 'eu-west-3',
+    accessKeyId: process.env.ACME_AWS_KEY_ID!,
+    secretAccessKey: process.env.ACME_AWS_SECRET!,
+    lockDays: 365,
+  }),
+  pii: 'decrypt',
+  from: 'start',
+});
+```
+
+| Option        | Default          | What it does                                                                                                            |
+| ------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `destination` | required         | A built-in destination, such as `webhook(…)` or `s3(…)`. Its settings are stored encrypted.                             |
+| `filter`      | every entry      | Which entries go, in the [filter language](/docs/reading/querying/), such as `action:member.* outcome:denied`.          |
+| `pii`         | `'mask'`         | `'mask'` sends personal data masked. `'decrypt'` sends it in clear. Values marked `sensitive()` stay masked either way. |
+| `from`        | `'now'`          | `'now'` sends entries sealed from now on. `'start'` sends the whole log, from sequence 1.                               |
+| `streamId`    | `stream_…`       | Your own id for the stream.                                                                                             |
+| `tenantId`    | from the context | The tenant. Inside a context of another tenant, it is refused.                                                          |
+
+:::warning[A copy in clear cannot be erased]
+With `pii: 'decrypt'`, the customer's SIEM gets names, emails and IPs in clear. When you later
+[erase](/docs/getting-started/how-it-works/#erasure-crypto-shredding) a person, Auditeur destroys their key, but it
+cannot reach a copy that already left. Keep `mask` unless the tenant needs the data and accepts that their system
+must handle erasure requests too.
+:::
+
+Change a stream with `streams.update()`: a new `destination`, `filter` (or `null` for every entry) or `pii`. Its
+cursor does not move. Every change is logged in the tenant's log (`audit_log.stream_created`,
+`audit_log.stream_updated`, `audit_log.stream_deleted`), without the destination's settings.
+
+```ts twoslash title="streams.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { Pool } from 'pg';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+const ref = { tenantId: 'tenant_acme', streamId: 'acme-archive' };
+
+await audit.streams.update({ ...ref, filter: 'action:member.* action:auth.*' });
+await audit.streams.pause(ref);
+await audit.streams.resume(ref);
+await audit.streams.delete(ref);
+```
+
+### Destination settings
+
+Each destination is a function from `auditeur/destinations`. It checks its options when you call it, and throws
+`AuditConfigError` when one is missing or wrong.
+
+| Destination | Required                                                                    | Optional                                                                                          |
+| ----------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `webhook`   | `url`, `secret`                                                             | `headers`                                                                                         |
+| `s3`        | `bucket`, `region`, `accessKeyId`, `secretAccessKey`                        | `sessionToken`, `endpoint` (for S3-compatible stores), `prefix` (default `auditeur/`), `lockDays` |
+| `datadog`   | `apiKey`                                                                    | `site` (default `datadoghq.com`), `service` and `source` (default `auditeur`), `tags`             |
+| `splunk`    | `url` (the HEC base URL), `token`                                           | `index`, `source` (default `auditeur`), `sourcetype` (default `auditeur:entry`)                   |
+| `otlp`      | `url` (the full logs endpoint, such as `https://otel.acme.example/v1/logs`) | `headers`, `serviceName` (default `auditeur`)                                                     |
+
+```ts twoslash title="destinations.ts"
+import { datadog, otlp, splunk } from 'auditeur/destinations';
+
+const toDatadog = datadog({ apiKey: process.env.ACME_DD_KEY!, site: 'datadoghq.eu' });
+
+const toSplunk = splunk({
+  url: 'https://splunk.acme.example:8088',
+  token: process.env.ACME_HEC_TOKEN!,
+  index: 'audit',
+});
+
+const toCollector = otlp({
+  url: 'https://otel.acme.example/v1/logs',
+  headers: { authorization: `Bearer ${process.env.ACME_OTEL_TOKEN}` },
+});
+```
+
+URLs must be `http` or `https` and must not hold a user or password. Datadog's `site` must be one of Datadog's own
+domains (`datadoghq.com`, `datadoghq.eu`, `ddog-gov.com`, or a subdomain of one).
+
+## Failures
+
+A send fails when the destination answers anything but `2xx`, when it gives no answer in 30 seconds, or when it
+answers with a redirect (redirects are never followed; see [below](#when-tenants-set-the-destination)). Splunk's
+send also fails when HEC answers `2xx` with a `code` other than `0`.
+
+A failed stream waits before the next try, longer each time:
+
+| Failures in a row | Next try after                           |
+| ----------------- | ---------------------------------------- |
+| 1                 | about 1 s                                |
+| 2                 | about 2 s                                |
+| 3                 | about 4 s                                |
+| 5                 | about 16 s; the stream becomes `failing` |
+| 11 and more       | about 15 min, the longest wait           |
+
+Each wait is cut by up to half at random, so streams that failed together do not all retry at the same moment.
+
+After 5 failures in a row the stream's `status` is `failing`, and an `audit_log.stream_failing` entry in the
+tenant's log says so, with the error. The `stream-failing` rule of [`defaultAlerts()`](/docs/delivery/alerts/) tells
+you about it. The stream keeps retrying. When the destination comes back, it catches up from its cursor, and its
+status is `active` again.
+
+One stream that fails never holds up sealing or other streams: each send gives up after 30 seconds, and the worker
+moves on to the next stream. `streams.list()` shows the error, cut to its first 500 characters:
+
+```json title="streams.list()"
+[
+  {
+    "tenantId": "tenant_acme",
+    "streamId": "stream_01JF8Q2W7CK3V9T5XHZ4M6B1RA",
+    "destinationType": "webhook",
+    "filter": "action:auth.*",
+    "pii": "mask",
+    "cursor": 1203,
+    "status": "failing",
+    "failures": 6,
+    "lastError": "Webhook delivery failed with HTTP 503: upstream unavailable",
+    "lastDeliveredAt": "2026-12-10T09:15:18.020Z",
+    "nextAttemptAt": "2026-12-10T10:02:41.507Z",
+    "createdAt": "2026-12-10T09:14:02.318Z"
+  }
+]
+```
+
+Three calls help after an outage:
+
+```ts twoslash title="streams.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { Pool } from 'pg';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+const ref = { tenantId: 'tenant_acme', streamId: 'stream_01JF8Q2W7CK3V9T5XHZ4M6B1RA' };
+
+// Acme says their SIEM is back: try now, without waiting for the backoff.
+await audit.streams.resume(ref);
+
+// Acme lost data on their side: send everything from sequence 1100 again.
+await audit.streams.replay({ ...ref, fromSequence: 1100 });
+
+// Acme is moving their SIEM for a day: stop trying. Entries wait in the log.
+await audit.streams.pause(ref);
+```
+
+`audit.health()` lists streams that are behind, paused or failing, and warns when one is failing. See
+[Watching it](/docs/delivery/workers/#watching-it).
+
+## Checking a webhook
+
+Anyone who can reach the webhook URL can post to it. The signature proves a request came from your app and was not
+changed on the way. This section is for your customer: it is the code their receiver runs.
+
+The header is `X-Auditeur-Signature: t=<unix seconds>,v1=<hex>`. `v1` is HMAC-SHA256, with the stream's secret as
+the key, over `<t>.<raw body>`. The receiver must check it against the **raw** body, before parsing it: parsing and
+writing JSON again can change spaces or key order, and then the signature no longer matches.
+
+If the receiver is written in TypeScript or JavaScript, it can use the same check Auditeur ships:
+
+```ts twoslash title="receiver.ts"
+import { verifyWebhookSignature } from 'auditeur/destinations';
+import type { DeliveryBatch } from 'auditeur/destinations';
+import { Pool } from 'pg';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export async function POST(request: Request): Promise<Response> {
+  const body = await request.text();
+  const ok = await verifyWebhookSignature({
+    secret: process.env.AUDITEUR_WEBHOOK_SECRET!,
+    header: request.headers.get('x-auditeur-signature') ?? '',
+    body,
+  });
+
+  if (!ok) return new Response('Bad signature', { status: 401 });
+
+  const batch = JSON.parse(body) as DeliveryBatch;
+
+  for (const entry of batch.entries) {
+    // At least once: the same entry can come twice. The primary key drops the copy.
+    await pool.query(
+      'insert into audit_inbox (id, sequence, entry) values ($1, $2, $3) on conflict (id) do nothing',
+      [entry.id, entry.seal?.sequence, JSON.stringify(entry)],
+    );
+  }
+
+  return new Response(null, { status: 204 });
+}
+```
+
+`verifyWebhookSignature()` refuses a signature more than 5 minutes old (or 5 minutes in the future), so a request
+someone captured cannot be sent again later. Change the limit with `toleranceSeconds`.
+
+A receiver that does not use Auditeur can check the signature with its own HMAC. In Node, with no package:
+
+```ts twoslash title="verify-signature.ts"
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+export function verifySignature(secret: string, header: string, rawBody: string): boolean {
+  const parts = new Map(
+    header.split(',').map((part) => {
+      const [name = '', value = ''] = part.trim().split('=', 2);
+      return [name, value];
+    }),
+  );
+  const timestamp = Number(parts.get('t'));
+  const given = Buffer.from(parts.get('v1') ?? '', 'hex');
+
+  if (!Number.isInteger(timestamp)) return false;
+  if (Math.abs(Date.now() / 1000 - timestamp) > 300) return false;
+
+  const expected = createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest();
+
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+```
+
+`timingSafeEqual` compares in a time that does not depend on where the first wrong byte is, so an attacker cannot
+guess the signature byte by byte from response times.
+
+## When tenants set the destination
+
+A tenant admin chooses where a stream sends. Without limits, they could point it inside your network, such as at
+`http://127.0.0.1:6379` (your Redis) or `http://169.254.169.254` (the cloud metadata address, which hands out
+credentials). Your server would send requests there, and "Send a test" would tell them whether it worked. This attack
+is called SSRF (server-side request forgery).
+
+So by default, streams refuse:
+
+- `localhost`, `*.localhost`, `*.local`, `*.internal`, `*.home.arpa`, and names with no dot, such as `redis`;
+- loopback, private, link-local, shared (`100.64.0.0/10`), multicast and reserved IPv4 addresses, in any form the
+  URL parser accepts (`2130706433` and `0x7f.1` are both `127.0.0.1`);
+- the IPv6 versions of these: `::1`, `fc00::/7`, `fe80::/10`, and IPv4 inside IPv6 (`::ffff:127.0.0.1`, NAT64,
+  6to4).
+
+The check runs when a stream is created or changed (`streams.create()` and `streams.update()` throw
+`AuditValidationError`), and again before each send, so a stream saved under older rules is refused too:
+`streams.test()` answers `{ ok: false, error }`, and the worker records the error in `lastError`. Redirects are never
+followed, since a redirect could point anywhere: a `3xx` answer is a failed send.
+
+The check reads only the URL. It does not look up DNS, which Auditeur's core cannot do on every runtime. So a public
+name that resolves to a private address passes it. On Node, close that gap with `checkUrl`, which runs after the
+built-in check, on save and before each send:
+
+```ts twoslash title="audit.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { lookup } from 'node:dns/promises';
+import { BlockList, isIP } from 'node:net';
+import { Pool } from 'pg';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+const privateRanges = new BlockList();
+
+for (const [network, prefix] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.168.0.0', 16],
+  ['224.0.0.0', 3],
+] as const) {
+  privateRanges.addSubnet(network, prefix, 'ipv4');
+}
+
+for (const [network, prefix] of [
+  ['::', 96],
+  ['64:ff9b::', 96],
+  ['2002::', 16],
+  ['fc00::', 7],
+  ['fe80::', 10],
+  ['ff00::', 8],
+] as const) {
+  privateRanges.addSubnet(network, prefix, 'ipv6');
+}
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  streams: {
+    async checkUrl(url) {
+      const host = url.hostname.replace(/^\[|\]$/g, '');
+      const addresses = isIP(host)
+        ? [{ address: host, family: isIP(host) }]
+        : await lookup(host, { all: true });
+
+      return addresses.every(
+        ({ address, family }) => !privateRanges.check(address, family === 6 ? 'ipv6' : 'ipv4'),
+      );
+    },
+  },
+});
+```
+
+A name can still change its address between the check and the send (this is called DNS rebinding). For full
+safety, also send stream traffic through an egress proxy that checks the address it connects to, such as
+[Smokescreen](https://github.com/stripe/smokescreen), or from a network that cannot reach your internal services.
+
+If your streams must reach private hosts, such as a collector in the same VPC, and only people you trust set the
+URLs, turn the built-in check off with `streams: { allowPrivateHosts: true }`. A local S3-compatible store, such as
+MinIO on `http://localhost:9000`, needs it too.
+
+## Destinations of your own
+
+A stream stores its destination as data, `{ type, config }`, encrypted, and the worker builds the destination again
+on each run. To send somewhere Auditeur has no destination for, such as Kafka, write two pieces: a function that
+makes the destination (with its `spec`, so a stream can store it), and an entry in the instance's `destinations`
+option that builds it again from the stored `config`.
+
+```ts twoslash title="kafka-destination.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import type { StorableDestination } from 'auditeur/destinations';
+import { Pool } from 'pg';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+// Your Kafka client's producer.
+declare const producer: {
+  send(record: { topic: string; messages: { key: string; value: string }[] }): Promise<void>;
+};
+
+function kafka(config: { topic: string }): StorableDestination {
+  return {
+    type: 'kafka',
+    spec: { type: 'kafka', config },
+    async send(batch) {
+      await producer.send({
+        topic: config.topic,
+        messages: batch.entries.map((entry) => ({ key: entry.id, value: JSON.stringify(entry) })),
+      });
+    },
+  };
+}
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  destinations: { kafka: (config) => kafka({ topic: String(config.topic) }) },
+});
+
+await audit.streams.create({
+  tenantId: 'tenant_acme',
+  destination: kafka({ topic: 'audit.tenant_acme' }),
+});
+```
+
+`send()` resolving means the destination has the batch, and the cursor moves. Throwing means it does not, and the
+batch is sent again later. Your own destinations are not checked for private hosts: they are your code, and you
+decide where they connect.

@@ -1,5 +1,5 @@
 import type { ChainHead, Checkpoint, CheckpointRange, DatabaseAdapter } from '~/adapter.ts';
-import { checkpointSignatureValid, sameCheckpoint } from './checkpoint.ts';
+import { checkAnchors } from './anchor-check.ts';
 import { DEFAULT_CHECKPOINTS } from './checkpointer.ts';
 import {
   ChainWalker,
@@ -102,7 +102,7 @@ export async function verifyChain(
 
   if (context.keys.size > 0) await checkOverdue(run);
 
-  if (options.anchors === true) await checkAnchors(run);
+  if (options.anchors === true) await compareWithAnchors(run);
 
   await checkUnsealed(run, options.maxUnsealedMs ?? DEFAULT_MAX_UNSEALED_MS);
 
@@ -219,83 +219,25 @@ async function checkOverdue(run: Run): Promise<void> {
   if (tooMany || tooOld) run.problems.add({ kind: 'checkpoint_overdue', fromSequence });
 }
 
-async function checkAnchors(run: Run): Promise<void> {
+async function compareWithAnchors(run: Run): Promise<void> {
   if (run.context.anchors.length === 0) {
     run.notes.push('anchors: true, but no anchor is configured.');
 
     return;
   }
 
-  for (const anchor of run.context.anchors) {
-    if (anchor.list !== undefined) await checkListedAnchor(run, anchor);
-    else if (anchor.fetch !== undefined) await checkFetchedAnchor(run, anchor);
-    else run.notes.push(`Anchor ${anchor.name} cannot be read back, so it was not checked.`);
-  }
-}
-
-/**
- * Anchors receive checkpoints oldest first, so an anchor's copies are a prefix of the
- * database's: every checkpoint older than the newest copy must have a copy too.
- */
-async function checkListedAnchor(run: Run, anchor: Anchor): Promise<void> {
-  const ours = new Map(run.checkpoints.map((checkpoint) => [checkpoint.sequence, checkpoint]));
-  const copies = new Set<number>();
-  let newest = 0;
-
-  for await (const copy of anchor.list!(run.tenantId)) {
-    if (copy.tenantId !== run.tenantId || copy.sequence < run.from || copies.has(copy.sequence)) {
-      continue;
-    }
-
-    copies.add(copy.sequence);
-    newest = Math.max(newest, copy.sequence);
-
-    const mine = ours.get(copy.sequence);
-
-    if (mine === undefined) {
-      // A copy nobody could have signed proves nothing: only report signed ones.
-      const key = run.context.keys.get(copy.keyId);
-
-      if (key === undefined || (await checkpointSignatureValid(key, copy))) {
-        run.problems.add({
-          kind: 'checkpoint_missing',
-          anchor: anchor.name,
-          sequence: copy.sequence,
-        });
-      }
-    } else if (!sameCheckpoint(mine, copy)) {
-      run.problems.add({ kind: 'anchor_disagrees', anchor: anchor.name, sequence: copy.sequence });
-    }
-  }
-
-  for (const checkpoint of run.checkpoints) {
-    if (checkpoint.sequence < newest && !copies.has(checkpoint.sequence)) {
-      run.problems.add({
-        kind: 'anchor_missing',
-        anchor: anchor.name,
-        sequence: checkpoint.sequence,
-      });
-    }
-  }
-}
-
-async function checkFetchedAnchor(run: Run, anchor: Anchor): Promise<void> {
-  let seenNewer = false;
-
-  for (const checkpoint of [...run.checkpoints].reverse()) {
-    const copy = await anchor.fetch!(run.tenantId, checkpoint.sequence);
-    const at = { anchor: anchor.name, sequence: checkpoint.sequence };
-
-    if (copy === null) {
-      if (seenNewer) run.problems.add({ kind: 'anchor_missing', ...at });
-
-      continue;
-    }
-
-    seenNewer = true;
-
-    if (!sameCheckpoint(checkpoint, copy)) run.problems.add({ kind: 'anchor_disagrees', ...at });
-  }
+  await checkAnchors(
+    {
+      tenantId: run.tenantId,
+      from: run.from,
+      to: null,
+      checkpoints: run.checkpoints,
+      keys: run.context.keys,
+      problems: run.problems,
+      notes: run.notes,
+    },
+    run.context.anchors,
+  );
 }
 
 async function checkUnsealed(run: Run, maxUnsealedMs: number): Promise<void> {

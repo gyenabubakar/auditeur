@@ -1,8 +1,8 @@
 # Installing Auditeur
 
-Full guides: [setup](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/setup.md),
-[sealer](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/sealer.md),
-[signing](https://github.com/gyenabubakar/auditeur/blob/main/docs/integrity/signing.md).
+Full guides: [setup](https://auditeur.dev/docs/getting-started/setup/),
+[sealer](https://auditeur.dev/docs/postgres/sealer/),
+[signing](https://auditeur.dev/docs/integrity/signing/).
 
 ```bash
 npm install auditeur @auditeur/postgres
@@ -108,4 +108,5 @@ Pick by where the app runs. The private signing key goes to this process only.
 npx auditeur health --url "$DATABASE_URL"
 ```
 
-It exits 1 when the tables are wrong or the sealer is behind.
+It exits 1 when the tables are wrong. It does not fail when the sealer is behind: watch `Oldest unsealed`
+yourself.

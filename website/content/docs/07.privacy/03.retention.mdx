@@ -1,0 +1,316 @@
+---
+title: 'Retention and purge'
+description: 'Choose how long each kind of audit entry is kept, and run a purge job that deletes older entries with a signed record that verify() accepts.'
+---
+
+import Figure from '$components/docs/figure.astro';
+import RetentionTimeline from '$components/docs/figures/privacy/retention-timeline.svelte';
+
+Retention is how long you keep entries. Purge is the job that deletes them once that time is up.
+You need both before you go to production: an audit log that grows forever costs money, and
+keeping personal data longer than you need breaks GDPR's storage limit rule (Article 5(1)(e)).
+See [retention and purge](/docs/getting-started/how-it-works/#retention-and-purge) for the short
+version.
+
+## Tiers
+
+Not every entry is worth the same. A role change may need to stay for seven years; a page view
+is noise after three months. So you put events into tiers, and each tier has its own period:
+
+```ts twoslash title="audit.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur, defineEvent } from 'auditeur';
+import { MemberInvited, MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+
+export const PageViewed = defineEvent('page.viewed', { standalone: true, tier: 'noisy' });
+
+// A catalog event, moved to another tier.
+export const RoleUpdated = MemberRoleUpdated.extend({ tier: 'critical' });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [PageViewed, RoleUpdated, MemberInvited],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  retention: {
+    tiers: { critical: '7y', standard: '1y', noisy: '90d' },
+    default: 'standard',
+  },
+});
+```
+
+`MemberInvited` names no tier, so it is in the default one, `standard`.
+
+- **Durations** are days (`90d`), weeks (`12w`), months (`18m`) or years (`7y`), from 1 to 9999.
+- **Months and years are calendar ones**, counted back from now in UTC. One month before 31 March
+  is the last day of February, never 3 March: a purge never deletes early.
+- **Tier names** use lowercase letters, digits and `_`.
+- **An event whose tier is not listed** fails at startup with `AuditConfigError`, such as
+  `page.viewed: tier "noisy" is not in retention.tiers`. A typo can't quietly keep or delete the
+  wrong entries.
+
+The tier is written into each entry's body when it is logged, so it is covered by the hash chain.
+Changing a stored entry's tier, to get it purged early, breaks `verify()`. An entry whose event
+names no tier stores the `default` of the moment it was logged, so a later change of `default`,
+or a purge job with another `default`, does not move it. Only entries logged while the instance
+had no `retention` option store `null`; they belong to whichever tier is the default when the
+purge runs.
+
+If you remove or rename a tier, the entries already stored under it are in no tier: no purge
+deletes them. `purge()` and the retention report list them in `unknownTiers`, so you can add the
+tier back.
+
+<Figure caption="Press +3 months or +1 year and the entries slide right as they age. Once one crosses its tier's green line it turns dashed, and purge() deletes it, except the blue one under a hold. The axis is not to scale.">
+  <RetentionTimeline client:visible />
+</Figure>
+
+:::note[No retention option, no deletes]
+Without `retention`, nothing is ever deleted. The first `seal()` of an instance warns once, and
+`health()` lists it in its warnings. Keeping everything forever is a choice too, but a period
+nobody chose is hard to defend to an auditor.
+:::
+
+## Purge
+
+`purge()` deletes one [tenant](/docs/getting-started/how-it-works/#tenant)'s entries that are past their tier's period. For each tier it
+deletes the entries that:
+
+- happened before the tier's cutoff (by `occurredAt`, or `recordedAt` when there is none);
+- are already [sealed](/docs/getting-started/how-it-works/#sealing-and-the-sealer), that is,
+  hashed into the chain;
+- no active [legal hold](/docs/privacy/holds/) covers.
+
+**Run it as a job, never from the web app.** It needs the
+[signing key](/docs/getting-started/how-it-works/#signing-key) and a database role that may
+delete, and your web app should have neither. A nightly job is enough:
+
+```ts twoslash title="jobs/purge.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import pg from 'pg';
+
+const pool = new pg.Pool({ connectionString: process.env.RETENTION_DATABASE_URL });
+
+const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  signing: {
+    current: { keyId: 'sig_2026_01', privateKey: process.env.AUDITEUR_SIGNING_KEY! },
+  },
+  retention: {
+    tiers: { critical: '7y', standard: '1y', noisy: '90d' },
+    default: 'standard',
+  },
+});
+
+// Your tenants, from your own tables.
+declare const tenantIds: string[];
+
+for (const tenantId of tenantIds) {
+  const report = await audit.purge({ tenantId });
+  //    ^?
+  console.log(report);
+}
+```
+
+The job's instance needs no events: the tier of each entry is read from the entry. It does need
+the same `retention` as the app.
+
+The report, run on 10 December 2026:
+
+```json title="report"
+{
+  "tenantId": "tenant_acme",
+  "dryRun": false,
+  "tiers": [
+    { "tier": "critical", "before": "2019-12-10T03:00:00.000Z", "count": 0, "deleted": 0, "purgeId": null },
+    { "tier": "standard", "before": "2025-12-10T03:00:00.000Z", "count": 8412, "deleted": 8412, "purgeId": "purge_01KC7W2M9T4B8D3F6H1J5N0QRS" },
+    { "tier": "noisy", "before": "2026-09-11T03:00:00.000Z", "count": 41200, "deleted": 41200, "purgeId": "purge_01KC7W2N3P6R1T5V9X2Z4B7DFG" }
+  ],
+  "unknownTiers": [],
+  "cleanedUp": 2
+}
+```
+
+`before` is the cutoff: entries that happened before it were past retention. `count` is how many
+were past retention and under no hold; `deleted` is how many went.
+
+`unknownTiers` lists entries stored under a tier that `retention.tiers` does not list, such as
+`{ "tier": "audit", "count": 120, "oldest": "2025-01-04T09:12:00.000Z" }`. The purge has no period
+for them, so it leaves them all. Check it in your job: when it is not empty, add the tier back to
+`retention.tiers`.
+
+Options:
+
+- `dryRun: true` counts and deletes nothing. Run it first, and look at the numbers.
+- `limit` caps the deletes per tier in one run, 1 000 000 by default. On a first purge of an old
+  log, run it again until `count` reaches 0.
+- `cleanUp: false` skips the cleanup step (see [cleanup](#cleanup)).
+
+`purge()` throws `AuditConfigError` when the instance has no `retention`, or has no
+`signing.current` (a dry run needs no signing key).
+
+### Signed purge records
+
+Deleting rows from a hash chain looks exactly like tampering. So before each tier's delete,
+`purge()` stores a signed record of what it is about to delete. The record and the delete commit
+together, in one transaction:
+
+```json title="purge record"
+{
+  "kind": "auditeur.purge",
+  "v": 1,
+  "tenantId": "tenant_acme",
+  "purgeId": "purge_01KC7W2M9T4B8D3F6H1J5N0QRS",
+  "tier": "standard",
+  "before": "2025-12-10T03:00:00.000Z",
+  "ranges": [[1, 7311], [7313, 8413]],
+  "count": 8412,
+  "createdAt": "2026-12-10T03:00:00.000Z",
+  "keyId": "sig_2026_01"
+}
+```
+
+`ranges` lists the deleted [sequences](/docs/getting-started/how-it-works/#hash-chain) (each
+entry's place in the chain) as `[first, last]` runs. Sequence 7312 is missing from the runs here:
+that entry was under a hold, or in another tier.
+
+The seals stay. Only the entries go. When `verify()` walks the chain and finds a seal without its
+entry, it accepts it only if a record that verifies lists that sequence. Someone who deletes rows
+behind Auditeur's back can't make such a record without the signing key, so `verify()` reports:
+
+| Problem                   | Means                                                        |
+| ------------------------- | ------------------------------------------------------------ |
+| `event_missing`           | a seal has no entry, and no purge record lists it            |
+| `purge_signature_invalid` | a purge record's signature does not match its content        |
+| `purge_unknown_key`       | a purge record is signed by a key the verifier does not know |
+
+Exported bundles carry the records too, so `verifyBundle()` works the same way. See
+[verify](/docs/integrity/verify/).
+
+Each tier's delete also writes an `audit_log.purged` entry with the purge id, the tier, the
+cutoff and the count.
+
+### Cleanup
+
+After the delete, the purge cleans up what only the deleted entries needed: their subject
+references, idempotency keys and own entry keys, then the keys and email directory rows of people
+no remaining entry mentions. It runs in batches of 10 000 entries, each in its own short
+transaction, so it blocks nothing. On a large purge it takes longer than the delete.
+
+To keep the nightly job short, delete now and clean up later:
+
+```ts twoslash title="jobs/purge.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.RETENTION_DATABASE_URL });
+const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  signing: { current: { keyId: 'sig_2026_01', privateKey: process.env.AUDITEUR_SIGNING_KEY! } },
+  retention: { tiers: { critical: '7y', standard: '1y', noisy: '90d' }, default: 'standard' },
+});
+// ---cut---
+await audit.purge({ tenantId: 'tenant_acme', cleanUp: false });
+
+// Later, at a quiet hour:
+const finished = await audit.cleanUpPurges({ tenantId: 'tenant_acme' });
+```
+
+`cleanUpPurges()` returns how many purges it finished. A cleanup cut short, by a crash or a deploy,
+is finished by the next `purge()` or `cleanUpPurges()`: each purge records its steps, `deleted`
+then `cleaned`.
+
+### Holds and purge
+
+`purge()` skips what an active hold covers and deletes the rest. If a hold is placed or released
+while a purge is running, the purge stops with `AuditHoldError` (`holdId` is `null`) and changes
+nothing for that tier: run it again, and it respects the new holds. See
+[legal holds](/docs/privacy/holds/).
+
+### In Postgres
+
+Only the `auditeur_purge()` database function can delete entries. It runs as the tables' owner,
+and only the `auditeur_purger` role may call it (see [roles](/docs/postgres/roles/)). It deletes
+exactly what the stored purge record lists, nothing more. Give `auditeur_purger` only to the
+retention job.
+
+With monthly partitions (see [performance](/docs/postgres/performance/#purging)), a month whose every row
+is purged is dropped whole instead of deleted row by row. That happens in a second, short
+transaction, because dropping a partition briefly locks the table against writes. If a hold is
+placed in between, the month stays for the next run.
+
+## Retention report
+
+Before you turn the job on, see what each tier holds:
+
+```ts twoslash title="report.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur, defineEvent } from 'auditeur';
+import { MemberInvited, MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const PageViewed = defineEvent('page.viewed', { standalone: true, tier: 'noisy' });
+const RoleUpdated = MemberRoleUpdated.extend({ tier: 'critical' });
+const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [PageViewed, RoleUpdated, MemberInvited],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  retention: { tiers: { critical: '7y', standard: '1y', noisy: '90d' }, default: 'standard' },
+});
+// ---cut---
+const report = await audit.retentionReport({ tenantId: 'tenant_acme' });
+```
+
+```json title="report"
+{
+  "tenantId": "tenant_acme",
+  "tiers": [
+    { "tier": "critical", "keep": "7y", "actions": ["member.role_updated"], "count": 1830, "oldest": "2024-02-19T11:05:42.000Z" },
+    { "tier": "standard", "keep": "1y", "actions": ["member.invited"], "count": 22104, "oldest": "2024-02-19T10:58:13.000Z" },
+    { "tier": "noisy", "keep": "90d", "actions": ["page.viewed"], "count": 41200, "oldest": "2026-06-02T08:00:21.000Z" }
+  ],
+  "unknownTiers": []
+}
+```
+
+`actions` lists this instance's events in each tier. `oldest` is the oldest entry still stored.
+`unknownTiers` lists entries in tiers that `retention.tiers` does not list, as in the purge
+report: no purge deletes them.
+
+## From the command line
+
+```bash
+AUDITEUR_KEK=… AUDITEUR_SIGNING_KEY=… AUDITEUR_SIGNING_KEY_ID=sig_2026_01 \
+  npx auditeur purge --tenant tenant_acme --retention critical=7y,standard=1y,noisy=90d \
+  --default-tier standard --by job:retention
+```
+
+```text title="output"
+critical: deleted 0 (before 2019-12-10T03:00:00.000Z)
+standard: deleted 8412 (before 2025-12-10T03:00:00.000Z), record purge_01KC7W2M9T4B8D3F6H1J5N0QRS
+noisy: deleted 41200 (before 2026-09-11T03:00:00.000Z), record purge_01KC7W2N3P6R1T5V9X2Z4B7DFG
+Cleaned up after 2 purges.
+```
+
+- Add `--dry-run` to see the counts first.
+- `npx auditeur retention` with the same `--retention` and `--default-tier` prints each tier's
+  period, count and oldest entry.
+- Pass the app's own `retention`: every tier in `--retention`, and its `default` as
+  `--default-tier`, which can be left out only when there is one tier. Each entry stores its tier
+  when it is logged, so `--default-tier` only places entries logged before the app had a
+  `retention` option.
+- When entries are stored under a tier that `--retention` does not list, `purge` and `retention`
+  print a line for each such tier to stderr, purge the other tiers, and exit with code 1, so a
+  cron job that runs them does not keep those entries forever without notice:
+
+  ```text title="stderr"
+  Not purged: 120 entries in tier "audit" (oldest 2025-01-04T09:12:00.000Z), which --retention does not list. Add it to --retention.
+  ```
+
+- The command needs the database rights of the `auditeur_purger` role.

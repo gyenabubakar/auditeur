@@ -54,6 +54,41 @@ describe('retention', () => {
     ).toThrow(/tier "noisy" is not in retention.tiers/);
   });
 
+  it('stores the tier an entry was written under, and reports what a purge leaves', async () => {
+    const database = memoryAdapter();
+    const Noisy = defineEvent('page.opened', { standalone: true, tier: 'noisy' });
+    const Plain = defineEvent('page.closed', { standalone: true });
+    const app = auditeur({
+      database,
+      events: [Noisy, Plain],
+      keys: { kek: TEST_KEK },
+      retention: { tiers: { standard: '1y', noisy: '30d' }, default: 'standard' },
+    });
+
+    const plain = await app.context.run(CONTEXT, () => Plain.log({}));
+
+    await app.context.run(CONTEXT, () => Noisy.log({}));
+    await app.seal();
+    expect(plain.tier).toBe('standard');
+
+    // As the CLI builds it: no events, and only the tiers it was told about.
+    const job = auditeur({
+      database,
+      events: [],
+      keys: { kek: TEST_KEK },
+      retention: { tiers: { long: '7y' }, default: 'long' },
+    });
+    const purged = await job.context.run(CONTEXT, () => job.purge({ dryRun: true }));
+    const report = await job.context.run(CONTEXT, () => job.retentionReport());
+    const left = [
+      { tier: 'noisy', count: 1, oldest: expect.any(String) },
+      { tier: 'standard', count: 1, oldest: expect.any(String) },
+    ];
+
+    expect(purged.unknownTiers).toEqual(left);
+    expect(report.unknownTiers).toEqual(left);
+  });
+
   it('warns once, when the sealer first runs, if no retention was chosen', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const audit = auditeur({ database: memoryAdapter(), events: [], keys: { kek: TEST_KEK } });

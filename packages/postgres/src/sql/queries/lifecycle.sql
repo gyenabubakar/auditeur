@@ -135,7 +135,7 @@ order by p.created_at, p.purge_id
 
 -- name: purge_cleanup
 -- One batch. $1: tenant, $2: purge id, $3: the first sequence, $4: the batch size.
-select {{purge_cleanup}}($1, $2, $3::bigint, $4::int)::text as next
+select {{purge_cleanup}}($1, $2, $3::bigint, $4::int)::text as result
 
 -- name: purge_records
 -- $1: tenant.

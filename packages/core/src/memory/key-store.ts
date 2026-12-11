@@ -190,6 +190,8 @@ function viewOf(
     },
 
     async destroy(tenantId, kids) {
+      const destroyed: string[] = [];
+
       for (const kid of kids) {
         const id = storeKey(tenantId, kid);
         const stored = keys.get(id);
@@ -198,7 +200,10 @@ function viewOf(
 
         forget(id, stored);
         stored.wrapped = null;
+        destroyed.push(kid);
       }
+
+      return destroyed;
     },
 
     async subjectKids(tenantId, subjectId) {

@@ -19,7 +19,10 @@ export interface LoopRun {
 
 const DEFAULT_INTERVAL_MS = 2000;
 
-/** Runs `run` again and again, for long-running servers: at once while there is more to do. */
+/**
+ * Runs `run` again and again, for long-running servers: at once while there is more to do.
+ * The loop keeps the process alive until `stop()`.
+ */
 export function startLoop(run: () => Promise<LoopRun>, options: LoopOptions): Loop {
   const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
   const onError = options.onError ?? ((error: unknown) => console.error('auditeur:', error));
@@ -33,8 +36,6 @@ export function startLoop(run: () => Promise<LoopRun>, options: LoopOptions): Lo
     timer = setTimeout(() => {
       running = tick();
     }, delay);
-    // A loop alone should not keep a Node process running.
-    (timer as { unref?: () => void }).unref?.();
   }
 
   async function tick(): Promise<void> {

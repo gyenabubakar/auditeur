@@ -1,17 +1,26 @@
 import type { AdapterHealth } from 'auditeur';
 import { TABLES } from '~/sql/names.ts';
 import { HEALTH } from '~/sql/query-files.ts';
-import { COLUMNS, INSERT_ONLY, SCHEMA_VERSION } from '~/sql/schema.ts';
+import { COLUMNS, INSERT_ONLY, SCHEMA_VERSION, tablesOf } from '~/sql/schema.ts';
 import type { TableKey } from '~/sql/names.ts';
+import type { StorageSide } from '~/sql/schema.ts';
 import type { Ctx } from './sql.ts';
 
 const TRIGGERS = ['auditeur_insert_only', 'auditeur_no_truncate'];
 
+/** What the database holds, and what is wrong with its tables. */
+export interface SchemaCheck {
+  /** With split storage, which database this is. `null`: it holds everything. */
+  storage: StorageSide | null;
+  problems: string[];
+}
+
 /** The sealer's backlog, and anything wrong with the tables. */
 export async function healthOf(ctx: Ctx): Promise<AdapterHealth> {
-  const problems = await schemaProblems(ctx);
+  const { storage, problems } = await checkSchema(ctx);
 
-  if (problems.some((problem) => problem.startsWith(`${TABLES.pending} `))) {
+  // The app database of split storage seals nothing.
+  if (storage === 'app' || problems.some((problem) => problem.startsWith(`${TABLES.pending} `))) {
     return { pending: 0, oldestPendingMs: null, problems };
   }
 
@@ -27,10 +36,11 @@ export async function healthOf(ctx: Ctx): Promise<AdapterHealth> {
 /**
  * Compares the database with what this package expects: every table and column it uses, the
  * insert-only triggers, and the schema version. Also flags an added `NOT NULL` column with no
- * default, which would make every insert fail.
+ * default, which would make every insert fail. With split storage, only the tables of its side.
  */
-export async function schemaProblems(ctx: Ctx): Promise<string[]> {
-  const keys = Object.keys(COLUMNS) as TableKey[];
+export async function checkSchema(ctx: Ctx): Promise<SchemaCheck> {
+  const storage = await storageOf(ctx);
+  const keys = tablesOf(storage);
   const columns = await ctx.exec.query(HEALTH(ctx.n, 'columns'), [
     JSON.stringify(keys.map((key) => ({ key, name: ctx.n[key] }))),
   ]);
@@ -45,9 +55,25 @@ export async function schemaProblems(ctx: Ctx): Promise<string[]> {
     );
   }
 
-  if (problems.length > 0) return problems;
+  if (problems.length > 0) return { storage, problems };
 
-  return [...(await triggerProblems(ctx)), ...(await versionProblems(ctx))];
+  const insertOnly = INSERT_ONLY.filter((key) => keys.includes(key));
+
+  return {
+    storage,
+    problems: [...(await triggerProblems(ctx, insertOnly)), ...(await versionProblems(ctx))],
+  };
+}
+
+async function storageOf(ctx: Ctx): Promise<StorageSide | null> {
+  const [meta] = await ctx.exec.query(HEALTH(ctx.n, 'meta_exists'), [ctx.n.meta]);
+
+  if (meta?.found === null || meta?.found === undefined) return null;
+
+  const [row] = await ctx.exec.query(HEALTH(ctx.n, 'storage'), []);
+  const value = row?.value;
+
+  return value === 'app' || value === 'log' ? value : null;
 }
 
 function tableProblems(key: TableKey, rows: { [column: string]: string | null }[]): string[] {
@@ -85,12 +111,14 @@ function tableProblems(key: TableKey, rows: { [column: string]: string | null }[
   return problems;
 }
 
-async function triggerProblems(ctx: Ctx): Promise<string[]> {
+async function triggerProblems(ctx: Ctx, insertOnly: readonly TableKey[]): Promise<string[]> {
+  if (insertOnly.length === 0) return [];
+
   const rows = await ctx.exec.query(HEALTH(ctx.n, 'triggers'), [
-    JSON.stringify(INSERT_ONLY.map((key) => ({ key, name: ctx.n[key] }))),
+    JSON.stringify(insertOnly.map((key) => ({ key, name: ctx.n[key] }))),
   ]);
 
-  return INSERT_ONLY.flatMap((key) =>
+  return insertOnly.flatMap((key) =>
     TRIGGERS.filter((trigger) => !rows.some((row) => row.key === key && row.name === trigger)).map(
       (trigger) =>
         `${TABLES[key]} has no ${trigger} trigger: apply Auditeur's triggers (auditeur generate)`,

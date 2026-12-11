@@ -1,5 +1,5 @@
 import { AuditConfigError, auditeur } from 'auditeur';
-import type { Auditeur, RetentionOptions } from 'auditeur';
+import type { Auditeur, RetentionOptions, UnknownTier } from 'auditeur';
 import type { CommandOptions, LifecycleCommand } from 'auditeur/cli';
 import { postgresAdapter } from '~/adapter/postgres-adapter.ts';
 import type { Io } from './commands.ts';
@@ -22,7 +22,11 @@ export interface LifecycleOptions extends CommandOptions {
  * AUDITEUR_PREVIOUS_KEK_ID during a rotation, and, for purge, AUDITEUR_SIGNING_KEY and
  * AUDITEUR_SIGNING_KEY_ID.
  */
-function instanceFor(options: LifecycleOptions, db: Connection, io: Io): Auditeur<unknown> {
+function instanceFor(
+  options: LifecycleOptions,
+  connection: LifecycleConnection,
+): Auditeur<unknown> {
+  const { db, log, io } = connection;
   const kek = io.env.AUDITEUR_KEK;
 
   if (kek === undefined || kek === '') {
@@ -48,11 +52,11 @@ function instanceFor(options: LifecycleOptions, db: Connection, io: Io): Auditeu
   const kekId = io.env.AUDITEUR_KEK_ID;
   const retention = retentionOf(options);
 
+  const adapterOptions = options.schema === undefined ? {} : { schema: options.schema };
+
   return auditeur({
-    database: postgresAdapter(
-      db.driver,
-      options.schema === undefined ? {} : { schema: options.schema },
-    ),
+    database: postgresAdapter(db.driver, adapterOptions),
+    ...(log === null ? {} : { storage: { log: postgresAdapter(log.driver, adapterOptions) } }),
     events: [],
     // The app's KEK id, if it set one: keys wrapped under it are refused under any other id.
     keys: kekId === undefined || kekId === '' ? { kek, ...readWith } : { kek, kekId, ...readWith },
@@ -81,14 +85,28 @@ function retentionOf(options: LifecycleOptions): RetentionOptions | undefined {
   const fallback = options.defaultTier ?? (names.length === 1 ? names[0] : undefined);
 
   if (fallback === undefined) {
-    throw new AuditConfigError('Pass --default-tier: the tier of events that name none');
+    throw new AuditConfigError("Pass --default-tier: the app's retention.default");
   }
 
   return { tiers, default: fallback };
 }
 
+/** Exit code 1 when entries sit in tiers that --retention does not list, as no purge deletes them. */
+function warnUnknownTiers(unknown: UnknownTier[], io: Io): number {
+  for (const { tier, count, oldest } of unknown) {
+    io.err(
+      `Not purged: ${count} ${count === 1 ? 'entry' : 'entries'} in tier "${tier}" (oldest ${oldest ?? 'none'}), which --retention does not list. Add it to --retention.\n`,
+    );
+  }
+
+  return unknown.length === 0 ? 0 : 1;
+}
+
 interface LifecycleConnection {
+  /** `--url`: with split storage, the app database. */
   db: Connection;
+  /** `--log-url`: with split storage, the log database. */
+  log: Connection | null;
   io: Io;
 }
 
@@ -97,8 +115,8 @@ export async function runLifecycle(
   options: LifecycleOptions,
   connection: LifecycleConnection,
 ): Promise<number> {
-  const { db, io } = connection;
-  const audit = instanceFor(options, db, io);
+  const { io } = connection;
+  const audit = instanceFor(options, connection);
   const context = {
     ...(options.tenant === undefined ? {} : { tenantId: options.tenant }),
     actor: { type: 'system' as const, name: options.by },
@@ -159,31 +177,39 @@ export async function runLifecycle(
           }
         }
 
-        if (report.cleanedUp > 0) io.out(`Cleaned up after ${report.cleanedUp} purges.\n`);
+        if (report.cleanedUp > 0) {
+          io.out(
+            `Cleaned up after ${report.cleanedUp} ${report.cleanedUp === 1 ? 'purge' : 'purges'}.\n`,
+          );
+        }
 
-        return 0;
+        return warnUnknownTiers(report.unknownTiers, io);
       }
 
       case 'rewrap-keys': {
         const batch = options.batch === undefined ? undefined : Number(options.batch);
         const report = await audit.rewrapKeys(batch === undefined ? {} : { batchSize: batch });
         const total = report.tenants.reduce((sum, tenant) => sum + tenant.count, 0);
+        const tenants = report.tenants.length;
 
         io.out(
-          `Rewrapped ${total} keys in ${report.tenants.length} tenants with ${report.kekId}.\n`,
+          `Rewrapped ${total} ${total === 1 ? 'key' : 'keys'} in ${tenants} ${tenants === 1 ? 'tenant' : 'tenants'} with ${report.kekId}.\n`,
         );
 
         return 0;
       }
 
-      case 'retention':
-        for (const tier of (await audit.retentionReport()).tiers) {
+      case 'retention': {
+        const report = await audit.retentionReport();
+
+        for (const tier of report.tiers) {
           io.out(
-            `${tier.tier}: keeps ${tier.keep}, ${tier.count} entries, oldest ${tier.oldest ?? 'none'}\n`,
+            `${tier.tier}: keeps ${tier.keep}, ${tier.count} ${tier.count === 1 ? 'entry' : 'entries'}, oldest ${tier.oldest ?? 'none'}\n`,
           );
         }
 
-        return 0;
+        return warnUnknownTiers(report.unknownTiers, io);
+      }
 
       default:
         for await (const chunk of audit.exportForSubject({

@@ -14,10 +14,13 @@ import type {
   DatabaseAdapter,
   ErasureCertificate,
   ErasureReceipt,
+  ForgetKeys,
   Hold,
   KeyStore,
   Recorded,
+  RedactResult,
   StoredEntry,
+  TierCount,
 } from '~/adapter.ts';
 import type { Json } from '~/canonicalize.ts';
 import type { AuditContext, AuditEvent } from '~/events/index.ts';
@@ -108,10 +111,22 @@ export interface TierPurge {
   purgeId: string | null;
 }
 
+/** Entries stored under a tier that `retention.tiers` does not list. */
+export interface UnknownTier {
+  tier: string;
+  count: number;
+  oldest: string | null;
+}
+
 export interface PurgeReport {
   tenantId: string;
   dryRun: boolean;
   tiers: TierPurge[];
+  /**
+   * Not purged: no retention is known for these tiers, so their entries stay until a tier of
+   * that name is added to `retention.tiers`.
+   */
+  unknownTiers: UnknownTier[];
   /** Purges whose cleanup was finished in this run, earlier unfinished ones included. */
   cleanedUp: number;
 }
@@ -132,6 +147,8 @@ export interface RetentionReport {
     count: number;
     oldest: string | null;
   }>;
+  /** Entries in tiers that `retention.tiers` does not list: no purge deletes them. */
+  unknownTiers: UnknownTier[];
 }
 
 export interface SubjectExportOptions {
@@ -145,6 +162,8 @@ export interface SubjectExportOptions {
 export interface LifecycleDeps {
   db: DatabaseAdapter<unknown>;
   keyStore(): Promise<KeyStore<unknown>>;
+  /** With split storage, the app's database, where the keys are: `db` then has none. */
+  app: DatabaseAdapter<unknown> | null;
   keyring(): Promise<Keyring>;
   retention: RetentionOptions | undefined;
   read: ReadDeps;
@@ -299,13 +318,22 @@ export async function erase(deps: LifecycleDeps, options: EraseOptions): Promise
     { affectedUser: personRef(subjectId), metadata: { requestRef } },
     tenantId,
   );
-  const result = await deps.db.erase({ ...recorded, tenantId, subjectId, requestRef });
-
   const store = await deps.keyStore();
+
+  async function destroyKeys(): Promise<string[]> {
+    return store.destroy(tenantId, await store.subjectKids(tenantId, subjectId));
+  }
+
+  const request = { ...recorded, tenantId, subjectId, requestRef };
+
+  // With split storage, the log database destroys them in the app database before it commits.
+  if (deps.app !== null) return (await deps.db.erase({ ...request, destroyKeys })).receipt;
+
+  const result = await deps.db.erase(request);
 
   // The database's own key store: drops the keys this process cached. A key store of the app's
   // own: this is what destroys them.
-  await store.destroy(tenantId, await store.subjectKids(tenantId, subjectId));
+  await destroyKeys();
 
   return result.receipt;
 }
@@ -323,9 +351,21 @@ export async function redact(deps: LifecycleDeps, options: RedactOptions): Promi
     { target: { id: entryId }, metadata: { reason: text(options.reason, 'reason') } },
     tenantId,
   );
-  const result = await deps.db.redact({ ...recorded, tenantId, entryId });
+  const store = await deps.keyStore();
+  const kids = entryKids(stored);
 
-  await (await deps.keyStore()).destroy(tenantId, entryKids(stored));
+  function destroyKeys(): Promise<string[]> {
+    return store.destroy(tenantId, kids);
+  }
+
+  let result: RedactResult;
+
+  if (deps.app === null) {
+    result = await deps.db.redact({ ...recorded, tenantId, entryId });
+    await destroyKeys();
+  } else {
+    result = await deps.db.redact({ ...recorded, tenantId, entryId, destroyKeys });
+  }
 
   return { tenantId, entryId, eventId: result.entry.id, kidsDestroyed: result.kidsDestroyed };
 }
@@ -379,6 +419,7 @@ export async function purge(deps: LifecycleDeps, options: PurgeOptions = {}): Pr
 
   const now = await deps.db.now();
   const tiers: TierPurge[] = [];
+  const unknownTiers = unknownTiersOf(await deps.db.tierCounts(tenantId), retention);
 
   for (const [tier, keep] of Object.entries(retention.tiers)) {
     const before = cutoff(now, keep);
@@ -409,7 +450,12 @@ export async function purge(deps: LifecycleDeps, options: PurgeOptions = {}): Pr
       { metadata: { purgeId: record.purgeId, tier, before, count: plan.count } },
       tenantId,
     );
-    const result = await deps.db.purge({ ...recorded, record, holdIds: plan.holdIds });
+    const result = await deps.db.purge({
+      ...recorded,
+      record,
+      holdIds: plan.holdIds,
+      ...forgetKeysOf(deps, tenantId),
+    });
 
     report.deleted = result.deleted;
     report.purgeId = record.purgeId;
@@ -418,18 +464,38 @@ export async function purge(deps: LifecycleDeps, options: PurgeOptions = {}): Pr
   let cleanedUp = 0;
 
   if (!dryRun && options.cleanUp !== false) {
-    cleanedUp = await deps.db.cleanUpPurges({ tenantId, batch: CLEANUP_BATCH });
+    cleanedUp = await cleanUpPurges(deps, { tenantId });
   }
 
-  return { tenantId, dryRun, tiers, cleanedUp };
+  return { tenantId, dryRun, tiers, unknownTiers, cleanedUp };
+}
+
+function unknownTiersOf(counts: TierCount[], retention: RetentionOptions): UnknownTier[] {
+  const unknown: UnknownTier[] = [];
+
+  for (const { tier, count, oldest } of counts) {
+    if (tier !== null && !Object.hasOwn(retention.tiers, tier)) {
+      unknown.push({ tier, count, oldest });
+    }
+  }
+
+  return unknown;
 }
 
 /** Cleans up after every purge of the tenant whose cleanup is not done. Returns how many. */
 export function cleanUpPurges(deps: LifecycleDeps, options: CleanUpOptions = {}): Promise<number> {
-  return deps.db.cleanUpPurges({
-    tenantId: tenantOf(deps, options.tenantId),
-    batch: CLEANUP_BATCH,
-  });
+  const tenantId = tenantOf(deps, options.tenantId);
+
+  return deps.db.cleanUpPurges({ tenantId, batch: CLEANUP_BATCH, ...forgetKeysOf(deps, tenantId) });
+}
+
+/** With split storage, the keys of purged entries are deleted in the app's database. */
+function forgetKeysOf(deps: LifecycleDeps, tenantId: string): { forgetKeys?: ForgetKeys } {
+  const { app } = deps;
+
+  if (app === null) return {};
+
+  return { forgetKeys: (gone) => app.forgetKeys!(tenantId, gone) };
 }
 
 /**
@@ -497,6 +563,7 @@ export async function retentionReport(
         oldest: oldest ?? null,
       };
     }),
+    unknownTiers: unknownTiersOf(counts, retention),
   };
 }
 

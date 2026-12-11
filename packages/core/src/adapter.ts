@@ -26,7 +26,7 @@ export interface IndexColumns {
   /** Set for external entries only. For internal ones, the column holds `recordedAt`. */
   occurredAt: string | null;
   idempotencyKey: string | null;
-  /** The event's retention tier, or `null` for the default tier. */
+  /** The retention tier when written, or `null` (no retention option then) for the default tier. */
   tier: string | null;
 }
 
@@ -104,6 +104,13 @@ export interface AdapterHealth {
   oldestPendingMs: number | null;
   /** What is wrong with the tables, such as a missing column. Empty when they are fine. */
   problems: string[];
+}
+
+/** Entries waiting in the outbox to be copied to the log database. */
+export interface OutboxHealth {
+  pending: number;
+  /** How long the oldest of them has waited, by the outbox database's clock. */
+  oldestPendingMs: number | null;
 }
 
 /** One seal of a tenant's chain, with the entry it seals: `null` if the entry is gone. */
@@ -188,6 +195,11 @@ export interface AnchorReceipt {
   sequence: number;
   /** What the anchor returned to identify its copy, such as an object version. */
   receipt: string | null;
+  /**
+   * The anchor already held a different copy of this checkpoint, and keeps it: the database was
+   * restored from an old backup, or changed. `verify()` with `anchors: true` reports it.
+   */
+  disagrees: boolean;
 }
 
 export interface AnchorLag {
@@ -195,6 +207,8 @@ export interface AnchorLag {
   behind: number;
   /** When the oldest of them was made. */
   oldestCreatedAt: string | null;
+  /** Receipts with `disagrees`: checkpoints whose copy in the anchor is a different one. */
+  disagrees: number;
 }
 
 export interface TamperedBody {
@@ -275,7 +289,8 @@ export interface KeyStore<Tx = unknown> {
   keysFor(tx: Tx | null, tenantId: string, request: KeyRequest): Promise<KeySet>;
   /** With `tx`, also finds keys that `tx` created and has not committed yet. */
   getKey(tenantId: string, kid: string, tx?: Tx | null): Promise<DataKey | null>;
-  destroy(tenantId: string, kids: string[]): Promise<void>;
+  /** Returns the kids it destroyed: a kid already destroyed, or not in the store, is left out. */
+  destroy(tenantId: string, kids: string[]): Promise<string[]>;
   /** Every key a subject has had, destroyed ones too: for a subject export. */
   subjectKids(tenantId: string, subjectId: string): Promise<string[]>;
   /**
@@ -341,6 +356,12 @@ export interface EraseRequest extends Recorded {
   tenantId: string;
   subjectId: string;
   requestRef: string | null;
+  /**
+   * Set with split storage, where the keys live in the app's database: destroys the subject's
+   * keys there and returns their kids. The adapter calls it in its transaction, after the hold
+   * check, instead of touching a key table of its own.
+   */
+  destroyKeys?: () => Promise<string[]>;
 }
 
 /** What an erasure did, stored with it so the sealer can sign a certificate once it is sealed. */
@@ -366,6 +387,8 @@ export interface EraseResult {
 export interface RedactRequest extends Recorded {
   tenantId: string;
   entryId: string;
+  /** As `EraseRequest.destroyKeys`, for the entry's own keys. */
+  destroyKeys?: () => Promise<string[]>;
 }
 
 export interface RedactResult {
@@ -410,15 +433,33 @@ export interface PurgeRecord {
   signature: string;
 }
 
+/** What a purge removed from the log, so their keys can go too. */
+export interface PurgedKeys {
+  /** Purged entries: their own keys go. */
+  entryIds: string[];
+  /** People the purged entries mentioned whom no entry left in the log mentions. */
+  subjectIds: string[];
+}
+
+/**
+ * Set with split storage, where the keys live in the app's database: deletes there the keys
+ * of what a purge removed. The adapter calls it in the transaction that removes them, instead
+ * of touching a key table of its own.
+ */
+export type ForgetKeys = (gone: PurgedKeys) => Promise<void>;
+
 export interface PurgeRequest extends Recorded {
   record: PurgeRecord;
   holdIds: string[];
+  /** For an adapter that cleans up inside `purge()` itself. */
+  forgetKeys?: ForgetKeys;
 }
 
 export interface CleanUpRequest {
   tenantId: string;
   /** Entries per batch: each batch is a transaction of its own. */
   batch: number;
+  forgetKeys?: ForgetKeys;
 }
 
 export interface PurgeResult {
@@ -570,6 +611,11 @@ export interface CoalesceHit {
   keyHash: string;
   windowStart: string;
   windowEnd: string;
+  /**
+   * The event's `coalesce.after`, kept with the window when it opens, so the worker that writes
+   * the summary needs no event definitions.
+   */
+  after: number;
 }
 
 /** A closed coalescing window: the summary entry is still to be written. */
@@ -583,12 +629,14 @@ export interface CloseCoalesceRequest {
   window: CoalesceWindow;
   /** The summary entry, written with the delete. `null` when no entry was held back. */
   recorded: Recorded | null;
+  /** With split storage: the summary goes to the outbox, as the app's own entries do. */
+  outbox: boolean;
 }
 
-/** An entry in the outbox, waiting to be copied to the remote store. */
+/** An entry in the outbox, waiting to be copied to the log database. */
 export interface IntakeEntry {
   entry: NewEntry;
-  /** By the intake database's clock; kept when the entry is copied. */
+  /** By the app database's clock; kept when the entry is copied. */
   recordedAt: string;
 }
 
@@ -719,12 +767,18 @@ export interface DatabaseAdapter<Tx = unknown> {
   /** Deletes the window and writes its summary entry, if any, in one transaction. */
   closeCoalesceWindow(request: CloseCoalesceRequest): Promise<void>;
   /**
-   * The outbox, when the log lives in another database: entries are written here, in the
-   * app's transaction, and copied to the remote store by `forward()`.
+   * The outbox, with split storage, in the app's database: entries are written here, in the
+   * app's transaction, and copied to the log database by `forward()`.
    */
   insertIntake?(tx: Tx | null, rows: NewEntry[]): Promise<InsertResult[]>;
   intake?(options: { limit: number }): Promise<IntakeEntry[]>;
   deleteIntake?(keys: readonly { tenantId: string; id: string }[]): Promise<void>;
+  intakeHealth?(): Promise<OutboxHealth>;
+  /**
+   * With split storage, in the app's database: deletes the keys of what a purge removed from
+   * the log. A person's key stays while an entry in the outbox mentions them.
+   */
+  forgetKeys?(tenantId: string, gone: PurgedKeys): Promise<void>;
   /**
    * Stores entries copied from an outbox, keeping their `recordedAt`. An entry already stored
    * (a copy that was retried) is skipped. Returns how many were new.

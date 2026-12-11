@@ -1,3 +1,4 @@
+import { FILTER_ERROR_TEXTS } from 'auditeur/filter';
 import type { AuditTranslation } from './translation-types.js';
 
 const plural = new Intl.PluralRules('he');
@@ -143,24 +144,5 @@ export const he: AuditTranslation = {
       otlp: { label: 'OpenTelemetry (OTLP)', fields: { url: 'נקודת קצה ללוגים' } },
     },
   },
-  filterErrors: {
-    notAFilter: (token) =>
-      `"${token}" אינו מסנן. אין חיפוש בטקסט חופשי, יש להשתמש בצורה key:value, למשל actor:ada@example.com`,
-    unknownKey: (key) => `אין מסנן בשם "${key}:"`,
-    noValue: (key) => `${key}: דורש ערך`,
-    controlCharacters: (key) => `${key}: ערכים לא יכולים להכיל תווי בקרה`,
-    badValue: {
-      sealed: (value) => `sealed: הערך הוא true או false, ולא "${value}"`,
-      actor_type: (value) =>
-        `actor_type: הערך הוא user, api_key, system, agent, impersonation או anonymous, ולא "${value}"`,
-      outcome: (value) => `outcome: הערך הוא allowed או denied, ולא "${value}"`,
-      country: (value) => `country: הערך הוא שתי אותיות גדולות, כמו GH, ולא "${value}"`,
-      action: (value) =>
-        `action: הערך הוא פעולה כמו member.role_updated, או קטגוריה כמו member.*, ולא "${value}"`,
-      created: (value) =>
-        `created: מקבל 2026, 2026-03, 2026-03-12, שעה, טווח כמו a..b, או >=a, ולא "${value}"`,
-    },
-    emptyRange: () => 'created: הטווח מסתיים לפני שהוא מתחיל',
-    unclosedQuote: 'ערך במרכאות לא נסגר',
-  },
+  filterErrors: FILTER_ERROR_TEXTS.he,
 };

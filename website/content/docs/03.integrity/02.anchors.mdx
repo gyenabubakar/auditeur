@@ -1,0 +1,423 @@
+---
+title: 'Anchors'
+description: 'Copy every signed checkpoint to write-once storage outside your database: S3 Object Lock, Cloudflare R2, a webhook, a file, or your own.'
+---
+
+import Figure from '$components/docs/figure.astro';
+import AnchorCatch from '$components/docs/figures/integrity/anchor-catch.svelte';
+
+An [anchor](/docs/getting-started/how-it-works/#anchor) keeps a copy of every signed
+[checkpoint](/docs/getting-started/how-it-works/#checkpoint) outside your database, in a place where nobody can
+change it afterwards, not even you. Add one when the log must hold up against someone who has both your database
+and your [signing key](/docs/getting-started/how-it-works/#signing-key). In practice that "someone" can be you, so
+an anchor is what lets you prove the log to people who do not trust you.
+
+## What an anchor does
+
+A signed checkpoint proves the chain had a given hash, but only while the checkpoint itself is safe. Someone with
+the database and the key can rewrite the chain, delete the old checkpoints, and sign new ones that fit. An anchor
+holds the old checkpoints where they cannot be deleted or changed. After the rewrite, the database says one thing
+and the anchor says another.
+
+<Figure caption="Watch the verify() line under the drawing. After the new checkpoints are signed, the database agrees with itself and verify() finds nothing. Only the S3 copies, sent before the rewrite, still hold the old hashes.">
+  <AnchorCatch client:visible />
+</Figure>
+
+Three things make this work:
+
+- **The copy leaves at once.** The sealer sends each new checkpoint to every anchor right after signing it, oldest
+  first. The rewrite would have to happen before the copy leaves, which is a window of seconds.
+- **The storage is write-once.** The anchor's storage refuses deletes and overwrites, by a rule the database
+  owner cannot turn off (more below).
+- **`verify()` reads the copies back.** With `anchors: true`, it compares every checkpoint in the database with
+  each anchor's copy.
+
+Sending to an anchor never blocks a write or a [seal](/docs/getting-started/how-it-works/#sealing-and-the-sealer). If an anchor is down, the copy is retried on the next sealer
+run, and the copies after it wait, so each anchor always holds the oldest checkpoints first.
+
+## Add an anchor
+
+Anchors go in the config of the process that runs the sealer, since that process sends the copies:
+
+```ts twoslash title="sealer.ts"
+import { Pool } from 'pg';
+import { auditeur } from 'auditeur';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { s3Anchor } from 'auditeur/anchors';
+import { MemberInvited, MemberRoleUpdated } from 'auditeur/events/members';
+
+const pool = new Pool({ connectionString: process.env.SEALER_DATABASE_URL });
+
+const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberInvited, MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  signing: {
+    current: { keyId: 'sig_2026_12', privateKey: process.env.AUDITEUR_SIGNING_KEY! },
+  },
+  anchors: [
+    s3Anchor({
+      bucket: 'acme-audit-anchors',
+      region: 'eu-west-1',
+      accessKeyId: process.env.ANCHOR_AWS_ACCESS_KEY_ID!,
+      secretAccessKey: process.env.ANCHOR_AWS_SECRET_ACCESS_KEY!,
+    }),
+  ],
+});
+
+audit.startSealer();
+```
+
+If another process runs `verify({ anchors: true })`, give it the same anchors, with credentials that can read. The
+CLI's `seal` command does not send to anchors (anchors are code, and the CLI has no config file), so with anchors,
+run the sealer from a script like this one.
+
+Each anchor has a `name` (`s3`, `r2`, `webhook` or `file` by default). Auditeur stores which copies each name
+holds, so keep the name stable. Two anchors of one type need a `name` option each.
+
+## Write-once storage
+
+Most storage lets the owner delete a file. That is no good here: the person you want to stop may be the owner. An
+anchor needs storage where a delete or an overwrite is refused **by the storage provider**, for a set time, even
+for the account's root user. This is often called **WORM** storage (write once, read many).
+
+Auditeur supports two kinds of rule:
+
+- **S3 Object Lock in compliance mode.** Each object gets a "retain until" date. Before that date, nobody can delete
+  the object or shorten the date: not you, not your admins, not the AWS root user. (The other mode, governance
+  mode, lets users with a special permission remove the lock. Auditeur never uses it.)
+- **A bucket lock rule** (Cloudflare R2). A rule on a prefix that refuses deletes and overwrites of every object
+  under it.
+
+A server your customer runs is a third kind of protection: you cannot change it because it is not yours.
+
+## Choose an anchor
+
+| Anchor            | Runs on            | What keeps copies safe                      | `verify()` can read it back | Catches deleted checkpoints |
+| ----------------- | ------------------ | ------------------------------------------- | --------------------------- | --------------------------- |
+| `s3Anchor`        | any runtime        | Object Lock, compliance mode                | yes                         | yes                         |
+| `r2Anchor`        | any runtime        | an R2 bucket lock rule you add              | yes                         | yes                         |
+| `r2BindingAnchor` | Cloudflare Workers | an R2 bucket lock rule you add              | yes                         | yes                         |
+| `webhookAnchor`   | any runtime        | someone else runs the server                | only with `read`            | no                          |
+| `fileAnchor`      | Node, Bun, Deno    | nothing, unless you push the file elsewhere | yes                         | yes                         |
+| your own          | any                | what you build                              | with `fetch` or `list`      | with `list`                 |
+
+"Catches deleted checkpoints" means the anchor can **list** its copies. `verify()` then finds a checkpoint the
+anchor has and the database lost, which is what happens when someone deletes the newest checkpoints or restores an
+old backup. An anchor that can only answer "do you have checkpoint N?" is asked about the checkpoints the database
+still has, so it never notices the missing ones.
+
+My advice: use S3 with Object Lock, or R2 if you are on Cloudflare. Add a webhook when a big customer wants their
+own copy.
+
+### S3 with Object Lock
+
+Make the bucket with Object Lock turned on. Object Lock needs versioning, so this turns versioning on too:
+
+```bash
+aws s3api create-bucket \
+  --bucket acme-audit-anchors \
+  --region eu-west-1 \
+  --create-bucket-configuration LocationConstraint=eu-west-1 \
+  --object-lock-enabled-for-bucket
+```
+
+Give the anchor its own IAM user or role, with only what it uses:
+
+```json title="IAM policy for the anchor"
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:PutObjectRetention", "s3:GetObject", "s3:GetObjectVersion"],
+      "Resource": "arn:aws:s3:::acme-audit-anchors/auditeur/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:ListBucketVersions",
+      "Resource": "arn:aws:s3:::acme-audit-anchors"
+    }
+  ]
+}
+```
+
+Then the anchor:
+
+```ts twoslash title="anchors.ts"
+import { s3Anchor } from 'auditeur/anchors';
+
+export const s3 = s3Anchor({
+  bucket: 'acme-audit-anchors',
+  region: 'eu-west-1',
+  accessKeyId: process.env.ANCHOR_AWS_ACCESS_KEY_ID!,
+  secretAccessKey: process.env.ANCHOR_AWS_SECRET_ACCESS_KEY!,
+  retainDays: 2555, // 7 years, the default
+});
+```
+
+Each checkpoint becomes one object, named by [tenant](/docs/getting-started/how-it-works/#tenant) and sequence:
+
+```text
+auditeur/tenant_acme/00000000000000003000.json
+```
+
+Its content is the checkpoint JSON. Each upload sets compliance mode and a "retain until" date `retainDays` from
+now. Choose `retainDays` at least as long as you [keep the log](/docs/privacy/retention/).
+
+A detail that matters: with versioning on, an overwrite does not replace an object, it adds a newer version on top.
+So someone could upload a fake copy over a real one. The anchor always reads the **oldest** version of each object,
+which is the first copy written, and compliance mode keeps that one.
+
+The anchor signs its own requests (AWS Signature Version 4), with no AWS SDK, so it works on every runtime. For
+another S3-compatible store with Object Lock, such as MinIO, pass `endpoint` (for example `http://localhost:9000`).
+For a store without per-object locks, pass `lock: 'bucket'` and protect the prefix with a bucket rule instead.
+
+### Cloudflare R2
+
+R2 has no per-object lock. It has **bucket lock rules**: a rule on a prefix blocks deleting and overwriting
+objects under it. Add one for the anchor's prefix, `auditeur/` by default, in the Cloudflare dashboard (the
+bucket's settings) or with `wrangler r2 bucket lock add`.
+
+:::danger[No lock rule, no protection]
+Without the rule, an R2 anchor is an ordinary bucket that the owner can empty. Auditeur cannot check that the rule
+exists. Add it before the first copy is written.
+:::
+
+From any runtime, through R2's S3 API, with an R2 API token that can read and write the bucket:
+
+```ts twoslash title="anchors.ts"
+import { r2Anchor } from 'auditeur/anchors';
+
+export const r2 = r2Anchor({
+  accountId: process.env.CLOUDFLARE_ACCOUNT_ID!,
+  accessKeyId: process.env.R2_ACCESS_KEY_ID!,
+  secretAccessKey: process.env.R2_SECRET_ACCESS_KEY!,
+  bucket: 'acme-audit-anchors',
+});
+```
+
+Or from a Worker, through its R2 binding, with no credentials in code:
+
+```ts twoslash title="anchors.ts"
+import { r2BindingAnchor } from 'auditeur/anchors';
+import type { R2BucketBinding } from 'auditeur/anchors';
+
+interface Env {
+  // An R2 bucket binding from your Wrangler config.
+  AUDIT_ANCHORS: R2BucketBinding;
+}
+
+export function anchorsFor(env: Env) {
+  return [r2BindingAnchor({ bucket: env.AUDIT_ANCHORS })];
+}
+```
+
+Since a lock rule refuses an overwrite, a second upload of the same checkpoint fails. That happens when a sealer
+crashed after uploading but before it noted the upload. The sealer handles it: when an upload fails, it reads the
+copy that is there, and if the copy is the same checkpoint, it counts it as sent.
+
+### Webhook
+
+A webhook anchor sends each checkpoint to a server that someone else runs, often your customer. You cannot change
+their server, so you cannot change their copies.
+
+```ts twoslash title="anchors.ts"
+import { webhookAnchor } from 'auditeur/anchors';
+
+export const acmeCopy = webhookAnchor({
+  url: 'https://anchors.acme.example/in',
+  read: { url: 'https://anchors.acme.example/out' }, // optional
+});
+```
+
+Each checkpoint arrives as a JSON `POST`:
+
+```json title="POST https://anchors.acme.example/in"
+{
+  "tenantId": "tenant_acme",
+  "sequence": 3,
+  "headHash": "8f73a671cb298f69a334cc6bcc28b552780f9cdc8e2305752d7bea12988ff33a",
+  "createdAt": "2026-12-10T09:15:00.000Z",
+  "keyId": "sig_2026_12",
+  "signature": "G7aazKjIdO5AF5afmh-9-sTo846-sKA8si-ASSE3GSl__5jxPkKHvvyvTSrYwGegCTrWtJf90GlZnyULsWFFBA"
+}
+```
+
+The checkpoint is signed, so the receiver can check it came from you with your
+[published public keys](/docs/integrity/signing/#publish-the-public-keys). No shared secret is needed. To send a
+header anyway (an API key, say), pass `headers`.
+
+The receiver's side of the contract:
+
+| Request                                | The receiver must                                                                                                                       |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST {url}`                           | Store the checkpoint once, keyed by `tenantId` and `sequence`. Never overwrite it. Answer 2xx. Any other status makes the sealer retry. |
+| `GET {read.url}?tenantId=…&sequence=…` | Answer the stored checkpoint as JSON, or 404 if it has none.                                                                            |
+
+Two limits:
+
+- Without `read`, `verify({ anchors: true })` cannot check this anchor. It says so in `notes`, and never counts it
+  as a pass.
+- With `read`, `verify()` asks only about checkpoints the database still has. So a webhook catches a changed
+  checkpoint, but not a deleted one: someone who deletes the newest entries and checkpoints, or restores an old
+  backup, gets past it. Pair it with S3 or R2, which list their copies.
+
+### File
+
+```ts twoslash title="anchors.ts"
+import { fileAnchor } from 'auditeur/anchors';
+
+export const file = fileAnchor({ path: './anchors.ndjson' });
+```
+
+Appends each checkpoint to a local file, one JSON line each (Node, Bun and Deno only). The first copy of a
+checkpoint in the file is the one that counts. A local file protects nothing on its own, since whoever has the
+server can edit it. Use it in development, or commit the file to a git repository that you push to a place others
+control.
+
+### Your own
+
+An anchor is an object with a `name`, a `publish()`, and, so `verify()` can read it back, a `fetch()` or a
+`list()`:
+
+```ts twoslash title="vault-anchor.ts"
+import { Pool } from 'pg';
+import type { Anchor, Checkpoint } from 'auditeur';
+
+// A database another team runs. Its table refuses updates and deletes,
+// and our role there may only insert and select.
+const vault = new Pool({ connectionString: process.env.VAULT_DATABASE_URL });
+
+export const vaultAnchor: Anchor = {
+  name: 'vault',
+
+  // Throw to have the sealer retry later. Return an id for the copy, or null.
+  async publish(checkpoint) {
+    await vault.query(
+      'insert into checkpoint_copies (tenant_id, sequence, copy) values ($1, $2, $3)',
+      [checkpoint.tenantId, checkpoint.sequence, checkpoint],
+    );
+
+    return null;
+  },
+
+  async fetch(tenantId, sequence) {
+    const { rows } = await vault.query<{ copy: Checkpoint }>(
+      'select copy from checkpoint_copies where tenant_id = $1 and sequence = $2',
+      [tenantId, sequence],
+    );
+
+    return rows[0]?.copy ?? null;
+  },
+
+  // With list(), verify() also finds checkpoints the database lost.
+  async *list(tenantId) {
+    const { rows } = await vault.query<{ copy: Checkpoint }>(
+      'select copy from checkpoint_copies where tenant_id = $1',
+      [tenantId],
+    );
+
+    for (const row of rows) yield row.copy;
+  },
+};
+```
+
+The rules: store each copy once and never overwrite it, keep the first copy if a second one arrives, and keep
+the storage out of reach of whoever runs your main database.
+
+## Receipts
+
+When an anchor accepts a copy, the sealer writes a **receipt**: a row in `auditeur_anchor_receipts` that says
+"anchor A holds checkpoint N of tenant T". Like the other audit tables, it is insert-only.
+
+```sql
+create table auditeur_anchor_receipts (
+  anchor       text        not null,
+  tenant_id    text        not null,
+  sequence     bigint      not null,
+  receipt      text,
+  published_at timestamptz not null default date_trunc('milliseconds', clock_timestamp()),
+  disagrees    boolean     not null default false,
+  constraint auditeur_anchor_receipts_pkey primary key (anchor, tenant_id, sequence)
+);
+```
+
+| anchor    | tenant_id     | sequence | receipt                             | published_at               | disagrees |
+| --------- | ------------- | -------- | ----------------------------------- | -------------------------- | --------- |
+| `s3`      | `tenant_acme` | 3000     | `3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY` | 2026-12-10 09:15:01.204+00 | false     |
+| `webhook` | `tenant_acme` | 3000     | `"a1b2c3"`                          | 2026-12-10 09:15:01.188+00 | false     |
+
+`disagrees` is true when the anchor already held a different copy of that checkpoint: see
+[after a restore](#after-a-restore).
+
+The `receipt` column is what the anchor returned to name its copy: the S3 object's version id, the webhook's
+`ETag` header, or null when the anchor returns nothing (the R2 binding and file anchors never do).
+
+A receipt is bookkeeping, not proof. It tells the sealer which checkpoints each anchor still needs, and it feeds
+`health()`. The proof is the copy itself, which `verify({ anchors: true })` reads back.
+
+To see how far each anchor is behind:
+
+```json title="Part of audit.health()"
+{
+  "anchors": [
+    { "name": "s3", "behind": 0, "oldestMs": null, "disagrees": 0 },
+    { "name": "webhook", "behind": 4, "oldestMs": 1260000, "disagrees": 0 }
+  ]
+}
+```
+
+`behind` is how many checkpoints the anchor has no copy of yet, and `oldestMs` how long the oldest of them has
+waited. Alert when an anchor stays behind: until a copy leaves, it protects nothing. The errors themselves come
+back from each run in `anchorErrors` (an `Error` like `Anchor webhook failed for tenant_acme at 3000`, with the
+real reason as its `cause`), and `startSealer()` passes them to its `onError`. `disagrees` should always be 0:
+see the next section.
+
+## After a restore
+
+Restore an old backup of the database, and the sealer starts again from the backup's head. Its next checkpoints
+land on sequences the anchors already hold copies of, from before the restore. Those copies are what anchors are
+for, so the anchor keeps them and the sealer does not try to replace them.
+
+Before sending a checkpoint, the sealer asks the anchor for its copy of that sequence (anchors with `fetch`).
+
+- **No copy:** it sends the checkpoint.
+- **The same copy:** an earlier run sent it and then crashed before writing the receipt. It writes the receipt.
+- **A different copy:** it writes a receipt with `disagrees` set, and goes on with the next checkpoint. Later
+  checkpoints are not blocked, and each anchor keeps receiving new copies once the sequences pass what it held.
+- **The question fails** (for example a credential that may write but not read): it sends the checkpoint anyway.
+  A store that keeps the first copy then reports success, so `health()` does not see a restore in that case;
+  `verify({ anchors: true })` still catches it with a credential that can read. Give the sealer read access to
+  the anchor to have both.
+
+Asking first matters because the stores answer a second write in different ways. An R2 bucket lock refuses it, so
+without the question the anchor would fail at the same checkpoint on every run, and never receive another copy.
+S3 Object Lock and the file anchor accept it and keep the first copy, so the conflict would go unseen.
+
+A disagreement is loud, and it stays loud:
+
+- The seal run returns it in `anchorErrors` (`Anchor s3 holds a different checkpoint for tenant_acme at 3000: the
+database was restored from an old backup, or changed. …`), and `startSealer()` passes it to `onError`, once.
+- `health()` counts it in that anchor's `disagrees`, and adds a warning. `auditeur coverage` reports it too.
+  The receipt is insert-only, so the count never goes back to 0.
+- `verify({ anchors: true })` reports `anchor_disagrees` for each such sequence, and `checkpoint_missing` for
+  copies of checkpoints the restored database never made again.
+
+This is by design: a restore really did lose history, and the anchors prove it. Write down why you restored, and
+keep that record with your audit evidence. See [backups](/docs/integrity/threat-model/#backups) in the threat
+model.
+
+An anchor without `fetch` (a webhook with no `read` URL) cannot be asked. The sealer sends the copy, and the
+receiver must keep the first one it got.
+
+## What anchors do not stop
+
+- **Someone who controls every anchor.** An anchor protects only while it is out of the attacker's reach. An S3
+  bucket in your own AWS account, in governance mode, is not out of your reach. Use compliance mode, a bucket lock,
+  or a server you do not run.
+- **Changes before the copy leaves.** Entries that are not yet in a checkpoint, or in a checkpoint not yet sent,
+  are not anchored. That window is your [checkpoint policy](/docs/integrity/signing/#when-checkpoints-are-made)
+  (5 minutes by default) plus the time to send.
+- **A false entry.** An anchor proves entries were not changed after they were written. It cannot tell whether an
+  entry was true when it was written. See the [threat model](/docs/integrity/threat-model/).

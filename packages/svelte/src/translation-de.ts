@@ -1,3 +1,4 @@
+import { FILTER_ERROR_TEXTS } from 'auditeur/filter';
 import type { AuditTranslation } from './translation-types.js';
 
 export const de: AuditTranslation = {
@@ -122,24 +123,5 @@ export const de: AuditTranslation = {
       otlp: { label: 'OpenTelemetry (OTLP)', fields: { url: 'Logs-Endpunkt' } },
     },
   },
-  filterErrors: {
-    notAFilter: (token) =>
-      `„${token}“ ist kein Filter. Es gibt keine Freitextsuche, nur key:value, zum Beispiel actor:ada@example.com`,
-    unknownKey: (key) => `Es gibt keinen Filter „${key}:“`,
-    noValue: (key) => `${key}: braucht einen Wert`,
-    controlCharacters: (key) => `${key}: Werte dürfen keine Steuerzeichen enthalten`,
-    badValue: {
-      sealed: (value) => `sealed: ist true oder false, nicht „${value}“`,
-      actor_type: (value) =>
-        `actor_type: ist user, api_key, system, agent, impersonation oder anonymous, nicht „${value}“`,
-      outcome: (value) => `outcome: ist allowed oder denied, nicht „${value}“`,
-      country: (value) => `country: sind zwei Großbuchstaben, zum Beispiel GH, nicht „${value}“`,
-      action: (value) =>
-        `action: ist eine Aktion wie member.role_updated oder eine Kategorie wie member.*, nicht „${value}“`,
-      created: (value) =>
-        `created: erwartet 2026, 2026-03, 2026-03-12, eine Uhrzeit, einen Bereich wie a..b oder >=a, nicht „${value}“`,
-    },
-    emptyRange: () => 'created: Der Bereich endet, bevor er beginnt',
-    unclosedQuote: 'Ein Wert in Anführungszeichen ist nicht geschlossen',
-  },
+  filterErrors: FILTER_ERROR_TEXTS.de,
 };

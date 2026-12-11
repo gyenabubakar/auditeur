@@ -44,7 +44,7 @@ export async function getPages(): Promise<Page[]> {
 
     if (taken) {
       throw new Error(
-        `content/${page.id}.md would be at ${hrefOf(page.id)}, which ${taken} already serves. Move or rename one.`,
+        `${page.filePath ?? page.id} would be at ${hrefOf(page.id)}, which ${taken} already serves. Move or rename one.`,
       );
     }
   }

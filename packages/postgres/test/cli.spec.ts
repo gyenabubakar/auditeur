@@ -213,6 +213,7 @@ describe.skipIf(DATABASES.length === 0)('the CLI on Postgres', () => {
         events: EVENTS,
         // A named KEK: the CLI must use the same name to read the app's keys.
         keys: { kek, kekId: 'kek_app' },
+        retention: { tiers: { standard: '1y', legal: '7y' }, default: 'standard' },
       });
 
       await audit.context.run(CONTEXT, () =>
@@ -254,6 +255,15 @@ describe.skipIf(DATABASES.length === 0)('the CLI on Postgres', () => {
       expect(cli.lines.at(-1)).toMatch(/^standard: 0 past retention/);
       expect(await run(['retention', ...as, ...retention], ops)).toBe(0);
       expect(cli.lines.at(-1)).toMatch(/^standard: keeps 1d, 4 entries, oldest /);
+
+      // The app wrote its entry under its default tier, "standard": a purge that lists only
+      // "legal" must say it left that entry, and fail, so a cron job is noticed.
+      const legalOnly = ['--retention', 'legal=7y'];
+
+      expect(await run(['purge', ...as, ...legalOnly, '--dry-run'], ops)).toBe(1);
+      expect(cli.lines.at(-1)).toMatch(/^Not purged: 1 entry in tier "standard" \(oldest /);
+      expect(await run(['retention', ...as, ...legalOnly], ops)).toBe(1);
+      expect(cli.lines.at(-1)).toMatch(/^Not purged: 1 entry in tier "standard"/);
     });
 
     it('rewraps every key with the new KEK, and needs the previous KEK id', async () => {
@@ -290,13 +300,54 @@ describe.skipIf(DATABASES.length === 0)('the CLI on Postgres', () => {
       const ops = { ...cli, env: { ...env, AUDITEUR_PREVIOUS_KEK_ID: 'kek_1' } };
 
       expect(await run(['rewrap-keys', ...as, '--batch', '1'], ops)).toBe(0);
-      expect(cli.lines.at(-1)).toMatch(/^Rewrapped [1-9]\d* keys in 1 tenants with kek_2\.$/);
+      expect(cli.lines.at(-1)).toMatch(/^Rewrapped [1-9]\d* keys? in 1 tenant with kek_2\.$/);
 
       const { rows } = await db.admin.query(
         `select distinct kek_id from ${db.schema}.auditeur_keys where wrapped is not null`,
       );
 
       expect(rows).toEqual([{ kek_id: 'kek_2' }]);
+    });
+
+    it('says what each database of split storage is, and gives advice for the command', async () => {
+      const app = await scratch(database, { binding: 'pg', placement: 'schema', storage: 'app' });
+      const log = await scratch(database, { binding: 'pg', placement: 'schema', storage: 'log' });
+
+      open.push(app, log);
+
+      const onApp = io(app);
+      const onLog = io(log);
+
+      expect(await run(['health', '--schema', app.schema], onApp)).toBe(0);
+      expect(onApp.lines).toEqual([
+        'Database: the app database of split storage (the outbox and the keys)',
+        'Outbox entries: 0',
+        'Oldest in the outbox: none',
+        'Tables: ok',
+      ]);
+
+      expect(await run(['health', '--schema', log.schema], onLog)).toBe(0);
+      expect(onLog.lines).toEqual([
+        'Database: the log database of split storage',
+        'Unsealed entries: 0',
+        'Oldest unsealed: none',
+        'Tables: ok',
+      ]);
+
+      for (const argv of [['seal'], ['seal', '--watch'], ['verify', '--tenant', 'tenant_acme']]) {
+        await expect(run([...argv, '--schema', app.schema], onApp)).rejects.toThrow(
+          /--url is the app database of split storage.*Pass the log database as --url/,
+        );
+      }
+
+      const ops = ['--tenant', 'tenant_acme', '--by', 'ops:jo', '--schema'];
+
+      await expect(
+        run(['hold', ...ops, log.schema, '--reason', 'case 1'], {
+          ...onLog,
+          env: { ...onLog.env, AUDITEUR_KEK: generateKek() },
+        }),
+      ).rejects.toThrow(/--url is the log database of split storage.*--log-url/);
     });
   });
 });

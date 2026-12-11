@@ -1,5 +1,6 @@
 /**
- * API keys: who made them, what they may do, and when they were refused.
+ * API keys: who made them, what they may do, and when they were refused. `affectedUser` is the
+ * person who owns the key, when a person does, so their own activity can be found by it.
  *
  * The key itself is never stored. `api_key.created` takes it as `metadata.token` only to keep a
  * keyed fingerprint, so a leaked key can be matched to the entry that created it.
@@ -15,8 +16,9 @@ import { d } from '~/query/describe.ts';
 /** `expiresAt` is an ISO date, or `null` for a key that never expires. */
 export const ApiKeyCreated = defineEvent('api_key.created', {
   target: 'api_key',
+  affectedUser: 'optional',
   changes: v.object({
-    name: v.string(),
+    name: v.nullable(v.string()),
     scopes: v.array(v.string()),
     expiresAt: v.nullable(v.string()),
   }),
@@ -55,6 +57,7 @@ export const ApiKeyCreated = defineEvent('api_key.created', {
 /** The `api-key-scope-widened` default alert fires when `after` has a scope `before` lacks. */
 export const ApiKeyScopesUpdated = defineEvent('api_key.scopes_updated', {
   target: 'api_key',
+  affectedUser: 'optional',
   changes: v.object({ scopes: v.array(v.string()) }),
   label: {
     en: 'API key scopes changed',
@@ -86,9 +89,48 @@ export const ApiKeyScopesUpdated = defineEvent('api_key.scopes_updated', {
   },
 });
 
+/**
+ * Any other change to a key, such as its name, its end date, or turning it off (`enabled`). Scopes
+ * have their own event, `api_key.scopes_updated`.
+ */
+export const ApiKeyUpdated = defineEvent('api_key.updated', {
+  target: 'api_key',
+  affectedUser: 'optional',
+  changes: v.record(v.string(), v.unknown()),
+  label: {
+    en: 'API key updated',
+    de: 'API-Schlüssel geändert',
+    fr: "Clé d'API modifiée",
+    es: 'Clave de API modificada',
+    'pt-BR': 'Chave de API alterada',
+    ja: 'APIキー変更',
+    'zh-CN': 'API 密钥已更改',
+    it: 'Chiave API modificata',
+    nl: 'API-sleutel gewijzigd',
+    ko: 'API 키 변경됨',
+    ar: 'تم تعديل مفتاح API',
+    he: 'מפתח API עודכן',
+  },
+  describe: {
+    en: (e) => d`${e.actor} changed the API key ${e.target}`,
+    de: (e) => d`${e.actor} hat den API-Schlüssel ${e.target} geändert`,
+    fr: (e) => d`${e.actor} a modifié la clé d'API ${e.target}`,
+    es: (e) => d`${e.actor} modificó la clave de API ${e.target}`,
+    'pt-BR': (e) => d`${e.actor} alterou a chave de API ${e.target}`,
+    ja: (e) => d`${e.actor}がAPIキー${e.target}を変更しました`,
+    'zh-CN': (e) => d`${e.actor}更改了 API 密钥 ${e.target}`,
+    it: (e) => d`${e.actor} ha modificato la chiave API ${e.target}`,
+    nl: (e) => d`${e.actor} heeft de API-sleutel ${e.target} gewijzigd`,
+    ko: (e) => d`${e.actor}이(가) ${e.target} API 키를 변경했습니다`,
+    ar: (e) => d`عُدّل مفتاح API ${e.target} بواسطة ${e.actor}`,
+    he: (e) => d`מפתח API ${e.target} עודכן על ידי ${e.actor}`,
+  },
+});
+
 /** A free-text reason can name people, so it is encrypted with the entry's own key. */
 export const ApiKeyRevoked = defineEvent('api_key.revoked', {
   target: 'api_key',
+  affectedUser: 'optional',
   metadata: v.object({ reason: v.optional(v.string()) }),
   privacy: { 'metadata.reason': sensitive() },
   label: {
@@ -118,6 +160,40 @@ export const ApiKeyRevoked = defineEvent('api_key.revoked', {
     ko: (e) => d`${e.actor}이(가) ${e.target} API 키를 폐기했습니다`,
     ar: (e) => d`أُبطل مفتاح API ${e.target} بواسطة ${e.actor}`,
     he: (e) => d`מפתח API ${e.target} בוטל על ידי ${e.actor}`,
+  },
+});
+
+/** A key past its end date was removed, usually by the auth library, with no one acting. */
+export const ApiKeyExpired = defineEvent('api_key.expired', {
+  target: 'api_key',
+  affectedUser: 'optional',
+  label: {
+    en: 'API key expired',
+    de: 'API-Schlüssel abgelaufen',
+    fr: "Clé d'API expirée",
+    es: 'Clave de API caducada',
+    'pt-BR': 'Chave de API expirada',
+    ja: 'APIキー期限切れ',
+    'zh-CN': 'API 密钥已过期',
+    it: 'Chiave API scaduta',
+    nl: 'API-sleutel verlopen',
+    ko: 'API 키 만료됨',
+    ar: 'انتهت صلاحية مفتاح API',
+    he: 'תוקף מפתח API פג',
+  },
+  describe: {
+    en: (e) => d`The API key ${e.target} expired and was removed`,
+    de: (e) => d`Der API-Schlüssel ${e.target} ist abgelaufen und wurde entfernt`,
+    fr: (e) => d`La clé d'API ${e.target} a expiré et a été supprimée`,
+    es: (e) => d`La clave de API ${e.target} caducó y se eliminó`,
+    'pt-BR': (e) => d`A chave de API ${e.target} expirou e foi removida`,
+    ja: (e) => d`APIキー${e.target}は有効期限が切れたため削除されました`,
+    'zh-CN': (e) => d`API 密钥 ${e.target} 已过期并被删除`,
+    it: (e) => d`La chiave API ${e.target} è scaduta ed è stata rimossa`,
+    nl: (e) => d`De API-sleutel ${e.target} is verlopen en verwijderd`,
+    ko: (e) => d`${e.target} API 키가 만료되어 삭제되었습니다`,
+    ar: (e) => d`انتهت صلاحية مفتاح API ${e.target} وأُزيل`,
+    he: (e) => d`מפתח API ${e.target} פג תוקפו והוסר`,
   },
 });
 

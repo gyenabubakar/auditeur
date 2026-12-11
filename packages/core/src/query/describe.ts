@@ -1,13 +1,6 @@
 import type { Json } from '~/canonicalize.ts';
-import type { Redacted } from '~/decode.ts';
-import type {
-  ActorView,
-  AuditEntryView,
-  Description,
-  DescriptionPart,
-  TargetView,
-  UserView,
-} from './view.ts';
+import type { ActorView, Redacted, TargetView, UserView } from '~/types.ts';
+import type { AuditEntryView, Description, DescriptionPart } from './view.ts';
 
 const ACTOR_TYPES = new Set(['user', 'api_key', 'system', 'agent', 'impersonation', 'anonymous']);
 
@@ -16,6 +9,19 @@ const ACTOR_TYPES = new Set(['user', 'api_key', 'system', 'agent', 'impersonatio
  *
  * ```ts
  * describe: { en: (e) => d`${e.actor} changed ${e.affectedUser}'s role to ${e.changes?.after?.role}` }
+ * ```
+ *
+ * A value that is `undefined` or `null` was not given, so the sentence cannot be said: `d`
+ * throws, and the reader shows `{actor} — {label} — {target}` instead. For a field that can be
+ * missing, check it first and pick the sentence:
+ *
+ * ```ts
+ * describe: {
+ *   en: (e) =>
+ *     e.changes?.after?.role
+ *       ? d`${e.actor} changed ${e.affectedUser}'s role to ${e.changes.after.role}`
+ *       : d`${e.actor} tried to change ${e.affectedUser}'s role`,
+ * }
  * ```
  */
 export function d(strings: TemplateStringsArray, ...values: unknown[]): Description {
@@ -27,6 +33,10 @@ export function d(strings: TemplateStringsArray, ...values: unknown[]): Descript
     if (index >= values.length) continue;
 
     const value = values[index];
+
+    if (value === undefined || value === null) {
+      throw new TypeError(`d: value ${index + 1} of the sentence is ${String(value)}`);
+    }
 
     if (isDescription(value)) parts.push(...value);
     else parts.push(partOf(value));

@@ -130,6 +130,12 @@ export function loginSucceededInput(
 
   if (!ctx.context.newSession || ctx.context.session || NOT_SIGN_INS.has(path)) return null;
 
+  // A sign-in still waiting for its second factor. Older versions of `twoFactor` remove the
+  // session but leave `newSession` set: only their answer says so.
+  const returned = ctx.context.returned;
+
+  if (isObject(returned) && returned.twoFactorRedirect === true) return null;
+
   const context = fromBetterAuthSession(ctx, { ip: options.ip });
 
   if (context === null) return null;
@@ -143,9 +149,9 @@ export function loginSucceededInput(
 
 /**
  * The input for a failed sign-in, for an `after` hook. Returns `null` unless the request was
- * a sign-in that better-auth refused: `/sign-in/...` or one-tap answered with an error, or an
- * OAuth or magic link callback that redirected with `?error=`. Only the email or username is
- * read from the body, never the password. Add `affectedUser` when you know whose account it
+ * a sign-in that better-auth refused: `/sign-in/...`, one-tap, a passkey or a phone number code
+ * answered with an error, or an OAuth, SSO or magic link callback that redirected with
+ * `?error=`. Only the email, username or phone number is read from the body, never the password. Add `affectedUser` when you know whose account it
  * is: the identifier is then encrypted under that person's key.
  */
 export function loginFailedInput(
@@ -157,7 +163,7 @@ export function loginFailedInput(
   if (reason === null) return null;
 
   const body = isObject(ctx.body) ? ctx.body : {};
-  const identifier = [body.email, body.username].find(
+  const identifier = [body.email, body.username, body.phoneNumber].find(
     (value): value is string => typeof value === 'string' && value !== '',
   );
 
@@ -169,7 +175,22 @@ export function loginFailedInput(
 }
 
 /** Callbacks that end a sign-in with a redirect, on success and on failure alike. */
-const REDIRECTING_SIGN_INS = new Set(['/callback/:id', '/magic-link/verify']);
+const REDIRECTING_SIGN_INS = new Set([
+  '/callback/:id',
+  // The generic OAuth plugin's callback before better-auth 1.7.
+  '/oauth2/callback/:providerId',
+  '/magic-link/verify',
+  '/sso/callback',
+  '/sso/callback/:providerId',
+  '/sso/saml2/sp/acs/:providerId',
+]);
+
+/** Sign-ins outside `/sign-in/`. `/phone-number/verify` is one unless it changes the number. */
+const OTHER_SIGN_INS = new Set([
+  '/one-tap/callback',
+  '/passkey/verify-authentication',
+  '/phone-number/verify',
+]);
 
 function failureOf(ctx: BetterAuthHookContext): string | null {
   const path = ctx.path ?? '';
@@ -183,7 +204,11 @@ function failureOf(ctx: BetterAuthHookContext): string | null {
     return error === null ? null : error.toLowerCase();
   }
 
-  if (!path.startsWith('/sign-in/') && path !== '/one-tap/callback') return null;
+  const signIn =
+    path.startsWith('/sign-in/') ||
+    (OTHER_SIGN_INS.has(path) && !(isObject(ctx.body) && ctx.body.updatePhoneNumber === true));
+
+  if (!signIn) return null;
 
   if (returned.statusCode < 400) return null;
 
@@ -227,6 +252,8 @@ const LOGIN_METHODS: Record<string, string> = {
   '/sign-in/phone-number': 'password',
   '/sign-in/social': 'oauth',
   '/callback/:id': 'oauth',
+  '/sign-in/oauth2': 'oauth',
+  '/oauth2/callback/:providerId': 'oauth',
   '/one-tap/callback': 'oauth',
   '/magic-link/verify': 'magic_link',
   '/sign-in/email-otp': 'email_otp',
@@ -236,6 +263,11 @@ const LOGIN_METHODS: Record<string, string> = {
   '/sign-in/anonymous': 'anonymous',
   '/siwe/verify': 'siwe',
   '/one-time-token/verify': 'one_time_token',
+  '/passkey/verify-authentication': 'passkey',
+  '/passkey/verify-registration': 'passkey',
+  '/sso/callback': 'sso',
+  '/sso/callback/:providerId': 'sso',
+  '/sso/saml2/sp/acs/:providerId': 'sso',
 };
 
 /** Requests that set a session the user already had, or one for someone else. */

@@ -421,7 +421,7 @@ const server = createServer((request, response) => {
 });
 
 try {
-  if (!existsSync(join(dist, 'r/audit-log.json'))) {
+  if (!existsSync(join(dist, 'r/svelte/audit-log.json'))) {
     throw new Error('Build the registry first: pnpm build');
   }
 
@@ -430,7 +430,7 @@ try {
   await run('pnpm', ['pack', '--pack-destination', tarballs], join(repo, 'packages/svelte'));
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
 
-  const registry = `http://127.0.0.1:${(server.address() as AddressInfo).port}/r`;
+  const registry = `http://127.0.0.1:${(server.address() as AddressInfo).port}/r/svelte`;
   // APP=vite or APP=sveltekit runs one.
   const chosen = apps.filter(
     (app) => process.env.APP === undefined || process.env.APP === app.name,

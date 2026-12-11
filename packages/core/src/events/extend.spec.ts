@@ -111,6 +111,25 @@ describe('Event.extend()', () => {
     expect(toText(entry.description)).toBe('Zoë exported Q1 (ticket T-2)');
   });
 
+  it('gets the plain sentence as its base when the original misses a value', async () => {
+    const Note = defineEvent('report.noted', {
+      standalone: true,
+      target: 'report',
+      metadata: z.object({ note: z.string().optional() }),
+      describe: { en: (e) => d`${e.actor} noted ${e.metadata.note}` },
+    });
+    const Noted = Note.extend({ describe: { en: (_e, base) => d`${base}!` } });
+    const t = setup([Noted]);
+
+    await t.audit.context.run(CONTEXT, () => Note.log({ target: REPORT, metadata: {} }));
+
+    const page = await t.audit.context.run(CONTEXT, () =>
+      t.audit.query({ filter: 'action:report.noted' }),
+    );
+
+    expect(toText(page.entries[0]!.description)).toBe('Zoë — report.noted — Q1!');
+  });
+
   it('works on a catalog event', () => {
     const Started = ImpersonationStarted.extend({ label: { en: 'Support session started' } });
 

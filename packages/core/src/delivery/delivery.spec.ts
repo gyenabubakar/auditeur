@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createInstance } from '~/auditeur.ts';
+import { importKek } from '~/crypto.ts';
 import { AuditConfigError } from '~/errors.ts';
 import { defineEvent } from '~/events/index.ts';
+import { generateSigningKey } from '~/integrity/signing.ts';
 import { memoryAdapter } from '~/memory/adapter.ts';
 import { TEST_KEK } from '~/testing/index.ts';
 import type { AuditEntryView } from '~/query/view.ts';
@@ -11,7 +13,7 @@ import type { DeliveryBatch, StorableDestination } from './types.ts';
 const TENANT = 'tenant_acme';
 const CONTEXT = { tenantId: TENANT, actor: { type: 'system' as const, name: 'test' } };
 const Pinged = defineEvent('probe.pinged', { standalone: true, target: 'probe' });
-const Changed = defineEvent('probe.changed', { target: 'probe' });
+const Changed = defineEvent('probe.changed', { target: 'probe', affectedUser: 'optional' });
 
 describe('delivery to a destination that is down', () => {
   it('backs off, says once that the stream is failing, and catches up when it is back', async () => {
@@ -120,8 +122,30 @@ describe('many streams', () => {
   });
 });
 
+/** An adapter whose every call fails while `down` is set, as a database that cannot be reached. */
+function reachable<T extends object>(adapter: T): { adapter: T; down: boolean } {
+  const state = {
+    down: false,
+    adapter: new Proxy(adapter, {
+      get(target, property, receiver) {
+        const value = Reflect.get(target, property, receiver);
+
+        if (typeof value !== 'function') return value;
+
+        return (...args: unknown[]) => {
+          if (state.down) throw new Error('connect ECONNREFUSED 10.0.0.9:5432');
+
+          return value.apply(target, args);
+        };
+      },
+    }),
+  };
+
+  return state;
+}
+
 describe('split storage', () => {
-  it('writes to the outbox in the app transaction, and forward() moves entries to the remote store', async () => {
+  it('writes to the outbox in the app transaction, and forward() moves entries to the log database', async () => {
     const intake = memoryAdapter();
     const remote = memoryAdapter();
     const audit = createInstance(
@@ -129,7 +153,7 @@ describe('split storage', () => {
         database: intake,
         events: [Pinged, Changed],
         keys: { kek: TEST_KEK },
-        storage: { remote },
+        storage: { log: remote },
         retention: { tiers: { standard: '1y' }, default: 'standard' },
       },
       true,
@@ -150,7 +174,7 @@ describe('split storage', () => {
     expect(intake.entries()).toEqual([]);
     expect(remote.entries()).toEqual([]);
     expect(await audit.forward()).toEqual({ forwarded: 1, more: false });
-    // A copy cut short is copied again: the remote store keeps one.
+    // A copy cut short is copied again: the log database keeps one.
     expect(await audit.forward()).toEqual({ forwarded: 0, more: false });
 
     await audit.seal();
@@ -162,10 +186,46 @@ describe('split storage', () => {
     expect(await audit.verify({ tenantId: TENANT })).toMatchObject({ ok: true });
   });
 
+  it('counts what waits in the outbox in health(), and warns when it waits too long', async () => {
+    let now = new Date('2026-03-01T00:00:00.000Z');
+    const intake = memoryAdapter({ clock: () => now });
+    const audit = createInstance(
+      {
+        database: intake,
+        events: [Pinged],
+        keys: { kek: TEST_KEK },
+        storage: { log: memoryAdapter({ clock: () => now }) },
+      },
+      true,
+    );
+
+    await audit.context.run(CONTEXT, () => Pinged.log({ target: { id: 'waiting' } }));
+    now = new Date(now.getTime() + 2 * 60_000);
+
+    const waiting = await audit.health();
+
+    expect(waiting.outbox).toEqual({ pending: 1, oldestPendingMs: 2 * 60_000 });
+    expect(waiting.warnings).toContainEqual(
+      expect.stringMatching(/^The oldest of 1 outbox entry has waited over a minute/),
+    );
+
+    await audit.forward();
+
+    const after = await audit.health();
+
+    expect(after.outbox).toEqual({ pending: 0, oldestPendingMs: null });
+    expect(after.warnings.join()).not.toMatch(/outbox/);
+  });
+
   it('keeps one entry for a repeated idempotency key', async () => {
     const remote = memoryAdapter();
     const audit = createInstance(
-      { database: memoryAdapter(), events: [Pinged], keys: { kek: TEST_KEK }, storage: { remote } },
+      {
+        database: memoryAdapter(),
+        events: [Pinged],
+        keys: { kek: TEST_KEK },
+        storage: { log: remote },
+      },
       true,
     );
 
@@ -179,19 +239,186 @@ describe('split storage', () => {
     expect(remote.entries().map((entry) => entry.index.targetId)).toEqual(['first']);
   });
 
-  it('refuses inline sealing and an outbox the adapter cannot keep', () => {
-    expect(() =>
-      createInstance(
-        {
-          database: memoryAdapter(),
-          events: [],
-          keys: { kek: TEST_KEK },
-          sealing: 'inline',
-          storage: { remote: memoryAdapter() },
-        },
-        true,
-      ),
-    ).toThrow(/cannot seal inline/);
+  it('refuses inline sealing, one adapter for both databases, and the old option shape', () => {
+    function make(storage: unknown, sealing?: 'inline') {
+      const database = memoryAdapter();
+
+      return () =>
+        createInstance(
+          {
+            database,
+            events: [],
+            keys: { kek: TEST_KEK },
+            storage: (storage === 'same' ? { log: database } : storage) as never,
+            ...(sealing === undefined ? {} : { sealing }),
+          },
+          true,
+        );
+    }
+
+    expect(make({ log: memoryAdapter() }, 'inline')).toThrow(/cannot seal inline/);
+    expect(make('same')).toThrow(/same adapter as database/);
+    expect(make({ remote: memoryAdapter() })).toThrow(/storage must be \{ log \}/);
+  });
+
+  it('commits app writes while the log database is down, and forwards them once it is back', async () => {
+    const app = memoryAdapter();
+    const log = reachable(memoryAdapter());
+    const Coalesced = defineEvent('probe.burst', {
+      standalone: true,
+      target: 'probe',
+      coalesce: { key: (e) => [e.target?.id], after: 1, window: '1h' },
+    });
+    const audit = createInstance(
+      {
+        database: app,
+        events: [Changed, Coalesced],
+        keys: { kek: TEST_KEK },
+        storage: { log: log.adapter },
+      },
+      true,
+    );
+    const lin = { id: 'usr_lin', email: 'lin@acme.dev' };
+
+    log.down = true;
+
+    await audit.context.run(CONTEXT, () =>
+      app.transaction(async (tx) => {
+        await Changed.log({ tx, target: { id: 'm1' }, affectedUser: lin });
+        await Coalesced.log({ tx, target: { id: 'b' } });
+        await Coalesced.log({ tx, target: { id: 'b' } });
+      }),
+    );
+
+    await expect(audit.forward()).rejects.toThrow(/ECONNREFUSED/);
+    expect(await app.intakeHealth!()).toMatchObject({ pending: 2 });
+
+    log.down = false;
+
+    expect(await audit.forward()).toEqual({ forwarded: 2, more: false });
+    await audit.seal();
+
+    const page = await audit.context.run(CONTEXT, () => audit.query());
+    const changed = page.entries.find((entry) => entry.action === 'probe.changed');
+
+    expect(changed?.affectedUser).toMatchObject({ id: 'usr_lin', email: 'lin@acme.dev' });
+    expect(page.entries.filter((entry) => entry.action === 'probe.burst')).toHaveLength(1);
+  });
+
+  it('keeps a rolled-back write out of the key store and the coalescing count', async () => {
+    let now = new Date();
+    const app = memoryAdapter({ clock: () => now });
+    const Coalesced = defineEvent('probe.burst', {
+      standalone: true,
+      target: 'probe',
+      coalesce: { key: (e) => [e.target?.id], after: 1, window: '1m' },
+    });
+    const audit = createInstance(
+      {
+        database: app,
+        events: [Changed, Coalesced],
+        keys: { kek: TEST_KEK },
+        storage: { log: memoryAdapter({ clock: () => now }) },
+      },
+      true,
+    );
+    const keys = app.keyStore(await importKek(TEST_KEK));
+
+    await audit.context.run(CONTEXT, async () => {
+      await app.transaction(async (tx) => {
+        await Coalesced.log({ tx, target: { id: 'b' } });
+        await Coalesced.log({ tx, target: { id: 'b' } });
+      });
+      await expect(
+        app.transaction(async (tx) => {
+          await Changed.log({ tx, target: { id: 'm1' }, affectedUser: { id: 'usr_gone' } });
+          await Coalesced.log({ tx, target: { id: 'b' } });
+          throw new Error('roll back');
+        }),
+      ).rejects.toThrow('roll back');
+    });
+
+    expect(await keys.subjectKids(TENANT, 'usr_gone')).toEqual([]);
+
+    // The window ends: deliver() writes its summary to the outbox, next to the counter.
+    now = new Date(now.getTime() + 2 * 60_000);
+    await audit.deliver();
+    expect(await audit.forward()).toEqual({ forwarded: 2, more: false });
+    await audit.seal();
+
+    const [summary] = (
+      await audit.context.run(CONTEXT, () =>
+        audit.query({ filter: { action: ['audit_log.coalesced'] } }),
+      )
+    ).entries;
+
+    expect(summary?.metadata).toMatchObject({ count: 2, written: 1, heldBack: 1 });
+  });
+
+  it('erases and purges with the keys in the app database', async () => {
+    let now = new Date('2026-03-01T00:00:00.000Z');
+    const app = memoryAdapter({ clock: () => now });
+    const log = memoryAdapter({ clock: () => now });
+    const Viewed = defineEvent('probe.viewed', {
+      standalone: true,
+      target: 'probe',
+      affectedUser: 'optional',
+    });
+    const audit = createInstance(
+      {
+        database: app,
+        events: [Viewed],
+        keys: { kek: TEST_KEK },
+        storage: { log },
+        signing: { current: { keyId: 'sig_1', privateKey: await generateSigningKey() } },
+        retention: { tiers: { short: '1d' }, default: 'short' },
+      },
+      true,
+    );
+
+    const keys = app.keyStore(await importKek(TEST_KEK));
+
+    function person(id: string) {
+      return { id, email: `${id}@acme.dev` };
+    }
+
+    async function read(id: string) {
+      const page = await audit.context.run(CONTEXT, () =>
+        audit.query({ filter: { affectedUser: [id], action: ['probe.viewed'] } }),
+      );
+
+      return page.entries[0];
+    }
+
+    await audit.context.run(CONTEXT, async () => {
+      await Viewed.log({ target: { id: 'v1' }, affectedUser: person('usr_ada') });
+      await Viewed.log({ target: { id: 'v2' }, affectedUser: person('usr_bo') });
+      await Viewed.log({ target: { id: 'v3' }, affectedUser: person('usr_cy') });
+    });
+    await audit.forward();
+    await audit.seal();
+
+    const receipt = await audit.context.run(CONTEXT, () => audit.erase({ subjectId: 'usr_ada' }));
+
+    expect(receipt.kidsDestroyed).toEqual(await keys.subjectKids(TENANT, 'usr_ada'));
+    expect(receipt.kidsDestroyed).toHaveLength(1);
+    expect((await read('usr_ada'))?.affectedUser?.email).toEqual({ $redacted: 'erased' });
+
+    // Bo is in an entry still in the outbox when the purge runs: his key stays.
+    now = new Date(now.getTime() + 2 * 86_400_000);
+    await audit.context.run(CONTEXT, () =>
+      Viewed.log({ target: { id: 'v4' }, affectedUser: person('usr_bo') }),
+    );
+
+    const report = await audit.context.run(CONTEXT, () => audit.purge());
+
+    expect(report.tiers[0]).toMatchObject({ tier: 'short', deleted: 3 });
+    expect(await keys.subjectKids(TENANT, 'usr_cy')).toEqual([]);
+    expect(await keys.subjectKids(TENANT, 'usr_bo')).toHaveLength(1);
+
+    await audit.forward();
+    await audit.seal();
+    expect((await read('usr_bo'))?.affectedUser?.email).toBe('usr_bo@acme.dev');
   });
 });
 

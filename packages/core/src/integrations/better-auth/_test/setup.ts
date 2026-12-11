@@ -6,6 +6,7 @@ import { auditeur, betterAuthEvents } from '~/integrations/better-auth/index.ts'
 import { memoryAdapter } from '~/memory/adapter.ts';
 import { TEST_KEK } from '~/testing/index.ts';
 import type { TenantRequest } from '~/integrations/better-auth/index.ts';
+import type { Authorize } from '~/query/index.ts';
 import type { AuditEntry } from '~/types.ts';
 
 export const TENANT = 'tenant_acme';
@@ -25,6 +26,7 @@ export interface SetupOptions {
   events?: ReturnType<typeof betterAuthEvents>;
   tenantId?: (request: TenantRequest) => string;
   options?: Partial<BetterAuthOptions>;
+  authorize?: Authorize;
 }
 
 /** better-auth over its memory adapter, with the `auditeur()` plugin writing to a memory instance. */
@@ -32,15 +34,24 @@ export function setup(options: SetupOptions = {}) {
   const database = memoryAdapter();
   const plugins = options.plugins ?? [];
   const instance = createInstance(
-    { database, events: options.events ?? betterAuthEvents(plugins), keys: { kek: TEST_KEK } },
+    {
+      database,
+      events: options.events ?? betterAuthEvents(plugins),
+      keys: { kek: TEST_KEK },
+      ...(options.authorize === undefined ? {} : { authorize: options.authorize }),
+    },
     true,
   );
   const written: AuditEntry[] = [];
   const tenants: TenantRequest[] = [];
+
+  let failing = false;
   // Keeps every entry the plugin writes, as `log()` returns it.
   const audit = {
     ...instance,
     log: (async (event, input) => {
+      if (failing) throw new Error('The audit database is down');
+
       const entry = await instance.log(event, input);
 
       written.push(entry);
@@ -72,6 +83,9 @@ export function setup(options: SetupOptions = {}) {
       team: [],
       teamMember: [],
       organizationRole: [],
+      passkey: [],
+      apikey: [],
+      ssoProvider: [],
     }),
     secret: 'a-test-secret-that-is-long-enough-1234',
     baseURL: ORIGIN,
@@ -102,9 +116,14 @@ export function setup(options: SetupOptions = {}) {
   return {
     auth,
     call,
+    instance,
     written,
     tenants,
     signUp,
+    /** From now on, every audit write the plugin makes throws, as when the database is down. */
+    failWrites(on = true) {
+      failing = on;
+    },
     /** The actions written so far, and forgets them. */
     take(): AuditEntry[] {
       return written.splice(0);

@@ -173,8 +173,12 @@ create table {{receipts}} (
   sequence     bigint      not null,
   receipt      text,
   published_at timestamptz not null default date_trunc('milliseconds', clock_timestamp()),
+  -- The anchor already held a different copy, from before a restore or a change.
+  disagrees    boolean     not null default false,
   constraint auditeur_anchor_receipts_pkey primary key (anchor, tenant_id, sequence)
 );
+--> statement-breakpoint
+create index auditeur_anchor_receipts_disagrees on {{receipts}} (anchor) where disagrees;
 --> statement-breakpoint
 
 -- Legal holds. While released_at is null, erase, redact and purge leave what a hold covers alone.
@@ -263,6 +267,8 @@ create table {{coalesce}} (
   key_hash     text        not null,
   window_start timestamptz not null,
   window_end   timestamptz not null,
+  -- The event's coalesce.after when the window opened: the summary needs no event definition.
+  after        integer     not null,
   count        bigint      not null,
   first_at     timestamptz not null,
   last_at      timestamptz not null,

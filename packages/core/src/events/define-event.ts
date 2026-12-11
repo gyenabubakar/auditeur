@@ -210,6 +210,17 @@ const EXTENDABLE = new Set(['label', 'describe', 'tier']);
 
 type Render = EventOptionsRuntime['describe'][string];
 
+/** A base sentence that cannot be said, such as one missing a value, is the plain sentence. */
+function baseSentence(entry: Parameters<Render>[0], before: Render | undefined): Description {
+  if (before === undefined) return plainSentence(entry);
+
+  try {
+    return before(entry);
+  } catch {
+    return plainSentence(entry);
+  }
+}
+
 function extendEvent(base: AuditEvent, options: ExtendOptions): AuditEvent {
   const { action } = base;
   const others = Object.keys(options).filter((key) => !EXTENDABLE.has(key));
@@ -227,8 +238,7 @@ function extendEvent(base: AuditEvent, options: ExtendOptions): AuditEvent {
   for (const [locale, render] of Object.entries(checkedDescribe(action, options.describe))) {
     const before = inLocale(own.describe, locale);
 
-    describe[locale] = (entry) =>
-      render(entry as never, before === undefined ? plainSentence(entry) : before(entry));
+    describe[locale] = (entry) => render(entry as never, baseSentence(entry, before));
   }
 
   const event = handleOf(action, {

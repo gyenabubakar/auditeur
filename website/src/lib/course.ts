@@ -19,7 +19,7 @@ function isAppendix(folder: string) {
   return folder.replace(/^\d+\./, '').startsWith('appendix');
 }
 
-/** The pages under `content/docs/`, as chapters (a folder with an `index.md`) holding their lessons. */
+/** The pages under `content/docs/`, as chapters (a folder with an `index.mdx`) holding their lessons. */
 export async function getCourse(): Promise<Chapter[]> {
   function key(id: string) {
     return id.replace(/\/index$/, '/00');
@@ -39,7 +39,12 @@ export async function getCourse(): Promise<Chapter[]> {
       const label = isAppendix(folder) ? 'A' : String(++chapterNumber).padStart(2, '0');
       chapters.push({ ...toLesson(entry, id, label), pages: [] });
     } else {
-      const chapter = chapters.at(-1)!;
+      // By folder, not "the last chapter": a section whose index is missing must fail, not merge into the one before.
+      const chapter = chapters.find((candidate) => candidate.id.split('/')[0] === folder);
+
+      if (!chapter)
+        throw new Error(`content/docs/${folder}/ has no index page, so ${id} has no section.`);
+
       const label = `${chapter.label}.${chapter.pages.length + 1}`;
       chapter.pages.push(toLesson(entry, id, label));
     }

@@ -1,12 +1,17 @@
 import type { BetterAuthPlugin } from 'better-auth';
 import { AuditConfigError } from '~/errors.ts';
 import type { AuditWriter } from '~/auditeur-types.ts';
+import { activityEndpoint } from './activity.ts';
 import { adminHooks, adminUpdate } from './admin.ts';
+import { apiKeyHooks } from './api-key.ts';
 import { coreDatabaseHooks, coreHooks } from './core.ts';
 import { betterAuthEvents, groupsOf } from './events.ts';
 import { organizationHooks, roleHooks, teamHooks } from './organization.ts';
+import { passkeyHooks } from './passkey.ts';
 import { writer } from './record.ts';
+import { ssoHooks } from './sso.ts';
 import { twoFactorHooks, twoFactorUpdate } from './two-factor.ts';
+import { phoneNumberHooks, phoneNumberUpdate, usernameUpdate } from './user-fields.ts';
 import type { Groups, PluginLike } from './events.ts';
 import type { AuditeurPluginOptions, Hook } from './record.ts';
 
@@ -14,9 +19,10 @@ const PLUGIN_ID = 'auditeur';
 
 /**
  * A better-auth plugin that writes what better-auth does to the audit log: sign-ins, sign-outs,
- * accounts and passwords, and, when you use them, the two-factor, admin and organization
- * plugins. List it after every plugin that changes the session (such as `twoFactor`), and
- * before a cookie plugin such as `sveltekitCookies`, which better-auth wants last.
+ * accounts and passwords, and, when you use them, the two-factor, admin, organization, passkey,
+ * API key, SSO, username and phone number plugins. List it after every plugin that changes the
+ * session (such as `twoFactor`), and before a cookie plugin such as `sveltekitCookies`, which
+ * better-auth wants last. `GET /auditeur/activity` gives the signed-in person their own entries.
  */
 export function auditeur<Tx>(options: AuditeurPluginOptions<Tx>) {
   const write = writer(options);
@@ -26,6 +32,11 @@ export function auditeur<Tx>(options: AuditeurPluginOptions<Tx>) {
     organization: false,
     teams: false,
     roles: false,
+    passkey: false,
+    apiKey: false,
+    sso: false,
+    username: false,
+    phoneNumber: false,
   };
 
   const core = coreHooks(write);
@@ -35,6 +46,10 @@ export function auditeur<Tx>(options: AuditeurPluginOptions<Tx>) {
   const teams = teamHooks(write);
 
   const roles = roleHooks(write);
+  const passkey = passkeyHooks(write);
+  const apiKey = apiKeyHooks(write);
+  const sso = ssoHooks(write);
+  const phoneNumber = phoneNumberHooks();
 
   /** Hooks for one of better-auth's plugins: they run only when the app uses it. */
   function when(group: keyof Groups, hooks: Hook[]): Hook[] {
@@ -51,13 +66,19 @@ export function auditeur<Tx>(options: AuditeurPluginOptions<Tx>) {
       checkEvents(options.audit, plugins as PluginLike[]);
 
       return {
+        ...(groups.apiKey ? { context: { adapter: apiKey.watch(ctx.adapter) } } : {}),
         options: {
           databaseHooks: coreDatabaseHooks(write, async (update) => {
             if (groups.twoFactor) await twoFactorUpdate(write, update);
             if (groups.admin) await adminUpdate(write, update);
+            if (groups.username) await usernameUpdate(write, update);
+            if (groups.phoneNumber) await phoneNumberUpdate(write, update);
           }) as never,
         },
       };
+    },
+    endpoints: {
+      listAuditeurActivity: activityEndpoint(options),
     },
     hooks: {
       before: [
@@ -67,6 +88,10 @@ export function auditeur<Tx>(options: AuditeurPluginOptions<Tx>) {
         ...when('organization', organization.before),
         ...when('teams', teams.before),
         ...when('roles', roles.before),
+        ...when('passkey', passkey.before),
+        ...when('apiKey', apiKey.before),
+        ...when('sso', sso.before),
+        ...when('phoneNumber', phoneNumber.before),
       ],
       after: [
         ...core.after,
@@ -75,6 +100,9 @@ export function auditeur<Tx>(options: AuditeurPluginOptions<Tx>) {
         ...when('organization', organization.after),
         ...when('teams', teams.after),
         ...when('roles', roles.after),
+        ...when('passkey', passkey.after),
+        ...when('apiKey', apiKey.after),
+        ...when('sso', sso.after),
       ],
     },
   } satisfies BetterAuthPlugin;

@@ -3,7 +3,7 @@
 //   node bench/purge.ts
 //
 // Needs the packages built (`pnpm build`) and a Postgres with room on disk, as bench/query.ts:
-// docs/postgres/performance.md has the `docker run` for the default BENCH_URL. The entries are
+// The /docs/postgres/performance/ page has the `docker run` for the default BENCH_URL. The entries are
 // made in SQL, sealed, each with one subject reference; only what purge reads matters here.
 import { randomUUID } from 'node:crypto';
 import { migrate, postgresAdapter } from '@auditeur/postgres';

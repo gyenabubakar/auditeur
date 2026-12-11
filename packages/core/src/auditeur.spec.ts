@@ -222,7 +222,11 @@ describe('what is stored', () => {
 
     const [entry] = await t.decoded();
 
-    expect(entry!.target).toEqual({ type: 'member', id: 'usr_grace', name: null });
+    expect(entry!.target).toEqual({
+      type: 'member',
+      id: 'usr_grace',
+      name: { $redacted: 'erased' },
+    });
   });
 
   it('encrypts a person target’s name that resolveTarget filled in', async () => {
@@ -246,7 +250,7 @@ describe('what is stored', () => {
     );
   });
 
-  it('shows erased data as null and keeps the ids', async () => {
+  it('shows erased data as erased, never as null, and keeps the ids', async () => {
     const t = await setup();
 
     await t.audit.context.run(t.context, () =>
@@ -260,7 +264,11 @@ describe('what is stored', () => {
 
     const [entry] = await t.decoded();
 
-    expect(entry!.affectedUser).toEqual({ id: 'usr_ada', email: null, name: null });
+    expect(entry!.affectedUser).toEqual({
+      id: 'usr_ada',
+      email: { $redacted: 'erased' },
+      name: { $redacted: 'erased' },
+    });
     expect(entry!.actor).toEqual({ type: 'user', user: ZOE });
   });
 

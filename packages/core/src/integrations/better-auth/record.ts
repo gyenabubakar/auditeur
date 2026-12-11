@@ -1,6 +1,7 @@
-import { createAuthMiddleware, getIP, getSessionFromCtx } from 'better-auth/api';
+import * as api from 'better-auth/api';
+import { createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import type { GenericEndpointContext, HookEndpointContext } from 'better-auth';
-import type { AuditWriter } from '~/auditeur-types.ts';
+import type { Auditeur } from '~/auditeur-types.ts';
 import type { ActorInput, OriginInput, TargetRef, UserRef } from '~/events/inputs.ts';
 import type { EventHandle } from '~/events/types.ts';
 
@@ -18,7 +19,7 @@ export interface TenantRequest {
 
 export interface AuditeurPluginOptions<Tx> {
   /** Your Auditeur instance. Its `events` must include `betterAuthEvents(plugins)`. */
-  audit: AuditWriter<Tx>;
+  audit: Auditeur<Tx>;
   /**
    * The tenant of each entry: one id for a single-tenant app, or a function of the request.
    * With the organization plugin, return `organizationId` when it is set.
@@ -88,7 +89,7 @@ export function writer<Tx>(options: AuditeurPluginOptions<Tx>): Write {
   };
 }
 
-async function tenantOf(
+export async function tenantOf(
   tenantId: AuditeurPluginOptions<unknown>['tenantId'],
   request: TenantRequest,
 ): Promise<string> {
@@ -195,6 +196,23 @@ export function returnedValue(ctx: Ctx): unknown {
   return (ctx.context as { returned?: unknown }).returned;
 }
 
+export type Row = Record<string, unknown> & { id: string };
+
+/** A row of a plugin's table, by one field, read through better-auth's adapter. */
+export async function findRow(
+  ctx: Ctx,
+  model: string,
+  match: Record<string, string>,
+): Promise<Row | null> {
+  const where = Object.entries(match).map((pair) => ({ field: pair[0], value: pair[1] }));
+
+  return (await ctx.context.adapter.findOne<Row>({ model, where })) ?? null;
+}
+
+export function stringOf(value: unknown): string | null {
+  return typeof value === 'string' && value !== '' ? value : null;
+}
+
 export function bodyOf(ctx: Ctx): Record<string, unknown> {
   return isObject(ctx.body) ? ctx.body : {};
 }
@@ -211,17 +229,23 @@ function personOf(actor: ActorInput): UserRef | null {
   return null;
 }
 
-function originOf(ctx: Ctx | null): OriginInput | undefined {
+export function originOf(ctx: Ctx | null): OriginInput | undefined {
   if (ctx === null) return undefined;
 
   const headers = ctx.headers ?? ctx.request?.headers;
 
   if (headers === undefined) return undefined;
 
-  const ip = getIP(headers, ctx.context.options as never);
+  const ip = getIP(headers, ctx.context.options);
 
   return { ip: ip === '' ? null : ip, userAgent: headers.get('user-agent') || null };
 }
+
+type GetIP = (headers: Headers, options: unknown) => string | null;
+
+/** better-auth 1.7 renamed `getIp` to `getIP`. A named import of either fails on the other. */
+const getIP: GetIP =
+  (api as unknown as { getIP?: GetIP }).getIP ?? (api as unknown as { getIp: GetIP }).getIp;
 
 function defined<T extends Record<string, unknown>>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter((entry) => entry[1] !== undefined)) as T;

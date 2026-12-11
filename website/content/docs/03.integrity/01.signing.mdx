@@ -1,0 +1,317 @@
+---
+title: 'Signing checkpoints'
+description: 'What a checkpoint is, how to make an Ed25519 signing key, why only the sealer holds it, and how to rotate and publish your keys.'
+---
+
+import Figure from '$components/docs/figure.astro';
+import CheckpointCovers from '$components/docs/figures/integrity/checkpoint-covers.svelte';
+
+The [hash chain](/docs/getting-started/how-it-works/#hash-chain) catches an entry that was changed or removed. But
+someone with write access to the tables can change an entry and then recompute every hash after it, and the chain
+looks fine again. Signed checkpoints stop that: after them, a rewrite needs a private key, not only the database.
+Turn this on before you go to production.
+
+## What a checkpoint is
+
+A [checkpoint](/docs/getting-started/how-it-works/#checkpoint) is a short, signed statement: "tenant X's chain had
+hash H at sequence N." Here is a real one, as the sealer stores it in the `auditeur_checkpoints` table:
+
+```json title="A checkpoint"
+{
+  "tenantId": "tenant_acme",
+  "sequence": 3,
+  "headHash": "8f73a671cb298f69a334cc6bcc28b552780f9cdc8e2305752d7bea12988ff33a",
+  "createdAt": "2026-12-10T09:15:00.000Z",
+  "keyId": "sig_2026_12",
+  "signature": "G7aazKjIdO5AF5afmh-9-sTo846-sKA8si-ASSE3GSl__5jxPkKHvvyvTSrYwGegCTrWtJf90GlZnyULsWFFBA"
+}
+```
+
+| Field       | What it is                                                                                                                                                                                                                       |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tenantId`  | The [tenant](/docs/getting-started/how-it-works/#tenant) whose chain this is. Each tenant has its own chain.                                                                                                                     |
+| `sequence`  | The number of the newest entry in the chain that the checkpoint covers.                                                                                                                                                          |
+| `headHash`  | The chain's hash at that sequence, as 64 lowercase hex characters. This is the **seal hash**: the hash the [sealer](/docs/getting-started/how-it-works/#sealing-and-the-sealer) stored when it linked that entry into the chain. |
+| `createdAt` | The database clock when the sealer made the checkpoint.                                                                                                                                                                          |
+| `keyId`     | Which key signed it, so old checkpoints still verify after you change keys.                                                                                                                                                      |
+| `signature` | 64 bytes of Ed25519 signature, in base64url.                                                                                                                                                                                     |
+
+The signature does not cover the JSON above as written. It covers these exact bytes: the fields in sorted key order
+with no spaces (the JSON Canonicalization Scheme, RFC 8785), plus a `kind` and a version, so a checkpoint
+signature can never be reused as a signature of anything else:
+
+```text title="The bytes that are signed"
+{"createdAt":"2026-12-10T09:15:00.000Z","headHash":"8f73a671cb298f69a334cc6bcc28b552780f9cdc8e2305752d7bea12988ff33a","keyId":"sig_2026_12","kind":"auditeur.checkpoint","sequence":3,"tenantId":"tenant_acme","v":1}
+```
+
+### One checkpoint covers everything before it
+
+Each seal hash includes the hash before it. So the hash at sequence 3000 depends on every entry from 1 to 3000.
+Sign that one hash, and you have signed all 3000 entries. There is no need to sign each entry.
+
+<Figure caption="Watch the purple bar under the entries: it starts at the one hash the checkpoint signs and spreads back to #1. New seals get no bar until the next checkpoint.">
+  <CheckpointCovers client:visible />
+</Figure>
+
+This is also why there are no per-entry proofs (no Merkle tree): an audit asks "is this range complete and
+unchanged?", and a chain plus a checkpoint at its end answers that directly.
+
+## Ed25519 keys
+
+Signing uses a key pair:
+
+- The **private key** makes signatures. Whoever holds it can sign anything. Keep it secret.
+- The **public key** checks signatures. It cannot make one. Give it to anyone.
+
+Auditeur uses **Ed25519**, a common signature scheme: small keys (32 bytes), small signatures (64 bytes), and fast.
+It is built into the Web Crypto API, so Auditeur needs no crypto library for it. Public keys are shared as
+**JWK** (JSON Web Key, RFC 8037), and a list of them as a **JWKS** (`{ "keys": [...] }`), the standard formats for
+this.
+
+## Make a key
+
+```bash
+npx auditeur keys generate
+```
+
+The output, in full:
+
+```text
+Key id: sig_2026_12
+
+Private key (put it in a secret manager; only the sealer and the purge job need it):
+MC4CAQAwBQYDK2VwBCIEIFy51pf9w5NyBJA5xdzrsvtobti1mYiVF1a1OD8gI1hN
+
+Public key, as JWK (keep it forever in signing.publicKeys, and publish it):
+{"kty":"OKP","crv":"Ed25519","x":"E4d0lnfTOFbyCxD8ghCYuqVHmIThG2H82cZ89rk0qU8","kid":"sig_2026_12","alg":"EdDSA","use":"sig"}
+
+In your config:
+  signing: {
+    current: { keyId: 'sig_2026_12', privateKey: process.env.AUDITEUR_SIGNING_KEY! },
+    publicKeys: {
+      // The public keys you used before, so their checkpoints still verify.
+    },
+  },
+```
+
+- The **key id** defaults to `sig_` plus the year and month (UTC). Pass `--id` to choose one: 1 to 64 letters,
+  digits, `_`, `.` or `-`.
+- The **private key** is the key in PKCS#8 form, base64url. Store it in your secret manager right away, as
+  `AUDITEUR_SIGNING_KEY`. Nothing else keeps a copy: the command does not save it anywhere.
+- The **public key** is the JWK. Its `x` field is the 32-byte public key. You will paste it into config and publish
+  it.
+
+The key above is an example from these docs. Never use a key that was shown anywhere.
+
+## Give the private key to the sealer only
+
+The process that runs the [sealer](/docs/getting-started/how-it-works/#sealing-and-the-sealer) signs checkpoints
+when its config has `signing.current`. Give it the key. Give it to nothing else.
+
+```ts twoslash title="sealer.ts"
+import { Pool } from 'pg';
+import { auditeur } from 'auditeur';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { MemberInvited, MemberRoleUpdated } from 'auditeur/events/members';
+
+// Connects as the auditeur_sealer database role.
+const pool = new Pool({ connectionString: process.env.SEALER_DATABASE_URL });
+
+const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberInvited, MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  signing: {
+    current: { keyId: 'sig_2026_12', privateKey: process.env.AUDITEUR_SIGNING_KEY! },
+  },
+});
+
+audit.startSealer();
+```
+
+Your web app gets the public key only. With it, the app can check signatures (in `verify()`) and serve the keys,
+but it cannot sign:
+
+```ts twoslash title="audit.ts"
+import { Pool } from 'pg';
+import { auditeur } from 'auditeur';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { MemberInvited, MemberRoleUpdated } from 'auditeur/events/members';
+
+// Connects as the auditeur_writer database role.
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberInvited, MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  signing: {
+    // The JWK's x, or the whole JWK.
+    publicKeys: { sig_2026_12: 'E4d0lnfTOFbyCxD8ghCYuqVHmIThG2H82cZ89rk0qU8' },
+  },
+});
+```
+
+Why this split? The web app is the part of your system most likely to be broken into: it faces the internet and
+runs the most code. If it held the private key, an attacker who takes it over could rewrite the chain and sign the
+result. The sealer is a small process with one job, so it is much easier to protect. This holds with
+[inline sealing](/docs/postgres/sealer/#deferred-or-inline) too: the app seals, and the sealer process only signs.
+
+### Other ways to run the signer
+
+- **The CLI.** Put the key in the environment, and pass the key id:
+
+  ```bash
+  AUDITEUR_SIGNING_KEY=… npx auditeur seal --watch --key-id sig_2026_12
+  ```
+
+  `AUDITEUR_SIGNING_KEY_ID` works in place of `--key-id`. The key is never a command-line option, since other users
+  on the machine can read command lines. The CLI signs, but it cannot send checkpoints to
+  [anchors](/docs/integrity/anchors/): anchors are code. If you use anchors, run the sealer from a script with
+  `startSealer()`, as above.
+
+- **Cloudflare Workers.** Nothing runs forever on Workers. Make a second, small Worker with a Cron Trigger (as
+  often as once a minute) that calls `audit.seal()`, and give the signing key to that Worker only.
+
+### The purge job needs the key too
+
+[Purging](/docs/getting-started/how-it-works/#retention-and-purge) old entries writes a signed **purge record**
+that lists what was deleted, so `verify()` can tell a planned deletion from tampering. Without `signing.current`,
+`purge()` refuses to run. The sealer also uses the key to sign erasure certificates
+([privacy requests](/docs/privacy/requests/#the-erasure-certificate)).
+
+## When checkpoints are made
+
+The sealer makes a new checkpoint for a tenant when the chain has moved past the last checkpoint, and either:
+
+- `every` entries were added since it (default 1000), or
+- the first of those entries was sealed `maxAgeMs` ago (default 5 minutes).
+
+```ts twoslash title="sealer.ts"
+import { Pool } from 'pg';
+import { auditeur } from 'auditeur';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { MemberInvited, MemberRoleUpdated } from 'auditeur/events/members';
+const pool = new Pool({ connectionString: process.env.SEALER_DATABASE_URL });
+// ---cut---
+const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberInvited, MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  signing: {
+    current: { keyId: 'sig_2026_12', privateKey: process.env.AUDITEUR_SIGNING_KEY! },
+  },
+  checkpoints: { every: 1000, maxAgeMs: 5 * 60_000 },
+});
+```
+
+A busy tenant gets a checkpoint every 1000 entries. A quiet tenant still gets its last entries signed within about
+5 minutes. An idle tenant, with nothing new, gets no new checkpoint.
+
+Each `seal()` run says how many it signed:
+
+```json title="await audit.seal()"
+{
+  "sealed": 3,
+  "tenants": 1,
+  "more": false,
+  "checkpoints": 1,
+  "anchored": 0,
+  "anchorErrors": [],
+  "certificates": 0
+}
+```
+
+The time between a seal and its checkpoint is a window: entries in it are chained but not signed yet. A smaller
+`maxAgeMs` makes the window smaller, at the cost of more checkpoints (one small row each). If the newest entries
+stay unsigned for **twice** the policy (2000 entries, or 10 minutes by default), `verify()` reports
+`checkpoint_overdue`: the signer is not running, or it is broken.
+
+## Rotate a key
+
+Change keys on a schedule you choose (once a year is common), and at once if a key may have leaked. Make a new key,
+make it `current`, and move the old one to `publicKeys`:
+
+```ts twoslash title="signing.ts"
+import type { SigningOptions } from 'auditeur';
+
+export const signing: SigningOptions = {
+  current: { keyId: 'sig_2027_06', privateKey: process.env.AUDITEUR_SIGNING_KEY! },
+  publicKeys: {
+    // Never remove an old key: the checkpoints it signed are kept forever.
+    sig_2026_12: 'E4d0lnfTOFbyCxD8ghCYuqVHmIThG2H82cZ89rk0qU8',
+  },
+};
+```
+
+Every checkpoint names its `keyId`, so `verify()` finds the right public key for each one. New checkpoints use the
+new key. Old checkpoints keep verifying with the old public key. You do not need to re-sign anything.
+
+Give the web app the new public key too (`publicKeys: { sig_2026_12: '…', sig_2027_06: '…' }`), and publish it. The
+current key's public half is added for you on the sealer. If `publicKeys` lists the current key id with a different
+key, the instance throws an `AuditConfigError` the first time it needs its keys.
+
+:::warning[A leaked key still signs as its old id]
+Rotating stops the thief from signing with the new key. But `verify()` still accepts checkpoints signed by the old
+key, so the thief can still sign a rewritten chain under the old key id. What protects you here is an
+[anchor](/docs/integrity/anchors/): history that was copied out before the leak cannot be rewritten without the
+copies disagreeing. This is one more reason to add an anchor.
+:::
+
+## Publish the public keys
+
+`publicKeys()` returns every public key the instance knows, as a JWKS:
+
+```ts twoslash title="src/routes/.well-known/audit-keys.json/+server.ts"
+import { Pool } from 'pg';
+import { auditeur } from 'auditeur';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { MemberInvited, MemberRoleUpdated } from 'auditeur/events/members';
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberInvited, MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  signing: {
+    publicKeys: { sig_2026_12: 'E4d0lnfTOFbyCxD8ghCYuqVHmIThG2H82cZ89rk0qU8' },
+  },
+});
+// ---cut---
+export async function GET() {
+  return Response.json(await audit.publicKeys());
+}
+```
+
+```json title="GET /.well-known/audit-keys.json"
+{
+  "keys": [
+    {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "x": "E4d0lnfTOFbyCxD8ghCYuqVHmIThG2H82cZ89rk0qU8",
+      "kid": "sig_2026_12",
+      "alg": "EdDSA",
+      "use": "sig"
+    }
+  ]
+}
+```
+
+Where you serve it is your choice; `/.well-known/audit-keys.json` is a good name. Customers and auditors use this
+file to [check a bundle](/docs/integrity/verify/#bundles-proof-for-someone-who-does-not-trust-you) without trusting
+you.
+
+Publish it early, and never take a key out of it. A key is worth more when people saved a copy long before they
+need it: if you served a different key on the day of an audit, their old copy would show it.
+
+## What signing does not stop
+
+Whoever holds the private key can sign a rewritten chain. Signing moves the trust from "anyone with database access"
+to "whoever holds the key". Often that is you, so signing alone does not prove anything about you.
+
+There is a second gap. Someone with database owner rights can delete the signed checkpoints together with the
+chain. The sealer then signs the rewritten chain as if it were new. Until it does, `verify()` reports
+`checkpoint_overdue`, but after that the old checkpoints are gone, and nothing in the database shows they ever existed.
+
+Both gaps close the same way: send each checkpoint to a place nobody can change afterwards. That is an
+[anchor](/docs/integrity/anchors/), the next page.

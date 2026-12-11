@@ -44,6 +44,10 @@ export default defineConfig({
           import.meta.dirname,
           'src/integrations/better-auth/index.ts',
         ),
+        'integrations/better-auth-client': resolve(
+          import.meta.dirname,
+          'src/integrations/better-auth/client.ts',
+        ),
         'integrations/stripe': resolve(import.meta.dirname, 'src/integrations/stripe.ts'),
         'integrations/polar': resolve(import.meta.dirname, 'src/integrations/polar.ts'),
         'integrations/agents': resolve(import.meta.dirname, 'src/integrations/agents.ts'),

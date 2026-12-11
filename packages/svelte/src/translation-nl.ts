@@ -1,3 +1,4 @@
+import { FILTER_ERROR_TEXTS } from 'auditeur/filter';
 import type { AuditTranslation } from './translation-types.js';
 
 export const nl: AuditTranslation = {
@@ -122,24 +123,5 @@ export const nl: AuditTranslation = {
       otlp: { label: 'OpenTelemetry (OTLP)', fields: { url: 'Logs-endpoint' } },
     },
   },
-  filterErrors: {
-    notAFilter: (token) =>
-      `"${token}" is geen filter. Er is geen zoekopdracht met vrije tekst: gebruik key:value, bijvoorbeeld actor:ada@example.com`,
-    unknownKey: (key) => `Er is geen filter "${key}:"`,
-    noValue: (key) => `${key}: heeft een waarde nodig`,
-    controlCharacters: (key) => `${key}: waarden mogen geen besturingstekens bevatten`,
-    badValue: {
-      sealed: (value) => `sealed: is true of false, niet "${value}"`,
-      actor_type: (value) =>
-        `actor_type: is user, api_key, system, agent, impersonation of anonymous, niet "${value}"`,
-      outcome: (value) => `outcome: is allowed of denied, niet "${value}"`,
-      country: (value) => `country: is twee hoofdletters, zoals GH, niet "${value}"`,
-      action: (value) =>
-        `action: is een actie zoals member.role_updated, of een categorie zoals member.*, niet "${value}"`,
-      created: (value) =>
-        `created: accepteert 2026, 2026-03, 2026-03-12, een tijd, een bereik zoals a..b, of >=a, niet "${value}"`,
-    },
-    emptyRange: () => 'created: het bereik eindigt voordat het begint',
-    unclosedQuote: 'Een waarde tussen aanhalingstekens is niet gesloten',
-  },
+  filterErrors: FILTER_ERROR_TEXTS.nl,
 };

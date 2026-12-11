@@ -57,6 +57,8 @@ export interface BuildRequest {
   keyStore: KeyStore<unknown>;
   tx: unknown;
   resolvers: Resolvers;
+  /** `retention.default`: stored as the tier of events that name none. */
+  defaultTier: string | null;
   causedBy: string | null;
   batchId: string | null;
 }

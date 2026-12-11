@@ -84,16 +84,27 @@ describe('the auditeur() plugin: two-factor', () => {
 
     t.take();
 
+    let last = '';
+
     for (let i = 0; i < 6; i++) {
       await t
         .call('verifyTOTP', { body: { code: '000000' }, headers: pending })
-        .catch(() => undefined);
+        .catch((error: { body?: { code?: string } }) => {
+          last = error.body?.code ?? '';
+        });
     }
 
     const written = t.take().map((entry) => [entry.action, entry.metadata.reason]);
 
     expect(written).toHaveLength(6);
-    expect(written.at(-1)).toEqual(['auth.login_blocked', 'account_locked']);
+
+    // better-auth 1.7 locks the sign-in here. Some older versions never lock a TOTP code.
+    if (['ACCOUNT_TEMPORARILY_LOCKED', 'TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE'].includes(last)) {
+      expect(written.at(-1)).toEqual(['auth.login_blocked', 'account_locked']);
+    } else {
+      expect(written.at(-1)).toEqual(['auth.login_failed', 'mfa_failed']);
+    }
+
     expect(written.slice(0, 5).every(([action]) => action === 'auth.login_failed')).toBe(true);
   });
 

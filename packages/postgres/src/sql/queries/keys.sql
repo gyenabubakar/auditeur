@@ -66,3 +66,22 @@ returning k.tenant_id
 -- $1: tenant, $2: a JSON list of kids.
 update {{keys}} set wrapped = null, destroyed_at = clock_timestamp()
 where tenant_id = $1 and kid in (select json_array_elements_text($2::json)) and wrapped is not null
+returning kid
+
+-- name: forget
+-- Deletes the keys of what a purge removed from the log database of split storage: the
+-- entries' own keys, and the keys of people no entry in the outbox mentions either.
+-- $1: tenant, $2: entry ids as JSON, $3: subject ids as JSON.
+delete from {{keys}} k
+where k.tenant_id = $1 and (
+  (k.event_id in (select jsonb_array_elements_text($2::jsonb)))
+  or (
+    k.scope = 'subject'
+    and k.subject_id in (select jsonb_array_elements_text($3::jsonb))
+    and not exists (
+      select 1 from {{intake}} i
+      where i.tenant_id = k.tenant_id
+        and i.entry->'subjects' @> jsonb_build_array(jsonb_build_object('subjectId', k.subject_id))
+    )
+  )
+)

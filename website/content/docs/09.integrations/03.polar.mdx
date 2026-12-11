@@ -1,0 +1,283 @@
+---
+title: 'Polar'
+description: 'Turn verified Polar webhook events into audit entries, written once even when Polar sends the same event again.'
+---
+
+Polar tells your app about orders, subscriptions and refunds with webhooks. `fromPolarEvent()`, from
+`auditeur/integrations/polar`, turns one verified webhook event into the input of `.log()`. Use it when a change in
+Polar should show up in a workspace's audit log, such as "order paid" or "subscription revoked".
+
+## Define the event
+
+A Polar event happened somewhere else, at a time Polar knows. So you define it with `source: 'external'`: the entry
+then has two times, `occurredAt` (when Polar says it happened) and `recordedAt` (when Auditeur wrote it). See
+[Event](/docs/getting-started/how-it-works/#event) for what an event is.
+
+```ts twoslash title="audit.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const OrderPaid = defineEvent('billing.order_paid', {
+  source: 'external',
+  standalone: true,
+  target: 'order',
+  metadata: z.object({ eventType: z.string() }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [OrderPaid],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+- `standalone: true`: a webhook has no transaction of yours to join, so the entry is written on its own. See
+  [Same transaction](/docs/getting-started/how-it-works/#same-transaction).
+- `target: 'order'`: the Polar object the event is about. The helper fills in its id.
+- `metadata`: `{ eventType }` is what the helper returns. Add fields to it as shown [below](#adding-fields-from-the-object).
+
+## The webhook route
+
+Polar signs each webhook with your endpoint's secret, following the Standard Webhooks format. Check the signature
+first, with `webhooks.validateEvent()` from `@polar-sh/sdk`. It throws when the signature is wrong. `fromPolarEvent()`
+trusts what you give it, so never call it on a body you did not check.
+
+```ts twoslash title="routes/polar-webhook.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const OrderPaid = defineEvent('billing.order_paid', {
+  source: 'external',
+  standalone: true,
+  target: 'order',
+  metadata: z.object({ eventType: z.string() }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [OrderPaid],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: route.ts
+// ---cut---
+import { webhooks } from '@polar-sh/sdk/2026-10';
+import { fromPolarEvent } from 'auditeur/integrations/polar';
+import { OrderPaid } from './audit';
+
+// Your own lookup: which workspace this Polar customer is.
+declare function tenantOfCustomer(customerId: string): Promise<string>;
+
+export async function POST(request: Request): Promise<Response> {
+  const headers = Object.fromEntries(request.headers);
+  let event: webhooks.WebhookPayload;
+
+  try {
+    event = await webhooks.validateEvent(
+      await request.text(),
+      headers,
+      process.env.POLAR_WEBHOOK_SECRET!,
+    );
+  } catch {
+    return new Response('Bad signature', { status: 403 });
+  }
+
+  if (event.type === 'order.paid') {
+    const tenantId = await tenantOfCustomer(event.data.customer_id);
+
+    await OrderPaid.log({ tenantId, ...fromPolarEvent(event, { id: headers['webhook-id'] }) });
+  }
+
+  return new Response(null, { status: 202 });
+}
+```
+
+Pass the `webhook-id` header as `id`. It is Polar's id for the event, and it stays the same on every retry. The next
+two parts explain why that matters.
+
+Answer with a 2xx status only after `log()` returns. If the write fails, the route throws, Polar sees an error, and it
+sends the event again later.
+
+## What it returns
+
+```ts twoslash title="polar-input.ts"
+import { webhooks } from '@polar-sh/sdk/2026-10';
+import { fromPolarEvent } from 'auditeur/integrations/polar';
+
+declare const event: webhooks.WebhookOrderPaidPayload; // a verified event
+declare const headers: Record<string, string>;
+// ---cut---
+const input = fromPolarEvent(event, { id: headers['webhook-id'] });
+//    ^?
+```
+
+For an `order.paid` event, it looks like this:
+
+```json title="input"
+{
+  "actor": { "type": "system", "name": "polar" },
+  "target": { "id": "9a1e7c52-4b0d-4f6e-8a3b-2c5d7e9f1a04" },
+  "occurredAt": "2026-12-09T14:03:21.512Z",
+  "idempotencyKey": "polar:msg_2qT8vB3kYw1sXcL9pN4hR7mZ0aE",
+  "metadata": { "eventType": "order.paid" }
+}
+```
+
+| Field            | Value                                                                                                             |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `actor`          | `{ type: 'system', name: 'polar' }`. A webhook says what happened, not which person clicked in Polar's dashboard. |
+| `target`         | `{ id: event.data.id }`: the order, subscription or other object.                                                 |
+| `occurredAt`     | Polar's `timestamp`, as an RFC 3339 UTC time with milliseconds.                                                   |
+| `idempotencyKey` | `polar:` and the event id (see below).                                                                            |
+| `metadata`       | `{ eventType }`: Polar's `type`, such as `order.paid`.                                                            |
+
+The helper reads only `type`, `timestamp`, `event_id` and `data.id`. It needs nothing from `@polar-sh/sdk` at run
+time. It does not return `tenantId` (only your app knows which workspace a customer is) or `source` (that is part of
+the event, not of each entry).
+
+## Retried webhooks are written once
+
+Polar retries an event until your route answers with a 2xx status, and it can send some events more than once. An
+[idempotency key](/docs/postgres/write-path/#idempotency) is a name you give an entry so that writing it twice has no effect: when `log()` gets a key already
+used in the same [tenant](/docs/getting-started/how-it-works/#tenant), it writes nothing and returns the entry that is already there. It does not throw.
+
+The key must be the same on every delivery of one event. The helper picks it in this order:
+
+1. `polar:` and the `id` you pass, which should be the `webhook-id` header.
+2. `polar:` and the body's `event_id`. Polar sends it from API version 2027-01. The 2026-10 payloads have no
+   `event_id`.
+3. Otherwise, `polar:`, the type, `data.id` and `timestamp`, joined with `:`. Polar stores each event and sends the
+   same body on every retry, so these stay the same. But Polar documents only the header as the event's id, so pass
+   the header when your route can read it.
+
+:::warning[Pick one way and keep it]
+A route that passes the header for some deliveries and nothing for others gives the same event two different keys,
+and the log gets it twice. Decide once per webhook route.
+:::
+
+## With the better-auth plugin
+
+`@polar-sh/better-auth` has a `webhooks()` plugin that checks the signature for you and calls a handler per event
+type, such as `onOrderPaid`. Its handlers get the event, but not the request headers. So call the helper without
+`id`, and the key falls back to rule 3 above (or rule 2 on API 2027-01 and later):
+
+```ts twoslash title="polar-handlers.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const OrderPaid = defineEvent('billing.order_paid', {
+  source: 'external',
+  standalone: true,
+  target: 'order',
+  metadata: z.object({ eventType: z.string() }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [OrderPaid],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: handlers.ts
+import { webhooks } from '@polar-sh/sdk/2026-10';
+import { fromPolarEvent } from 'auditeur/integrations/polar';
+import { OrderPaid } from './audit';
+
+declare function tenantOfCustomer(customerId: string): Promise<string>;
+// ---cut---
+// Pass it as `onOrderPaid` to webhooks({ secret, onOrderPaid }) from @polar-sh/better-auth.
+export async function onOrderPaid(event: webhooks.WebhookOrderPaidPayload) {
+  const tenantId = await tenantOfCustomer(event.data.customer_id);
+
+  await OrderPaid.log({ tenantId, ...fromPolarEvent(event) });
+}
+```
+
+The `auditeur()` plugin for better-auth (see [better-auth](/docs/integrations/better-auth/)) does not log Polar's
+events. Payments, refunds and subscription changes reach your app as webhooks, so log them with this helper.
+
+## Adding fields from the object
+
+The helper copies nothing else from `data`, on purpose. Polar objects hold names, emails, billing addresses,
+cancellation comments and license keys, and an audit entry is kept for years. If you need a field, such as the amount,
+add it to the metadata schema and pass it yourself:
+
+```ts twoslash title="routes/polar-webhook.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const OrderPaid = defineEvent('billing.order_paid', {
+  source: 'external',
+  standalone: true,
+  target: 'order',
+  metadata: z.object({ eventType: z.string(), totalAmount: z.number(), currency: z.string() }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [OrderPaid],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: route.ts
+import { webhooks } from '@polar-sh/sdk/2026-10';
+import { fromPolarEvent } from 'auditeur/integrations/polar';
+import { OrderPaid } from './audit';
+
+declare const event: webhooks.WebhookOrderPaidPayload;
+declare const headers: Record<string, string>;
+declare const tenantId: string;
+// ---cut---
+// In audit.ts, the schema gains: totalAmount: z.number(), currency: z.string()
+const input = fromPolarEvent(event, { id: headers['webhook-id'] });
+
+await OrderPaid.log({
+  tenantId,
+  ...input,
+  metadata: { ...input.metadata, totalAmount: event.data.total_amount, currency: event.data.currency },
+});
+```
+
+If a field is personal data, such as the billing name, mark it in the event's `privacy` with `pii()` or
+`sensitive()`, so it is stored encrypted and can be erased later. See
+[Personal data markers](/docs/getting-started/how-it-works/#personal-data-markers).
+
+## Which events to log
+
+Log the events that change what someone pays or what they can use. Those are the ones an auditor or a customer asks
+about.
+
+| Worth logging | Events                                                                                                            |
+| ------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Subscriptions | `subscription.created`, `active`, `canceled`, `uncanceled`, `revoked`, `paused`, `resumed`, `updated`, `past_due` |
+| Money         | `order.paid`, `order.refunded`, `refund.created`, `refund.updated`, `dispute.created`, `dispute.updated`          |
+| Access        | `benefit_grant.created`, `benefit_grant.revoked` (such as a license key or repository access)                     |
+| Customers     | `customer.created`, `customer.updated`, `customer.deleted`                                                        |
+| Seats         | `customer_seat.assigned`, `claimed`, `revoked`                                                                    |
+
+Usually noise: `checkout.*`, `subscription.cycled`, `subscription.migrated`, `order.created`, `order.updated`,
+`customer.state_changed`, `benefit_grant.cycled` and `benefit_grant.updated`.
+
+## Limits
+
+- **The object needs an id.** An event whose `data` has no `id` cannot have a target: the helper throws
+  `AuditValidationError`. So does an event with no `type`, or a `timestamp` it cannot read as a time.
+- **Sandbox events are not marked.** Polar's events have no live/test flag. Its sandbox is a separate environment
+  with its own webhook secret. Log sandbox events to another tenant, or not at all.
+- **The actor is always Polar.** A webhook says what happened, not who did it in Polar's dashboard.

@@ -1,0 +1,46 @@
+---
+title: 'Reading the log'
+description: 'Ask the audit log questions with filters, control who sees personal data, describe entries in 12 languages and show them in a browser.'
+icon: ph-magnifying-glass
+---
+
+import Figure from '$components/docs/figure.astro';
+import LiveAuditLog from '$components/docs/live/live-audit-log.svelte';
+
+Writing entries is half of an audit log. The other half is reading them: an admin checking who removed a member,
+an auditor asking for every privilege change last quarter, a support person looking into a refused login. This
+section shows how to ask those questions, who gets to see what, and how to show the answers to people.
+
+## The idea
+
+Every read has a reader: the person or program asking, taken from the
+[context](/docs/getting-started/how-it-works/#context). Before anything is read, your [`authorize` function](/docs/reading/querying/#who-may-read-what) looks
+at the reader and decides three things: may they read at all, may they see personal data, and may they see values
+marked `sensitive()`. The same entry then comes back in a different form for each reader:
+
+<Figure plain caption="Acme's log, running on a real Auditeur in your browser. Read it as Ada, an admin, and names and emails are decrypted. Read it as Jon, an editor, and personal data comes back hidden. Read it as Sam, a member, and the read is refused before anything is read.">
+  <LiveAuditLog readers client:only="svelte" />
+</Figure>
+
+Three rules follow from this, and the pages come back to them:
+
+- **What is hidden is never decrypted.** A masked value is not decrypted and then hidden; it is never decrypted
+  for that read. It comes back as `{ "$redacted": "pii" }`, never as `null`, so "hidden", "erased" and "empty"
+  stay different.
+- **The log records its own readers.** Each query and export [writes](/docs/reading/querying/#every-read-is-logged) an `audit_log.*` entry, as the reader, in the
+  same log. An auditor can ask who looked at personal data, and when.
+- **Sentences are made when read.** A description like "Ada Moreau changed the role of Lin Park to admin" is built
+  for each read, in the reader's language, from what that reader may see. It is never stored, so
+  [erasure](/docs/getting-started/how-it-works/#erasure-crypto-shredding) reaches it too.
+
+## The pages
+
+1. [Querying the log](/docs/reading/querying/): the filter language (`action:member.* outcome:denied
+created:2026-03`), paging, typed queries for one event, the `authorize` hook, and how reads are logged.
+2. [Descriptions, versions and exports](/docs/reading/describing/): labels and sentences in 12 languages with the
+   `d` tag, changing an event's shape with versions and `upcast`, and CSV or NDJSON exports.
+3. [Reading from a browser](/docs/reading/browser/): what runs on your server, what the browser receives, and
+   how to check filters on both sides.
+
+For a ready-made audit log page, see [the SvelteKit audit page](/docs/ui/sveltekit/). To prove to someone that
+entries were not changed, you need a bundle, not an export: see [verifying the log](/docs/integrity/verify/).

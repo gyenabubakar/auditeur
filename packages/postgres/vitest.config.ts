@@ -14,6 +14,10 @@ export default defineConfig({
       { find: /^auditeur$/, replacement: core('index.ts') },
       { find: /^auditeur\/adapter-tests$/, replacement: core('adapter-tests/index.ts') },
       { find: /^auditeur\/testing$/, replacement: core('testing/index.ts') },
+      {
+        find: /^auditeur\/integrations\/better-auth$/,
+        replacement: core('integrations/better-auth/index.ts'),
+      },
     ],
   },
   test: {

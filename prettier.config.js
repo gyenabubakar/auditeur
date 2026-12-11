@@ -27,6 +27,14 @@ const config = {
     '<TYPES>^[.]',
     '',
   ],
+  overrides: [
+    {
+      // The docs' code blocks are checked by twoslash: `// @filename:` splits a block into files and `// ^?` points
+      // at a column, so formatting or sorting the code inside them breaks them.
+      files: ['*.md', '*.mdx'],
+      options: { embeddedLanguageFormatting: 'off' },
+    },
+  ],
 };
 
 export default config;

@@ -1,3 +1,4 @@
+import { FILTER_ERROR_TEXTS } from 'auditeur/filter';
 import type { AuditTranslation } from './translation-types.js';
 
 export const fr: AuditTranslation = {
@@ -122,25 +123,5 @@ export const fr: AuditTranslation = {
       otlp: { label: 'OpenTelemetry (OTLP)', fields: { url: 'Point de terminaison des logs' } },
     },
   },
-  filterErrors: {
-    notAFilter: (token) =>
-      `« ${token} » n’est pas un filtre. Il n’y a pas de recherche en texte libre : utilisez key:value, par exemple actor:ada@example.com`,
-    unknownKey: (key) => `Il n’existe pas de filtre « ${key}: »`,
-    noValue: (key) => `${key}: attend une valeur`,
-    controlCharacters: (key) =>
-      `${key}: les valeurs ne peuvent pas contenir de caractères de contrôle`,
-    badValue: {
-      sealed: (value) => `sealed: vaut true ou false, pas « ${value} »`,
-      actor_type: (value) =>
-        `actor_type: vaut user, api_key, system, agent, impersonation ou anonymous, pas « ${value} »`,
-      outcome: (value) => `outcome: vaut allowed ou denied, pas « ${value} »`,
-      country: (value) => `country: s’écrit avec deux majuscules, comme GH, pas « ${value} »`,
-      action: (value) =>
-        `action: est une action comme member.role_updated, ou une catégorie comme member.*, pas « ${value} »`,
-      created: (value) =>
-        `created: accepte 2026, 2026-03, 2026-03-12, une heure, une plage comme a..b, ou >=a, pas « ${value} »`,
-    },
-    emptyRange: () => 'created: la plage se termine avant de commencer',
-    unclosedQuote: 'Une valeur entre guillemets n’est pas fermée',
-  },
+  filterErrors: FILTER_ERROR_TEXTS.fr,
 };

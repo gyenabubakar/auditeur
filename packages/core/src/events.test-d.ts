@@ -13,7 +13,7 @@ import { diff } from './diff.ts';
 import { defineEvent, pii, secret } from './events/index.ts';
 import { memoryAdapter } from './memory/adapter.ts';
 import type { MemoryTx } from './memory/tx.ts';
-import type { AuditEntry } from './types.ts';
+import type { ActorView, AuditEntry, OriginView, Redacted, TargetView, UserView } from './types.ts';
 
 declare const tx: MemoryTx;
 
@@ -26,6 +26,16 @@ const base = {
 
 // The happy path, and its result.
 expectTypeOf(MemberRoleUpdated.log(base)).toEqualTypeOf<Promise<AuditEntry>>();
+
+// A repeated idempotency key returns the stored entry, where erased values read as `Redacted`.
+declare const entry: AuditEntry;
+expectTypeOf(entry.affectedUser).toEqualTypeOf<UserView | null>();
+expectTypeOf<UserView['email']>().toEqualTypeOf<string | null | Redacted>();
+expectTypeOf<TargetView['name']>().toEqualTypeOf<string | null | Redacted>();
+expectTypeOf(entry.origin).toEqualTypeOf<OriginView | null>();
+expectTypeOf(entry.actor).toEqualTypeOf<ActorView>();
+// @ts-expect-error an erased email is not a string
+void entry.affectedUser?.email?.toLowerCase();
 
 // A typo in a changes field.
 // @ts-expect-error `rol` is not a field of the changes schema

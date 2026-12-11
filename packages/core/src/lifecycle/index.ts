@@ -26,6 +26,7 @@ export type {
   RetentionReport,
   SubjectExportOptions,
   TierPurge,
+  UnknownTier,
 } from './lifecycle.ts';
 export { checkRetention } from './retention.ts';
 export { rewrapKeys } from './rewrap.ts';

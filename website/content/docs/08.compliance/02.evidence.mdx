@@ -1,0 +1,336 @@
+---
+title: 'Exporting audit evidence'
+description: 'Answer the questions of one compliance control over a period, and export a folder for the auditor: a README, CSV files and a verifiable bundle.'
+---
+
+Evidence is the answer to an auditor's question about one control, over one period: "show me every privilege change
+in March". This page shows how to get that answer as data with `evidence()`, and as a folder of files for the auditor
+with `evidenceExport()` or the `auditeur evidence` command.
+
+## Setup
+
+The examples on this page use this instance, with the `soc2` pack turned on. See
+[Compliance packs](/docs/compliance/packs/) for what the `packs` option checks.
+
+```ts twoslash title="audit.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defaultAlerts } from 'auditeur';
+import { webhook } from 'auditeur/destinations';
+import * as apiKeyEvents from 'auditeur/events/api-keys';
+import * as authEvents from 'auditeur/events/auth';
+import * as dataEvents from 'auditeur/events/data';
+import * as impersonationEvents from 'auditeur/events/impersonation';
+import * as incidentEvents from 'auditeur/events/incident';
+import * as memberEvents from 'auditeur/events/members';
+import * as workspaceEvents from 'auditeur/events/workspace';
+import { soc2 } from 'auditeur/packs/soc2';
+import { drizzle } from 'drizzle-orm/postgres';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [
+    ...Object.values(authEvents),
+    ...Object.values(memberEvents),
+    ...Object.values(apiKeyEvents),
+    ...Object.values(impersonationEvents),
+    ...Object.values(workspaceEvents),
+    ...Object.values(dataEvents),
+    ...Object.values(incidentEvents),
+  ],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  alerts: defaultAlerts({
+    destination: webhook({
+      url: 'https://ops.acme.dev/audit-alerts',
+      secret: process.env.ALERTS_WEBHOOK_SECRET!,
+    }),
+  }),
+  packs: [soc2],
+});
+```
+
+## Answer a control's questions
+
+`evidence()` takes a pack id, a control id and a period. It runs each of the control's questions over the period and
+returns the answers.
+
+```ts twoslash title="evidence.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defaultAlerts } from 'auditeur';
+import { webhook } from 'auditeur/destinations';
+import * as apiKeyEvents from 'auditeur/events/api-keys';
+import * as authEvents from 'auditeur/events/auth';
+import * as dataEvents from 'auditeur/events/data';
+import * as impersonationEvents from 'auditeur/events/impersonation';
+import * as incidentEvents from 'auditeur/events/incident';
+import * as memberEvents from 'auditeur/events/members';
+import * as workspaceEvents from 'auditeur/events/workspace';
+import { soc2 } from 'auditeur/packs/soc2';
+import { drizzle } from 'drizzle-orm/postgres';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [
+    ...Object.values(authEvents),
+    ...Object.values(memberEvents),
+    ...Object.values(apiKeyEvents),
+    ...Object.values(impersonationEvents),
+    ...Object.values(workspaceEvents),
+    ...Object.values(dataEvents),
+    ...Object.values(incidentEvents),
+  ],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  alerts: defaultAlerts({
+    destination: webhook({
+      url: 'https://ops.acme.dev/audit-alerts',
+      secret: process.env.ALERTS_WEBHOOK_SECRET!,
+    }),
+  }),
+  packs: [soc2],
+});
+// ---cut---
+const evidence = await audit.context.run(
+  { tenantId: 'tenant_acme', actor: { type: 'system', name: 'sam (security)' } },
+  () => audit.evidence({ pack: 'soc2', control: 'CC6.3', period: '2026-03', sample: 1 }),
+);
+
+const answer = evidence.results[0]!;
+//    ^?
+```
+
+`audit.context.run()` says who is asking. Evidence is a read like any other: it goes through your [`authorize`
+function](/docs/reading/querying/#who-may-read-what) with the operation `evidence`, and that function decides whether this reader may see personal data in clear
+or masked. `tenantId` defaults to the [context](/docs/getting-started/how-it-works/#context)'s [tenant](/docs/getting-started/how-it-works/#tenant).
+
+Here is the answer for Acme in March 2026, shortened. One role change went through and one was refused:
+
+```json
+{
+  "pack": { "id": "soc2", "name": "SOC 2 (Trust Services Criteria)", "version": "1.0.0", "note": "The criteria are paraphrased, not quoted: …" },
+  "control": {
+    "id": "CC6.3",
+    "title": "Least privilege, and every change to it",
+    "asks": "Access is given, changed and removed based on roles and least privilege, and each change is authorized.",
+    "events": ["member.role_updated", "api_key.scopes_updated", "workspace.owner_transferred"],
+    "limits": ["The log shows each change and who made it; whether a role was right for the person is a judgement it cannot make.", "…"]
+  },
+  "tenantId": "tenant_acme",
+  "period": { "text": "2026-03", "from": "2026-03-01T00:00:00.000Z", "to": "2026-04-01T00:00:00.000Z" },
+  "results": [
+    {
+      "question": "Every privilege change in the period",
+      "filter": "action:member.role_updated action:api_key.scopes_updated action:workspace.owner_transferred outcome:allowed created:2026-03-01T00:00:00.000Z..2026-03-31T23:59:59.999Z",
+      "count": 1,
+      "entries": [{ "action": "member.role_updated", "outcome": "allowed", "occurredAt": "2026-03-04T10:12:00.000Z", "…": "…" }]
+    },
+    {
+      "question": "Privilege changes that were refused",
+      "filter": "action:member.role_updated action:api_key.scopes_updated outcome:denied created:2026-03-01T00:00:00.000Z..2026-03-31T23:59:59.999Z",
+      "count": 1,
+      "entries": [{ "action": "member.role_updated", "outcome": "denied", "denialReason": "only owners can make owners", "…": "…" }]
+    }
+  ],
+  "generatedAt": "2026-04-02T08:00:00.000Z",
+  "generatedBy": "system sam (security)",
+  "checkpoint": { "tenantId": "tenant_acme", "sequence": 4821, "headHash": "9f3c51e0b27d…", "createdAt": "2026-04-02T07:55:00.000Z", "keyId": "sig_2026_01", "signature": "…" },
+  "loggingStartedAt": "2026-02-20T09:00:00.000Z",
+  "startsBeforeLogging": false
+}
+```
+
+What each part means:
+
+- `count` is every matching entry in the period. `entries` holds only the newest ones: `sample` of them, 100 by
+  default, from 0 to 1000. Pass `sample: 0` when you only need the counts.
+- `filter` is the exact filter that ran, in the [query syntax](/docs/reading/querying/), with the period added as
+  `created:`. Anyone can run it again and get the same count.
+- `checkpoint` is the newest signed [checkpoint](/docs/getting-started/how-it-works/#checkpoint) of the tenant:
+  proof of what the chain held when it was signed. It is `null` when nothing is signed yet.
+- `locale` (an option, `en` by default) picks the language of the questions and of each entry's description. The
+  built-in packs have their questions in the same twelve languages as the catalog.
+
+`period` is one closed range, written as in a `created:` filter: a month (`2026-03`), a year (`2026`), or two dates
+(`2026-01-01..2026-04-01`, end not included). Anything else, such as an open range, is refused.
+
+## Nothing is backfilled
+
+`loggingStartedAt` is when Auditeur's tables were made. Nothing older can be in the log. If the period starts before
+that, `startsBeforeLogging` is `true`, and the counts cover only the part of the period after logging started.
+
+Tell the auditor. A low count in that case does not mean "little happened"; it means "the log was not there yet". The
+README of the export says it in bold, so the auditor sees it too.
+
+## A folder for the auditor
+
+`evidenceExport()` gives the same answers as files. It yields each file with its path and its text in chunks, so a
+large CSV is never held in memory. Write them wherever you like:
+
+```ts twoslash title="export-evidence.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defaultAlerts } from 'auditeur';
+import { webhook } from 'auditeur/destinations';
+import * as apiKeyEvents from 'auditeur/events/api-keys';
+import * as authEvents from 'auditeur/events/auth';
+import * as dataEvents from 'auditeur/events/data';
+import * as impersonationEvents from 'auditeur/events/impersonation';
+import * as incidentEvents from 'auditeur/events/incident';
+import * as memberEvents from 'auditeur/events/members';
+import * as workspaceEvents from 'auditeur/events/workspace';
+import { soc2 } from 'auditeur/packs/soc2';
+import { drizzle } from 'drizzle-orm/postgres';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [
+    ...Object.values(authEvents),
+    ...Object.values(memberEvents),
+    ...Object.values(apiKeyEvents),
+    ...Object.values(impersonationEvents),
+    ...Object.values(workspaceEvents),
+    ...Object.values(dataEvents),
+    ...Object.values(incidentEvents),
+  ],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  alerts: defaultAlerts({
+    destination: webhook({
+      url: 'https://ops.acme.dev/audit-alerts',
+      secret: process.env.ALERTS_WEBHOOK_SECRET!,
+    }),
+  }),
+  packs: [soc2],
+});
+// ---cut---
+import { mkdir, writeFile } from 'node:fs/promises';
+
+const folder = 'evidence/CC6.3';
+
+await mkdir(folder, { recursive: true });
+
+await audit.context.run(
+  { tenantId: 'tenant_acme', actor: { type: 'system', name: 'sam (security)' } },
+  async () => {
+    for await (const file of audit.evidenceExport({ pack: 'soc2', control: 'CC6.3', period: '2026-03' })) {
+      await writeFile(`${folder}/${file.path}`, file.content);
+    }
+  },
+);
+```
+
+The folder for CC6.3 in March holds four files:
+
+```text
+evidence/CC6.3/
+├── README.md
+├── 01-every-privilege-change-in-the-period.csv
+├── 02-privilege-changes-that-were-refused.csv
+└── bundle.ndjson
+```
+
+### README.md
+
+The first file the auditor opens. It says which control this is, what it asks, the answer to each question with its
+count and filter, and where the log stops. This is the README for the example above:
+
+```md
+# SOC 2 (Trust Services Criteria) CC6.3: Least privilege, and every change to it
+
+Pack soc2 1.0.0. The criteria are paraphrased, not quoted: the AICPA owns their text. This pack lists evidence an audit log can give; it does not make a system compliant, and it is not legal advice.
+This is evidence from an audit log. It is not a certification and not legal advice.
+
+- Tenant: tenant_acme
+- Period: 2026-03 (2026-03-01T00:00:00.000Z to 2026-04-01T00:00:00.000Z, end not included)
+- Generated at 2026-04-02T08:00:00.000Z by system sam (security)
+- Logging started at: 2026-02-20T09:00:00.000Z
+
+## What the control asks
+
+Access is given, changed and removed based on roles and least privilege, and each change is authorized.
+
+## Answers
+
+1. Every privilege change in the period: **1** entries
+   Filter: `action:member.role_updated action:api_key.scopes_updated action:workspace.owner_transferred outcome:allowed created:2026-03-01T00:00:00.000Z..2026-03-31T23:59:59.999Z`
+2. Privilege changes that were refused: **1** entries
+   Filter: `action:member.role_updated action:api_key.scopes_updated outcome:denied created:2026-03-01T00:00:00.000Z..2026-03-31T23:59:59.999Z`
+
+## Where the log stops
+
+- The log shows each change and who made it; whether a role was right for the person is a judgement it cannot make.
+- It shows only what the app logs: a change made by a path that writes no entry (a script, a database console) is not in it. Run `coverage()` to find events that are never written.
+
+## Checking the entries
+
+`bundle.ndjson` holds the sealed entries from the first to the last one of the period, up to the next signed checkpoint, so it may hold a few entries from outside the period. Check it with `npx auditeur verify --bundle bundle.ndjson --keys keys.json`, using the public keys the organisation publishes.
+
+Newest signed checkpoint: sequence 4821, made 2026-04-02T07:55:00.000Z, key sig_2026_01.
+```
+
+### One CSV per question
+
+Each question gets a CSV with **every** matching entry, not a sample, in the same format as [`export()`](/docs/reading/describing/#exports). The file
+starts with comment lines that say which filter ran, when, and by whom:
+
+```text
+# filter: action:member.role_updated action:api_key.scopes_updated action:workspace.owner_transferred outcome:allowed created:2026-03-01T00:00:00.000Z..2026-03-31T23:59:59.999Z
+# exported at: 2026-04-02T08:00:00.000Z
+# exported by: system sam (security)
+id,occurred_at,recorded_at,action,label,outcome,actor_type,actor_id,actor,target_type,target_id,target,affected_user_id,affected_user,changed_fields,denial_reason,request_id,country,sequence,description
+01M9G1YQDEW1NDAFHY3P2SHEV0,2026-03-04T10:12:00.000Z,2026-03-04T10:12:00.000Z,member.role_updated,Role changed,allowed,user,usr_ada,Ada Moreau,member,mem_lin,Lin Park,usr_lin,Lin Park,role,,,,4790,Ada Moreau changed the role of Lin Park to admin
+```
+
+The file name is the question's number, then its English words in lower case with dashes, cut to 60 characters.
+
+### bundle.ndjson
+
+The bundle lets the auditor check, without access to your database, that the entries were not changed after they
+were written. It holds the [sealed](/docs/getting-started/how-it-works/#sealing-and-the-sealer) entries from the first
+to the last one of the period, and continues up to the next signed checkpoint. So it can hold a few entries from just
+after the period: the checkpoint's signature covers them too.
+
+Entries that are not sealed yet are not in it, and when no entry of the period is sealed there is no bundle at all.
+The README then says so. See [what a bundle proves](/docs/integrity/verify/#what-a-bundle-proves-and-what-it-does-not) for what the check proves.
+
+## From the command line
+
+The `auditeur evidence` command does the same with the instance your app already builds. `--config` names a module
+that exports it, as `default` or as `audit` (`.js` or `.mjs`, or `.ts` where your Node version runs TypeScript):
+
+```bash
+npx auditeur evidence --config ./audit.js --tenant tenant_acme --pack soc2 --control CC6.3 \
+  --period 2026-03 --by "sam (security)" --out ./evidence/CC6.3
+```
+
+| Flag                                          | What it does                                                                                            |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `--tenant`, `--pack`, `--control`, `--period` | Required. The same as the options of `evidence()`.                                                      |
+| `--by`                                        | Required. Who asks. It becomes the actor of the read and of the entry it writes.                        |
+| `--out`                                       | Writes the folder there. Without it, the command prints the answers as JSON, counts only (`sample: 0`). |
+
+## Every request is checked and logged
+
+Each call to `evidence()` or `evidenceExport()` writes an `audit_log.evidence_generated` entry. Its metadata holds the
+pack and its version, the control, the period, the counts, and for an export whether it finished:
+
+```json
+{
+  "action": "audit_log.evidence_generated",
+  "actor": { "type": "system", "name": "sam (security)" },
+  "metadata": {
+    "pack": "soc2",
+    "packVersion": "1.0.0",
+    "control": "CC6.3",
+    "period": "2026-03",
+    "counts": [1, 1],
+    "exported": true,
+    "complete": true
+  }
+}
+```
+
+`complete` is `false` when an export stopped early, for example because writing a file failed. The entry is written
+anyway, so a half-finished export still leaves a trace.

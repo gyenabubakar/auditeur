@@ -18,6 +18,8 @@ export interface DeliveryState {
   headOf(tenantId: string): number;
   /** Inserts the entry in a transaction of its own. */
   record(recorded: Recorded): Promise<StoredEntry>;
+  /** Puts the entry in the outbox. */
+  outbox(recorded: Recorded): Promise<void>;
 }
 
 type Delivery = Pick<
@@ -245,7 +247,9 @@ export function memoryDelivery(state: DeliveryState): Delivery {
 
       if (!windows.has(id)) return;
 
-      if (request.recorded !== null) await state.record(request.recorded);
+      if (request.recorded !== null) {
+        await (request.outbox ? state.outbox(request.recorded) : state.record(request.recorded));
+      }
 
       windows.delete(id);
     },

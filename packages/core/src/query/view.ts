@@ -1,35 +1,5 @@
 import type { Json, JsonObject } from '~/canonicalize.ts';
-import type { Redacted } from '~/decode.ts';
-import type { ApiKeySnapshot, AuditEntry, Changes } from '~/types.ts';
-
-/** A value the reader may not see: masked for them, or erased. */
-export type Hidden<T> = T | Redacted;
-
-export interface UserView {
-  id: string;
-  email: Hidden<string | null>;
-  name: Hidden<string | null>;
-}
-
-export type ActorView =
-  | { type: 'user'; user: UserView }
-  | { type: 'api_key'; key: ApiKeySnapshot; issuedBy: UserView }
-  | { type: 'system'; name: string }
-  | { type: 'agent'; name: string; onBehalfOf: UserView | null }
-  | { type: 'impersonation'; operator: UserView; subject: UserView }
-  | { type: 'anonymous' };
-
-export interface TargetView {
-  type: string;
-  id: string;
-  name: Hidden<string | null>;
-}
-
-export interface OriginView {
-  ip: Hidden<string | null>;
-  userAgent: Hidden<string | null>;
-  country: string | null;
-}
+import type { ActorView, AuditEntry, Changes, Redacted, TargetView, UserView } from '~/types.ts';
 
 /** An event's changes, typed by its schema. */
 export interface ChangesView<T> {
@@ -57,12 +27,8 @@ export type Description = DescriptionPart[];
  */
 export interface AuditEntryView<C = Changes | null, M = JsonObject> extends Omit<
   AuditEntry,
-  'actor' | 'target' | 'affectedUser' | 'origin' | 'changes' | 'metadata'
+  'changes' | 'metadata'
 > {
-  actor: ActorView;
-  target: TargetView | null;
-  affectedUser: UserView | null;
-  origin: OriginView | null;
   changes: C;
   metadata: M;
   /** In the locale asked for (or its language), else English, else a plain sentence. */

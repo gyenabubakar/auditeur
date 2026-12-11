@@ -78,7 +78,8 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
   /** Committed entries waiting for the sealer. */
   const pending = new Set<string>();
   const checkpoints = new Map<string, Map<number, Checkpoint>>();
-  const receipts = new Set<string>();
+  /** Each receipt's `disagrees`. */
+  const receipts = new Map<string, boolean>();
   /** `tenant \0 email HMAC \0 subject`, as the Postgres subjects table holds them. */
   const directory = new Set<string>();
   const refs = new Map<string, readonly SubjectRef[]>();
@@ -335,6 +336,9 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
     tenants: () => [...heads.keys()],
     headOf: (tenantId) => heads.get(tenantId)?.sequence ?? 0,
     record: lifecycleRecord,
+    async outbox(recorded) {
+      await adapter.insertIntake!(null, [recorded.entry]);
+    },
   });
 
   async function lifecycleRecord(recorded: Recorded): Promise<StoredEntry> {
@@ -391,6 +395,15 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
       });
     },
 
+    async intakeHealth() {
+      const oldest = outbox.map((item) => item.recordedAt).sort()[0];
+
+      return {
+        pending: outbox.length,
+        oldestPendingMs: oldest === undefined ? null : clock().getTime() - Date.parse(oldest),
+      };
+    },
+
     async intake(query) {
       return outbox.slice(0, query.limit).map((item) => structuredClone(item));
     },
@@ -403,6 +416,23 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
 
         if (gone.has(entryKey(entry.tenantId, entry.id))) outbox.splice(index, 1);
       }
+    },
+
+    async forgetKeys(tenantId, gone) {
+      const entries = new Set(gone.entryIds);
+      const waiting = new Set(
+        outbox
+          .filter((item) => item.entry.tenantId === tenantId)
+          .flatMap((item) => item.entry.subjects.map((ref) => ref.subjectId)),
+      );
+      const people = new Set(gone.subjectIds.filter((subject) => !waiting.has(subject)));
+
+      keyStore?.deleteWhere(
+        tenantId,
+        (k) =>
+          (k.scope === 'entry' && entries.has(k.owner)) ||
+          (k.scope === 'subject' && people.has(k.owner)),
+      );
     },
 
     async insertForwarded(rows) {
@@ -639,7 +669,9 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
     },
 
     async insertAnchorReceipt(receipt) {
-      receipts.add(receiptKey(receipt.anchor, receipt.tenantId, receipt.sequence));
+      const key = receiptKey(receipt.anchor, receipt.tenantId, receipt.sequence);
+
+      if (!receipts.has(key)) receipts.set(key, receipt.disagrees);
     },
 
     async unanchored(anchor, listOptions) {
@@ -651,7 +683,12 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
     async anchorLag(anchor) {
       const behind = unanchoredOf(anchor);
 
-      return { behind: behind.length, oldestCreatedAt: behind[0]?.createdAt ?? null };
+      const mine = `${anchor}\u0000`;
+      let disagrees = 0;
+
+      for (const [key, differs] of receipts) if (differs && key.startsWith(mine)) disagrees += 1;
+
+      return { behind: behind.length, oldestCreatedAt: behind[0]?.createdAt ?? null, disagrees };
     },
 
     tamper: {

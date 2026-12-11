@@ -118,6 +118,7 @@ export async function insertAnchorReceipt(ctx: Ctx, receipt: AnchorReceipt): Pro
     receipt.tenantId,
     String(receipt.sequence),
     receipt.receipt,
+    String(receipt.disagrees),
   ]);
 }
 
@@ -130,7 +131,11 @@ export async function unanchored(ctx: Ctx, anchor: string, limit: number): Promi
 export async function anchorLag(ctx: Ctx, anchor: string): Promise<AnchorLag> {
   const [row] = await ctx.exec.query(INTEGRITY(ctx.n, 'anchor_lag'), [anchor]);
 
-  return { behind: Number(row?.behind ?? 0), oldestCreatedAt: row?.oldest ?? null };
+  return {
+    behind: Number(row?.behind ?? 0),
+    oldestCreatedAt: row?.oldest ?? null,
+    disagrees: Number(row?.disagrees ?? 0),
+  };
 }
 
 function toCheckpoint(row: Row): Checkpoint {

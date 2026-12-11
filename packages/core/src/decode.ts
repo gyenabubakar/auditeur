@@ -7,11 +7,6 @@ import type { DataKey, KeyStore, StoredEntry } from './adapter.ts';
 import type { Json } from './canonicalize.ts';
 import type { AuditEntry } from './types.ts';
 
-/** What a hidden value reads as: not shown to this reader, or its key was destroyed. */
-export interface Redacted {
-  $redacted: 'pii' | 'sensitive' | 'erased';
-}
-
 /** What a reader may see decrypted. Masked values read as `Redacted`. */
 export interface DecodePermission {
   /** `{ only }`: decrypts values under these keys only, as a subject export does. */
@@ -22,10 +17,7 @@ export interface DecodePermission {
 export interface DecodeOptions {
   /** With it, keys created in that transaction and not committed yet are found too. */
   tx?: unknown;
-  /**
-   * With it, masked and erased values read as `Redacted`. Without it, everything is decrypted
-   * and an erased value reads as `null` (spec section 4.1).
-   */
+  /** With it, masked values read as `Redacted`. Without it, everything is decrypted. */
   permission?: DecodePermission;
 }
 
@@ -43,7 +35,8 @@ function kindOf(kid: string): 'pii' | 'sensitive' {
 
 /**
  * Turns a stored row back into the entry readers see: encrypted values are decrypted, and a
- * value whose key was destroyed reads as `null` (spec section 4.1), or as `Redacted`.
+ * value whose key was destroyed reads as `{ $redacted: 'erased' }`, never as `null`, so
+ * "erased" stays apart from "empty".
  */
 export async function decodeEntry(
   stored: StoredEntry,
@@ -87,7 +80,7 @@ async function decodeValue(value: Json, keys: string[], state: DecodeState): Pro
 
     const key = await keyFor(value.$enc.kid, state);
 
-    if (key === null) return state.permission === undefined ? null : { $redacted: 'erased' };
+    if (key === null) return { $redacted: 'erased' };
 
     const context = { tenantId: state.tenantId, eventId: state.eventId, path: jsonPointer(keys) };
     let plain: Json;

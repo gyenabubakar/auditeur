@@ -139,6 +139,48 @@ const CASES: Record<string, Case> = {
     de: 'Zoë hat Single Sign-on über Okta aktiviert',
     fr: "Zoë a activé l'authentification unique via Okta",
   },
+  'auth.sso_updated': {
+    write: (tx) =>
+      auth.AuthSsoUpdated.log({
+        tx,
+        target: { id: 'sso_1', name: 'Okta' },
+        changes: diff(
+          { issuer: 'https://acme.okta.com', domains: ['acme.com'], domainVerified: true },
+          {
+            issuer: 'https://acme.okta.com',
+            domains: ['acme.com', 'acme.dev'],
+            domainVerified: false,
+          },
+        ),
+        metadata: { configChanged: false },
+      }),
+    en: 'Zoë changed single sign-on with Okta',
+    de: 'Zoë hat Single Sign-on über Okta geändert',
+    fr: "Zoë a modifié l'authentification unique via Okta",
+  },
+  'auth.sso_domain_verified': {
+    write: (tx) =>
+      auth.AuthSsoDomainVerified.log({
+        tx,
+        target: { id: 'sso_1', name: 'Okta' },
+        metadata: { domains: ['acme.com'] },
+      }),
+    en: 'Zoë verified the domain of Okta',
+    de: 'Zoë hat die Domain von Okta verifiziert',
+    fr: 'Zoë a vérifié le domaine de Okta',
+  },
+  'auth.passkey_renamed': {
+    write: (tx) =>
+      auth.AuthPasskeyRenamed.log({
+        tx,
+        affectedUser: ADA,
+        changes: diff({ name: "Ada's phone" }, { name: 'Work laptop' }),
+        metadata: { passkeyId: 'pk_1' },
+      }),
+    en: 'Zoë renamed a passkey of Ada',
+    de: 'Zoë hat einen Passkey von Ada umbenannt',
+    fr: "Zoë a renommé une clé d'accès de Ada",
+  },
   'member.invited': {
     write: (tx) =>
       members.MemberInvited.log({
@@ -222,11 +264,30 @@ const CASES: Record<string, Case> = {
     de: 'Zoë hat die Berechtigungen des API-Schlüssels CI geändert',
     fr: "Zoë a modifié les autorisations de la clé d'API CI",
   },
+  'api_key.updated': {
+    write: (tx) =>
+      apiKeys.ApiKeyUpdated.log({
+        tx,
+        target: KEY,
+        affectedUser: ADA,
+        changes: diff({ enabled: true }, { enabled: false }),
+      }),
+    en: 'Zoë changed the API key CI',
+    de: 'Zoë hat den API-Schlüssel CI geändert',
+    fr: "Zoë a modifié la clé d'API CI",
+  },
   'api_key.revoked': {
     write: (tx) => apiKeys.ApiKeyRevoked.log({ tx, target: KEY, metadata: {} }),
     en: 'Zoë revoked the API key CI',
     de: 'Zoë hat den API-Schlüssel CI widerrufen',
     fr: "Zoë a révoqué la clé d'API CI",
+  },
+  'api_key.expired': {
+    actor: { type: 'system', name: 'better-auth' },
+    write: (tx) => apiKeys.ApiKeyExpired.log({ tx, target: KEY, affectedUser: ADA }),
+    en: 'The API key CI expired and was removed',
+    de: 'Der API-Schlüssel CI ist abgelaufen und wurde entfernt',
+    fr: "La clé d'API CI a expiré et a été supprimée",
   },
   'api_key.used_denied': {
     actor: { type: 'api_key', key: KEY, issuedBy: ZOE },
@@ -344,6 +405,52 @@ const CASES: Record<string, Case> = {
     en: 'Zoë made new backup codes for Ada',
     de: 'Zoë hat neue Backup-Codes für Ada erstellt',
     fr: 'Zoë a généré de nouveaux codes de secours pour Ada',
+  },
+  'auth.sso_disabled': {
+    write: (tx) => auth.AuthSsoDisabled.log({ tx, target: { id: 'sso_1', name: 'Okta' } }),
+    en: 'Zoë turned off single sign-on with Okta',
+    de: 'Zoë hat Single Sign-on über Okta deaktiviert',
+    fr: "Zoë a désactivé l'authentification unique via Okta",
+  },
+  'auth.passkey_added': {
+    write: (tx) =>
+      auth.AuthPasskeyAdded.log({
+        tx,
+        affectedUser: ADA,
+        metadata: { passkeyId: 'pk_1', name: "Ada's phone" },
+      }),
+    en: 'Zoë added a passkey for Ada',
+    de: 'Zoë hat einen Passkey für Ada hinzugefügt',
+    fr: "Zoë a ajouté une clé d'accès pour Ada",
+  },
+  'auth.passkey_removed': {
+    write: (tx) =>
+      auth.AuthPasskeyRemoved.log({ tx, affectedUser: ADA, metadata: { passkeyId: 'pk_1' } }),
+    en: 'Zoë removed a passkey of Ada',
+    de: 'Zoë hat einen Passkey von Ada entfernt',
+    fr: "Zoë a supprimé une clé d'accès de Ada",
+  },
+  'auth.username_changed': {
+    write: (tx) =>
+      auth.AuthUsernameChanged.log({
+        tx,
+        affectedUser: ADA,
+        changes: diff({ username: 'ada' }, { username: 'ada_m' }),
+      }),
+    en: 'Zoë changed the username of Ada',
+    de: 'Zoë hat den Benutzernamen von Ada geändert',
+    fr: "Zoë a modifié le nom d'utilisateur de Ada",
+  },
+  'auth.phone_number_changed': {
+    write: (tx) =>
+      auth.AuthPhoneNumberChanged.log({
+        tx,
+        affectedUser: ADA,
+        changes: diff({ phoneNumber: '+15550100' }, { phoneNumber: '+15550199' }),
+      }),
+    en: 'Zoë changed the phone number of Ada',
+    de: 'Zoë hat die Telefonnummer von Ada geändert',
+    fr: 'Zoë a modifié le numéro de téléphone de Ada',
   },
   'member.invitation_rejected': {
     actor: { type: 'user', user: ADA },
@@ -492,6 +599,44 @@ const CASES: Record<string, Case> = {
   },
 };
 
+/** The smallest value a catalog schema accepts: optional fields left out. */
+function smallest(schema: unknown): unknown {
+  const s = schema as { type: string; entries?: Record<string, unknown>; options?: unknown[] };
+
+  switch (s.type) {
+    case 'object':
+      return Object.fromEntries(
+        Object.entries(s.entries!)
+          .filter(([, entry]) => (entry as { type: string }).type !== 'optional')
+          .map(([key, entry]) => [key, smallest(entry)]),
+      );
+
+    case 'string':
+      return 'x';
+
+    case 'number':
+      return 1;
+
+    case 'boolean':
+      return false;
+
+    case 'picklist':
+      return s.options![0];
+
+    case 'array':
+      return [];
+
+    case 'nullable':
+      return null;
+
+    case 'record':
+      return {};
+
+    default:
+      throw new Error(`No smallest value for ${s.type}`);
+  }
+}
+
 function setup() {
   const database = memoryAdapter();
   const batches: DeliveryBatch[] = [];
@@ -613,6 +758,50 @@ describe('the event catalog', () => {
     }
   });
 
+  it('never says "null" or "undefined" for a value left out, logged or denied', async () => {
+    const t = setup();
+
+    for (const event of CATALOG) {
+      const { options } = event;
+      const input = {
+        ...(options.target === undefined ? {} : { target: { id: 'thing_1' } }),
+        ...(options.affectedUser === 'required' ? { affectedUser: ADA } : {}),
+        ...(options.metadata === undefined ? {} : { metadata: smallest(options.metadata) }),
+      };
+
+      const after = options.changes === undefined ? undefined : smallest(options.changes);
+      const changes = after === undefined ? {} : { changes: { before: null, after } };
+
+      await t.as(ZOE_ACTOR, async () => {
+        await t.database.transaction((tx) => event.log({ tx, ...input, ...changes } as never));
+        await event.deny({ ...input, reason: 'not_allowed' } as never);
+      });
+    }
+
+    for (const locale of LOCALES) {
+      const page = await t.as(ZOE_ACTOR, () => t.audit.query({ locale, limit: 1000 }));
+
+      const actions = new Set(CATALOG.map((event) => event.action));
+      const entries = page.entries.filter((entry) => actions.has(entry.action));
+
+      expect(entries).toHaveLength(CATALOG.length * 2);
+
+      if (locale === 'en') {
+        const denied = entries.find(
+          (entry) => entry.action === 'member.role_updated' && entry.changes === null,
+        );
+
+        expect(toText(denied!.description)).toBe('Zoë — Role changed — member thing_1');
+      }
+
+      for (const entry of entries) {
+        expect(toText(entry.description), `${entry.action} in ${locale}`).not.toMatch(
+          /\bnull\b|\bundefined\b/,
+        );
+      }
+    }
+  });
+
   it('finds a language whatever the case, and from its language alone', async () => {
     const t = setup();
 
@@ -645,6 +834,17 @@ describe('the event catalog', () => {
       $redacted: 'sensitive',
     });
     expect(masked.get('auth.email_changed')!.changes!.after!.email).toEqual({ $redacted: 'pii' });
+    expect(masked.get('auth.passkey_added')!.metadata.name).toEqual({ $redacted: 'pii' });
+
+    expect(masked.get('auth.passkey_renamed')!.changes!.before!.name).toEqual({ $redacted: 'pii' });
+    expect(masked.get('auth.passkey_renamed')!.changes!.after!.name).toEqual({ $redacted: 'pii' });
+
+    expect(masked.get('auth.username_changed')!.changes!.before!.username).toEqual({
+      $redacted: 'pii',
+    });
+    expect(masked.get('auth.phone_number_changed')!.changes!.after!.phoneNumber).toEqual({
+      $redacted: 'pii',
+    });
     expect(masked.get('member.invitation_canceled')!.metadata.email).toEqual({
       $redacted: 'sensitive',
     });

@@ -1,3 +1,4 @@
+import { FILTER_ERROR_TEXTS } from 'auditeur/filter';
 import type { AuditTranslation } from './translation-types.js';
 
 export const zhCN: AuditTranslation = {
@@ -121,24 +122,5 @@ export const zhCN: AuditTranslation = {
       otlp: { label: 'OpenTelemetry (OTLP)', fields: { url: '日志端点' } },
     },
   },
-  filterErrors: {
-    notAFilter: (token) =>
-      `“${token}”不是筛选条件。不支持自由文本搜索，请使用 key:value，例如 actor:ada@example.com`,
-    unknownKey: (key) => `没有“${key}:”这个筛选条件`,
-    noValue: (key) => `${key}: 需要一个值`,
-    controlCharacters: (key) => `${key}: 的值不能包含控制字符`,
-    badValue: {
-      sealed: (value) => `sealed: 的值是 true 或 false，不是“${value}”`,
-      actor_type: (value) =>
-        `actor_type: 的值是 user、api_key、system、agent、impersonation 或 anonymous，不是“${value}”`,
-      outcome: (value) => `outcome: 的值是 allowed 或 denied，不是“${value}”`,
-      country: (value) => `country: 的值是两个大写字母，例如 GH，不是“${value}”`,
-      action: (value) =>
-        `action: 的值是 member.role_updated 这样的操作，或 member.* 这样的类别，不是“${value}”`,
-      created: (value) =>
-        `created: 可使用 2026、2026-03、2026-03-12、某个时间、a..b 这样的范围或 >=a，不能使用“${value}”`,
-    },
-    emptyRange: () => 'created: 范围的结束早于开始',
-    unclosedQuote: '带引号的值没有闭合',
-  },
+  filterErrors: FILTER_ERROR_TEXTS['zh-CN'],
 };

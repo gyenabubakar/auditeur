@@ -1,6 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FIXTURE_EVENTS, FIXTURE_TENANT, writeFixture } from '~/adapter-tests/fixture.ts';
 import { createInstance } from '~/auditeur.ts';
+import * as apiKeys from '~/catalog/api-keys.ts';
+import * as auth from '~/catalog/auth.ts';
+import * as data from '~/catalog/data.ts';
+import * as impersonation from '~/catalog/impersonation.ts';
+import * as incident from '~/catalog/incident.ts';
+import * as members from '~/catalog/members.ts';
+import * as roles from '~/catalog/roles.ts';
+import * as teams from '~/catalog/teams.ts';
+import * as users from '~/catalog/users.ts';
+import * as workspace from '~/catalog/workspace.ts';
 import { defaultAlerts } from '~/delivery/alerts.ts';
 import { AuditConfigError, AuditPermissionError, AuditValidationError } from '~/errors.ts';
 import { defineEvent } from '~/events/index.ts';
@@ -66,7 +76,7 @@ describe('the soc2 pack on the fixture', () => {
   // Counted by hand from the fixture rows, for 2026 and for March 2026.
   const YEAR: Record<string, number[]> = {
     'CC6.1': [3, 0],
-    'CC6.2': [0, 3],
+    'CC6.2': [0, 3, 0],
     'CC6.3': [3, 1],
     'CC6.4': [],
     'CC6.5': [],
@@ -79,7 +89,7 @@ describe('the soc2 pack on the fixture', () => {
   };
 
   const MARCH: Record<string, number[]> = {
-    'CC6.2': [0, 1],
+    'CC6.2': [0, 1, 0],
     'CC6.3': [0, 0],
     'CC6.6': [0, 3],
     'CC6.7': [2, 0],
@@ -246,6 +256,34 @@ describe('pack checks at startup', () => {
         true,
       ),
     ).toThrow(/auth\.login_succeeded.*auditeur\/events\/auth/s);
+  });
+
+  it('starts with every built-in pack when the whole catalog is registered', () => {
+    const events = [
+      apiKeys,
+      auth,
+      data,
+      impersonation,
+      incident,
+      members,
+      roles,
+      teams,
+      users,
+      workspace,
+    ].flatMap((module) => Object.values(module) as unknown as EventHandle[]);
+
+    expect(() =>
+      createInstance(
+        {
+          database: memoryAdapter(),
+          events,
+          keys: { kek: TEST_KEK },
+          alerts: ALERTS,
+          packs: PACKS,
+        },
+        true,
+      ),
+    ).not.toThrow();
   });
 
   it('refuses a bad filter, a created: filter, a missing alert and repeated ids', () => {

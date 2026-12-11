@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createInstance } from '~/auditeur.ts';
 import { defineEvent } from '~/events/index.ts';
 import type { KeyStore } from '~/adapter.ts';
@@ -321,8 +321,17 @@ export function describeDelivery<Tx>(
       const { audit } = await setup(h, keyStoreOf);
       const flood = { ...CONTEXT, origin: { ip: '198.51.100.7' } };
 
-      for (let attempt = 0; attempt < 50; attempt++) {
-        await audit.context.run(flood, () => LoginFailed.deny({ reason: 'bad password' }));
+      // The window comes from the JS clock. Frozen at a window start, a slow database cannot
+      // spread the 50 writes over more than one window.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(Math.floor(Date.now() / 1000) * 1000);
+
+      try {
+        for (let attempt = 0; attempt < 50; attempt++) {
+          await audit.context.run(flood, () => LoginFailed.deny({ reason: 'bad password' }));
+        }
+      } finally {
+        vi.useRealTimers();
       }
 
       // The open windows keep the key, an IP here, encrypted.
@@ -342,7 +351,14 @@ export function describeDelivery<Tx>(
         await h.adapter.closedCoalesceWindows({ before: await h.adapter.now(), limit: 100 }),
       ).not.toHaveLength(0);
 
-      await audit.deliver();
+      // A worker built without the event: each window keeps its own `after`, so the summary
+      // counts stay right.
+      const worker = createInstance(
+        { database: h.adapter, events: [], keys: await keyStoreOf(h.adapter) },
+        true,
+      );
+
+      await worker.deliver();
       await audit.seal();
 
       const stored = await h.adapter.scan(TENANT, { limit: 1000 });
@@ -351,14 +367,11 @@ export function describeDelivery<Tx>(
         audit.query({ filter: 'action:audit_log.coalesced' }),
       );
 
-      // A slow database can spread the 50 over more than one 1 s window: each writes its first
-      // 3 in full, and the summaries count the rest exactly.
       const metadata = summaries.entries.map((entry) => entry.metadata as Record<string, number>);
-      const heldBack = metadata.reduce((sum, summary) => sum + summary.heldBack!, 0);
 
-      expect(summaries.entries.length).toBeGreaterThan(0);
-      expect(logins.length).toBeLessThanOrEqual(3 * (summaries.entries.length + 1));
-      expect(logins.length + heldBack).toBe(50);
+      expect(logins).toHaveLength(3);
+      expect(metadata).toHaveLength(1);
+      expect(metadata[0]!.heldBack).toBe(47);
 
       for (const summary of metadata) {
         expect(summary).toMatchObject({ action: 'conformance.login_failed', written: 3 });

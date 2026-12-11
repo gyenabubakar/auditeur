@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@source '../../../shadcn-registries/svelte/src/lib/registry';
 @import 'tw-animate-css';
 @import 'shadcn-svelte/tailwind.css';
 @import '@fontsource-variable/geist';
@@ -325,6 +326,21 @@
   }
   & td {
     @apply border-b py-2 pr-4 align-top;
+  }
+}
+
+/* A docs illustration (src/components/docs/figure.astro). The art sets its own type and colour. */
+.prose .doc-figure {
+  @apply my-9 border bg-card;
+
+  & .doc-figure-art {
+    @apply overflow-x-auto px-5 py-7 text-[13px] leading-normal text-foreground sm:px-8;
+  }
+  & .doc-figure-art code {
+    @apply rounded-none border-0 bg-transparent p-0 text-inherit;
+  }
+  & figcaption {
+    @apply border-t px-5 py-3 text-[13.5px] leading-6 text-muted-foreground sm:px-8;
   }
 }
 

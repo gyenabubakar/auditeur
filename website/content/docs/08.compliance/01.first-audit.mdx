@@ -1,0 +1,172 @@
+---
+title: 'Preparing for your first SOC 2 or ISO 27001 audit'
+description: 'A step-by-step plan for a team with its first SOC 2 or ISO 27001 audit coming: what to set up months before, and what to do during the audit.'
+---
+
+import Figure from '$components/docs/figure.astro';
+import LoggingStart from '$components/docs/figures/compliance/logging-start.svelte';
+
+This page is a plan for a team whose first SOC 2 or ISO 27001 audit is a few months away. It covers what to set up
+now, so the log holds the evidence when the auditor asks, and what to do during the audit itself. Auditeur gives you
+evidence; it does not certify anyone. The auditor decides what is enough.
+
+## Start early: nothing is backfilled
+
+The log only holds what happened after you set it up. Auditeur cannot write entries for last year, because it was not
+there to see them. A SOC 2 Type II audit, for example, looks at how your controls worked over a period of several
+months. If logging starts in the middle of that period, the first months have no entries, and you have no evidence
+for them.
+
+<Figure caption="An audit period of March to August. Press a month to set up Auditeur in it: the part of the period before that turns red, and the evidence answer says startsBeforeLogging: true. Only a month before March leaves no gap.">
+  <LoggingStart client:visible />
+</Figure>
+
+So the first step is the most important one: put Auditeur in production before your audit period starts.
+
+## Months before
+
+### 1. Choose your packs and register their events
+
+A [compliance pack](/docs/compliance/packs/) lists, for each control of a framework, the events that are evidence for
+it. Pass the packs your audit uses in `packs`. Most teams start with `soc2` or `iso27001`.
+
+```ts twoslash title="audit.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defaultAlerts } from 'auditeur';
+import { webhook } from 'auditeur/destinations';
+import * as apiKeyEvents from 'auditeur/events/api-keys';
+import * as authEvents from 'auditeur/events/auth';
+import * as dataEvents from 'auditeur/events/data';
+import * as impersonationEvents from 'auditeur/events/impersonation';
+import * as incidentEvents from 'auditeur/events/incident';
+import * as memberEvents from 'auditeur/events/members';
+import * as workspaceEvents from 'auditeur/events/workspace';
+import { soc2 } from 'auditeur/packs/soc2';
+import { drizzle } from 'drizzle-orm/postgres';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  // The catalog modules the soc2 pack takes its events from.
+  events: [
+    ...Object.values(authEvents),
+    ...Object.values(memberEvents),
+    ...Object.values(apiKeyEvents),
+    ...Object.values(impersonationEvents),
+    ...Object.values(workspaceEvents),
+    ...Object.values(dataEvents),
+    ...Object.values(incidentEvents),
+  ],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  signing: { publicKeys: { sig_2026_01: process.env.AUDITEUR_SIGNING_PUBLIC_KEY! } },
+  retention: { tiers: { standard: '2y' }, default: 'standard' },
+  alerts: defaultAlerts({
+    destination: webhook({
+      url: 'https://ops.acme.dev/audit-alerts',
+      secret: process.env.ALERTS_WEBHOOK_SECRET!,
+    }),
+  }),
+  packs: [soc2],
+});
+```
+
+If a control names an event you have not registered, `auditeur()` refuses to start and tells you which
+[catalog](/docs/getting-started/catalog/) module has it:
+
+```text
+AuditConfigError: The compliance packs do not fit this setup:
+- soc2 CC6.6: expects api_key.used_denied, which no registered event writes (the catalog has them: auditeur/events/api-keys)
+```
+
+Registering an event is the easy half. The real work is to **log it where it happens**: call `ApiKeyUsedDenied.log()`
+in the code that refuses an API key, `MemberRoleUpdated.log()` where roles change, and so on. Step 5 finds the ones
+you missed.
+
+### 2. Keep the events long enough
+
+Each pack can ask for a minimum [retention](/docs/getting-started/how-it-works/#retention-and-purge): how long its
+events must be kept before they may be deleted. The `soc2` pack asks for `1y`, `hipaa` for `6y`. If a retention tier
+keeps one of the pack's events for less, startup prints a warning:
+
+```text
+auditeur: soc2: member.role_updated is kept 90d (tier short), but the pack asks for at least 1y
+```
+
+Auditeur warns here instead of failing, because the right period is your policy's choice. Make sure your written
+policy and your `retention.tiers` say the same thing.
+
+### 3. Turn on signing and an anchor
+
+An auditor will ask how you know nobody changed the log. Without a [signing key](/docs/getting-started/how-it-works/#signing-key)
+and an [anchor](/docs/getting-started/how-it-works/#anchor), anyone with write access to the database can rewrite
+entries and nobody would notice. `health()` and `coverage()` both warn about it. See
+[Signing](/docs/integrity/signing/) and [Anchors](/docs/integrity/anchors/) to set them up.
+
+### 4. Set up the alerts the pack expects
+
+Some controls are about watching for risky changes, not only recording them. The `soc2` pack expects four alert rules
+from `defaultAlerts()`: `admin-granted`, `mfa-disabled`, `api-key-scope-widened` and `impersonation-used`. Startup fails
+if one is missing. See [the default rules](/docs/delivery/alerts/#the-default-rules).
+
+### 5. Run coverage in CI
+
+[Coverage](/docs/compliance/coverage/) reports every event a pack needs that has no entries in the last 90 days. Run
+it in CI against the database your end-to-end tests have just used:
+
+```bash
+npx auditeur coverage --config ./audit.js --ci
+```
+
+It exits with 1 when a pack's event is never written: someone removed a call site, or never added it. During
+development, also turn on the [unaudited-change check](/docs/postgres/unaudited-changes/), which warns when a
+transaction changes a table and logs nothing.
+
+### 6. Write down what the log cannot show
+
+Every control in a pack has `limits`: things the log cannot prove. For CC6.2, for example, the log shows that access
+was removed, but not that it was removed on time when someone left the company, because it does not know when they
+left. Read the limits of each control on the [SOC 2](/docs/compliance/soc2/) or [ISO 27001](/docs/compliance/iso27001/)
+page and plan the other evidence: HR records, written reviews, tickets.
+
+## During the audit
+
+The auditor picks controls and a period, and asks for samples. For each control, export one folder:
+
+```bash
+npx auditeur evidence --config ./audit.js --tenant tenant_acme --pack soc2 --control CC6.3 \
+  --period 2026-03 --by "sam (security)" --out ./evidence/CC6.3
+```
+
+```text
+Wrote 4 files to ./evidence/CC6.3: README.md, 01-every-privilege-change-in-the-period.csv, 02-privilege-changes-that-were-refused.csv, bundle.ndjson
+```
+
+Give them the folder. Its `README.md` lists the control's limits: read them before the auditor does, and have the other
+evidence ready. [Evidence](/docs/compliance/evidence/) shows every file in it.
+
+If the auditor asks whether the log could have been changed, give them the folder's `bundle.ndjson` and your public
+keys. They can check it on their own computer, with no access to your database:
+
+```bash
+npx auditeur verify --bundle ./evidence/CC6.3/bundle.ndjson --keys keys.json
+```
+
+```text
+Checked 2 entries and 1 checkpoint of tenant_acme, sequences 1 to 2.
+Bundle: ok
+```
+
+Or run `verify()` for the [tenant](/docs/getting-started/how-it-works/#tenant) yourself and share its report: see [Verify](/docs/integrity/verify/).
+
+Each evidence request is [logged too](/docs/compliance/evidence/#every-request-is-checked-and-logged), as an `audit_log.evidence_generated` entry with the pack, the control, the period
+and the counts. When the auditor asks who looked at the evidence, the log answers that as well.
+
+## What Auditeur does not do
+
+- It does not write your policies, run your access reviews or train your staff. Those are controls too, and their
+  evidence lives elsewhere.
+- It cannot show approvals your app does not record. If a control asks that a second person approves admin rights,
+  log that approval as its own event.
+- It does not choose your auditor's sample, or decide whether a count is good. A count of zero for "Privilege changes
+  that were refused" may be fine; the auditor decides.

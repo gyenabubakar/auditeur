@@ -1,12 +1,12 @@
 import { preloadFile, preloadMultiFileDiff } from '@pierre/diffs/ssr';
 import Slugger from 'github-slugger';
 import { toString } from 'hast-util-to-string';
-import { createTwoslasher } from 'twoslash';
 import { visit } from 'unist-util-visit';
 import type { SupportedLanguages } from '@pierre/diffs';
 import type { Element, Root as HastRoot, Text } from 'hast';
 import type { Root as MdastRoot } from 'mdast';
 import { renderIcon } from './icons';
+import { docsTwoslasher } from './twoslash';
 
 /**
  * Errors thrown while rendering pages. Astro's content loader only logs a page that fails to render and
@@ -77,11 +77,41 @@ export function rehypeHeadingAnchors() {
   };
 }
 
+/**
+ * MDX cannot compile the `raw` HTML nodes the plugins above and below insert (Markdown can). For MDX pages only,
+ * this turns each one into `<Fragment set:html="…" />`, which Astro renders as the same HTML.
+ */
+export function rehypeRawForMdx() {
+  return (tree: HastRoot) => {
+    visit(tree, 'raw', (node: any, index, parent: any) => {
+      if (!parent || index === undefined) return;
+
+      parent.children[index] = {
+        type: 'mdxJsxFlowElement',
+        name: 'Fragment',
+        attributes: [{ type: 'mdxJsxAttribute', name: 'set:html', value: node.value }],
+        children: [],
+      };
+    });
+  };
+}
+
 const CALLOUTS = new Set(['note', 'tip', 'warning', 'danger']);
 
 /** `:::note` / `:::tip` / `:::warning` / `:::danger` → <aside class="callout" data-kind="..."> */
 export function remarkCallouts() {
   return (tree: MdastRoot) => {
+    // Only `:::callout` blocks are directives here. remark-directive also reads `:07` in `10:02:07` as an inline
+    // one, so every text directive goes back to the text it was written as.
+    visit(tree, 'textDirective', (node: any, index, parent: any) => {
+      if (!parent || index === undefined) return;
+
+      const label = node.children.length
+        ? [{ type: 'text', value: '[' }, ...node.children, { type: 'text', value: ']' }]
+        : [];
+      parent.children.splice(index, 1, { type: 'text', value: `:${node.name}` }, ...label);
+    });
+
     visit(tree, (node: any) => {
       if (node.type !== 'containerDirective' || !CALLOUTS.has(node.name)) return;
 
@@ -144,8 +174,6 @@ function splitDiff(source: string) {
   };
 }
 
-let twoslasher: ReturnType<typeof createTwoslasher> | undefined;
-
 function escapeHtml(text: string) {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
@@ -159,8 +187,7 @@ function escapeHtml(text: string) {
  * gets a `<slot name="annotation-N">` below it in the shadow DOM, filled by the elements returned here.
  */
 function typecheck(source: string, lang: string) {
-  twoslasher ??= createTwoslasher();
-  const result = twoslasher(source, lang);
+  const result = docsTwoslasher()(source, lang);
   const notes = new Map<number, string[]>();
 
   function note(line: number, html: string) {

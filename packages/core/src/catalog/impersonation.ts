@@ -9,7 +9,7 @@
 import * as v from 'valibot';
 import { defineEvent, sensitive } from '~/events/index.ts';
 import { d } from '~/query/describe.ts';
-import type { ActorView, UserView } from '~/query/view.ts';
+import type { ActorView, UserView } from '~/types.ts';
 
 /** The staff member, also when the app logs them as a plain `user` actor. */
 function operatorOf(actor: ActorView): ActorView | UserView {

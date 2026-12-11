@@ -40,17 +40,13 @@ export function checkKeys<Tx>(options: AuditeurOptions<Tx>): void {
       ids.push(kekId);
     }
 
-    if (keyHome(options).keyStore === undefined) {
+    if (options.database.keyStore === undefined) {
       throw new AuditConfigError('This database adapter has no key store: pass keys as a KeyStore');
     }
   }
 }
 
-/** The database whose key store `keys: { kek }` uses: the remote store, with split storage. */
-function keyHome<Tx>(options: AuditeurOptions<Tx>): DatabaseAdapter<unknown> {
-  return (options.storage?.remote ?? options.database) as DatabaseAdapter<unknown>;
-}
-
+/** `keys: { kek }` keeps the keys in `database`: with split storage, the app's database. */
 export async function keyStoreOf<Tx>(options: AuditeurOptions<Tx>): Promise<KeyStore<unknown>> {
   const keys = options.keys;
 
@@ -60,7 +56,10 @@ export async function keyStoreOf<Tx>(options: AuditeurOptions<Tx>): Promise<KeyS
     (keys.readWith ?? []).map((other) => importKek(other.kek, other.kekId)),
   );
 
-  return keyHome(options).keyStore!(await importKek(keys.kek, keys.kekId), readWith);
+  return (options.database as DatabaseAdapter<unknown>).keyStore!(
+    await importKek(keys.kek, keys.kekId),
+    readWith,
+  );
 }
 
 /** A pack that points at what the log cannot show is a setup error; a short retention, a warning. */
@@ -101,13 +100,32 @@ export function watchMutations<Tx>(options: AuditeurOptions<Tx>): void {
 export function checkStorage<Tx>(options: AuditeurOptions<Tx>, sealing: SealingMode): void {
   if (options.storage === undefined) return;
 
-  if (options.database.insertIntake === undefined) {
-    throw new AuditConfigError('storage.remote needs a database adapter with an outbox');
+  const { database } = options;
+  const log = (options.storage as { log?: unknown }).log;
+
+  if (typeof log !== 'object' || log === null) {
+    throw new AuditConfigError('storage must be { log }: the adapter of the log database');
+  }
+
+  if (log === database) {
+    throw new AuditConfigError(
+      'storage.log is the same adapter as database: pass the log database as storage.log',
+    );
+  }
+
+  if (
+    database.insertIntake === undefined ||
+    database.intake === undefined ||
+    database.deleteIntake === undefined ||
+    database.intakeHealth === undefined ||
+    database.forgetKeys === undefined
+  ) {
+    throw new AuditConfigError('storage.log needs a database adapter with an outbox');
   }
 
   if (sealing === 'inline') {
     throw new AuditConfigError(
-      'storage.remote cannot seal inline: entries are sealed in the remote store, after forward()',
+      'storage.log cannot seal inline: entries are sealed in the log database, after forward()',
     );
   }
 }

@@ -10,7 +10,7 @@ the entries by hash, and signs the chain. An audit entry answers "who did what, 
 it allowed", for an admin, an auditor or a customer's security team. It is not an activity feed,
 an error log or analytics.
 
-The docs are at https://github.com/gyenabubakar/auditeur/tree/main/docs. When this skill and the
+The docs are at https://auditeur.dev/docs/. When this skill and the
 docs disagree, the docs win.
 
 ## Setting up Auditeur across an app

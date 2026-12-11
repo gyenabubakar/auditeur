@@ -52,28 +52,73 @@ export interface Seal {
 
 export type Outcome = 'allowed' | 'denied';
 
+/** What a hidden value reads as: not shown to this reader, or its key was destroyed. */
+export interface Redacted {
+  $redacted: 'pii' | 'sensitive' | 'erased';
+}
+
+/** A value the reader may not see: masked for them, or erased. */
+export type Hidden<T> = T | Redacted;
+
+/** A person in a written entry. The email and name are encrypted, so they can be `Redacted`. */
+export interface UserView {
+  id: string;
+  email: Hidden<string | null>;
+  name: Hidden<string | null>;
+}
+
+export type ActorView =
+  | { type: 'user'; user: UserView }
+  | { type: 'api_key'; key: ApiKeySnapshot; issuedBy: UserView }
+  | { type: 'system'; name: string }
+  | { type: 'agent'; name: string; onBehalfOf: UserView | null }
+  | { type: 'impersonation'; operator: UserView; subject: UserView }
+  | { type: 'anonymous' };
+
+export interface TargetView {
+  type: string;
+  id: string;
+  /** Encrypted when the event's target is a person. */
+  name: Hidden<string | null>;
+}
+
+export interface OriginView {
+  ip: Hidden<string | null>;
+  userAgent: Hidden<string | null>;
+  country: string | null;
+}
+
 export type EventSource = 'internal' | 'external';
 
-/** An audit entry as readers see it, after decryption. See spec/entry-v1.md, section 2. */
+/**
+ * An audit entry as readers see it, after decryption. See spec/entry-v1.md, section 2.
+ *
+ * A value whose key was destroyed reads as `{ $redacted: 'erased' }`: a person's email and name,
+ * the origin's IP and user agent, a person target's name, and the `pii()` and `sensitive()`
+ * fields in `changes` and `metadata`.
+ */
 export interface AuditEntry {
   id: string;
   tenantId: string;
   action: string;
   eventVersion: number;
   source: EventSource;
-  actor: Actor;
-  target: TargetSnapshot | null;
-  affectedUser: UserSnapshot | null;
+  actor: ActorView;
+  target: TargetView | null;
+  affectedUser: UserView | null;
   outcome: Outcome;
   denialReason: string | null;
   changes: Changes | null;
   metadata: JsonObject;
-  origin: Origin | null;
+  origin: OriginView | null;
   requestId: string | null;
   causedBy: string | null;
   batchId: string | null;
   idempotencyKey: string | null;
-  /** The event's retention tier when it was written, or `null` for the default tier. */
+  /**
+   * The retention tier when it was written: the event's, else `retention.default`. `null` when
+   * the instance had no retention option; such entries are in the default tier.
+   */
   tier: string | null;
   occurredAt: string;
   recordedAt: string;

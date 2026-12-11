@@ -124,10 +124,12 @@ $$;
 -- then the keys and directory rows of people no remaining entry mentions. An entry the record
 -- lists that is still there (its partition was not dropped: a hold came first) keeps
 -- everything. Runs only once the record's `deleted` step is done (see {{drop_purged}}): before
--- that, months left for the drop would look like entries that stay. Returns the sequence to start
--- the next batch from, or null when the record is done, which it then marks `cleaned`.
+-- that, months left for the drop would look like entries that stay. Returns { next, entries,
+-- subjects }: the sequence to start the next batch from, or null when the record is done, which
+-- it then marks `cleaned`; and the entries and people whose keys can go. In the log database of
+-- split storage the keys are in the app database, so the caller deletes them there.
 create function {{purge_cleanup}}(p_tenant text, p_purge_id text, p_from bigint, p_limit int)
-returns bigint
+returns jsonb
 language plpgsql security definer as $$
 declare
   listed int8multirange := {{purge_ranges}}(p_tenant, p_purge_id);
@@ -156,7 +158,7 @@ begin
     insert into {{purge_steps}} (tenant_id, purge_id, step) values (p_tenant, p_purge_id, 'cleaned')
     on conflict do nothing;
 
-    return null;
+    return jsonb_build_object('next', null, 'entries', '[]'::jsonb, 'subjects', '[]'::jsonb);
   end if;
 
   delete from auditeur_gone g
@@ -171,23 +173,21 @@ begin
   where r.tenant_id = p_tenant and r.event_id = g.id;
   delete from {{idempotency}} k using auditeur_gone g
   where k.tenant_id = p_tenant and k.event_id = g.id;
-  delete from {{keys}} k using auditeur_gone g
-  where k.tenant_id = p_tenant and k.event_id = g.id;
 
-  delete from {{keys}} k
-  using auditeur_gone_subjects g
-  where k.tenant_id = p_tenant and k.scope = 'subject' and k.subject_id = g.subject_id
-    and not exists (
-      select 1 from {{subject_refs}} r where r.tenant_id = k.tenant_id and r.subject_id = k.subject_id
-    );
-  delete from {{subjects}} d
-  using auditeur_gone_subjects g
-  where d.tenant_id = p_tenant and d.subject_id = g.subject_id
-    and not exists (
-      select 1 from {{subject_refs}} r where r.tenant_id = d.tenant_id and r.subject_id = d.subject_id
-    );
+  -- Only people no remaining entry mentions.
+  delete from auditeur_gone_subjects g
+  where exists (
+    select 1 from {{subject_refs}} r where r.tenant_id = p_tenant and r.subject_id = g.subject_id
+  );
+{{forget_keys}}
+  delete from {{subjects}} d using auditeur_gone_subjects g
+  where d.tenant_id = p_tenant and d.subject_id = g.subject_id;
 
-  return last + 1;
+  return jsonb_build_object(
+    'next', last + 1,
+    'entries', (select coalesce(jsonb_agg(id), '[]'::jsonb) from auditeur_gone),
+    'subjects', (select coalesce(jsonb_agg(subject_id), '[]'::jsonb) from auditeur_gone_subjects)
+  );
 end;
 $$;
 --> statement-breakpoint
@@ -280,7 +280,8 @@ create trigger auditeur_no_truncate before truncate on {{receipts}}
   for each statement execute function {{refuse_change}}();
 --> statement-breakpoint
 {{partitions}}
+-- With split storage, `storage` says which database this is: `app` or `log`.
 insert into {{meta}} (key, value) values
   ('schema_version', '1'),
-  ('logging_started_at', to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+  ('logging_started_at', to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')){{storage_row}}
 on conflict (key) do nothing;

@@ -9,13 +9,15 @@ import {
   importVerifyingKey,
   verifyChain,
 } from 'auditeur';
-import type { Jwks, Signer, VerifyingKey } from 'auditeur';
+import type { Anchor, Jwks, Signer, VerifyingKey } from 'auditeur';
 import type { CommandOptions, DatabaseCli } from 'auditeur/cli';
-import { postgresAdapter } from '~/adapter/postgres-adapter.ts';
+import { checkSchema } from '~/adapter/health.ts';
+import { postgresAdapter, WrongStorageSideError } from '~/adapter/postgres-adapter.ts';
 import { migrate } from '~/migrate.ts';
 import { namesFor } from '~/sql/names.ts';
 import { MIGRATIONS, rolesSql } from '~/sql/schema.ts';
 import type { PostgresAdapter } from '~/adapter/postgres-adapter.ts';
+import type { StorageSide } from '~/sql/schema.ts';
 import { connect } from './connect.ts';
 import { runLifecycle } from './lifecycle-commands.ts';
 import type { Connection } from './connect.ts';
@@ -43,6 +45,7 @@ interface GenerateOptions {
   roles?: boolean;
   inline?: boolean;
   partition?: 'monthly';
+  storage?: StorageSide;
   from?: number;
   out: string;
 }
@@ -52,11 +55,14 @@ interface VerifyCommandOptions extends DatabaseOptions {
   from?: number;
   to?: number;
   keys?: string;
+  /** From `--anchor`: the core CLI makes the anchors. */
+  anchor?: Anchor[];
   json?: boolean;
 }
 
 interface MigrateOptions extends DatabaseOptions {
   partition?: 'monthly';
+  storage?: StorageSide;
 }
 
 interface SealOptions extends DatabaseOptions {
@@ -69,6 +75,13 @@ interface SealOptions extends DatabaseOptions {
 }
 
 const ROLES_FILE = 'auditeur-roles.sql';
+
+/** Which of `@auditeur/postgres/drizzle/schema`'s tables each database's schema exports. */
+const DRIZZLE_TABLES: Record<StorageSide | 'all', string> = {
+  all: "export * from '@auditeur/postgres/drizzle/schema';",
+  app: 'only auditeurMeta, auditeurKeys, auditeurCoalesce and auditeurIntake',
+  log: 'every table but auditeurKeys, auditeurCoalesce and auditeurIntake',
+};
 
 interface OutFile {
   name: string;
@@ -85,17 +98,67 @@ export function databaseCommands(io: Io = processIo()): DatabaseCli {
     migrate: (options) =>
       withConnection(options, io, (db) => migrateCommand(options as MigrateOptions, db, io)),
     seal: (options) =>
-      withConnection(options, io, (db) => seal(options as unknown as SealOptions, db, io)),
+      withConnection(options, io, (db) =>
+        needingLogDatabase(() => seal(options as unknown as SealOptions, db, io)),
+      ),
     health: (options) => withConnection(options, io, (db) => health(options, db, io)),
     verify: (options) =>
       withConnection(options, io, (db) =>
-        verify(options as unknown as VerifyCommandOptions, db, io),
+        needingLogDatabase(() => verify(options as unknown as VerifyCommandOptions, db, io)),
       ),
     lifecycle: (name, options) =>
-      withConnection(options, io, (db) =>
-        runLifecycle(name, options as LifecycleOptions, { db, io }),
-      ),
+      withConnection(options, io, async (db) => {
+        const logUrl = (options.logUrl as string | undefined) ?? io.env.AUDITEUR_LOG_DATABASE_URL;
+
+        if (logUrl === undefined || logUrl === '') {
+          return withSplitAdvice(() =>
+            runLifecycle(name, options as LifecycleOptions, { db, log: null, io }),
+          );
+        }
+
+        const log = await io.connect(logUrl);
+
+        try {
+          return await withSplitAdvice(() =>
+            runLifecycle(name, options as LifecycleOptions, { db, log, io }),
+          );
+        } finally {
+          await log.close();
+        }
+      }),
   };
+}
+
+const SPLIT_ADVICE: Record<StorageSide, string> = {
+  log: '--url is the log database of split storage, which holds no keys. Pass the app database as --url and this one as --log-url (or set AUDITEUR_LOG_DATABASE_URL).',
+  app: '--url is the app database of split storage. Pass the log database as --log-url (or set AUDITEUR_LOG_DATABASE_URL).',
+};
+
+async function withSplitAdvice(run: () => Promise<number>): Promise<number> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof WrongStorageSideError) {
+      throw new AuditConfigError(SPLIT_ADVICE[error.side]);
+    }
+
+    throw error;
+  }
+}
+
+/** Sealing and checking read the log, so with split storage `--url` must be the log database. */
+async function needingLogDatabase(run: () => Promise<number>): Promise<number> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof WrongStorageSideError) {
+      throw new AuditConfigError(
+        '--url is the app database of split storage, which holds no log. Pass the log database as --url.',
+      );
+    }
+
+    throw error;
+  }
 }
 
 async function withConnection(
@@ -138,21 +201,27 @@ async function generate(options: GenerateOptions, io: Io): Promise<number> {
 
   const names = namesFor(options.schema ?? null);
   const from = options.from ?? 0;
+  const storage = options.storage ?? null;
+  // With split storage each database gets its own files, named for it.
+  const side = storage === null ? '' : `-${storage}`;
   const files: OutFile[] = MIGRATIONS.filter((migration) => migration.version > from).map(
     (migration) => {
-      const id = `auditeur-${String(migration.version).padStart(4, '0')}-${migration.name}`;
-      const extras = migration.extras(names, { partition });
+      const id = `auditeur-${String(migration.version).padStart(4, '0')}-${migration.name}${side}`;
+      const extras = migration.extras(names, { partition, storage });
 
       if (drizzle) return { name: `${id}-triggers.sql`, sql: extras };
 
-      return { name: `${id}.sql`, sql: `${migration.tables(names, { partition })}\n${extras}` };
+      return {
+        name: `${id}.sql`,
+        sql: `${migration.tables(names, { partition, storage })}\n${extras}`,
+      };
     },
   );
 
   if (options.roles === true) {
     files.push({
-      name: ROLES_FILE,
-      sql: rolesSql(names, { inline: options.inline === true }),
+      name: storage === null ? ROLES_FILE : `auditeur-roles${side}.sql`,
+      sql: rolesSql(names, { inline: options.inline === true, storage }),
     });
   }
 
@@ -167,7 +236,7 @@ async function generate(options: GenerateOptions, io: Io): Promise<number> {
   if (drizzle) {
     io.out(`
 Next, with drizzle-kit:
-  1. Export the tables from your schema:  export * from '@auditeur/postgres/drizzle/schema';
+  1. Export the tables from your schema:  ${DRIZZLE_TABLES[storage ?? 'all']}
   2. npx drizzle-kit generate
   3. npx drizzle-kit generate --custom --name=auditeur-triggers
      and put the SQL written above in the migration.sql it creates
@@ -185,7 +254,7 @@ Next, with drizzle-kit:
  */
 async function writeFiles(files: OutFile[], out: string): Promise<string[]> {
   if (out.endsWith('.sql')) {
-    if (files.some((file) => file.name === ROLES_FILE)) {
+    if (files.some((file) => file.name.startsWith('auditeur-roles'))) {
       throw new AuditConfigError(`--out ${out} is one file: pass a folder to write the roles too`);
     }
 
@@ -212,6 +281,7 @@ async function migrateCommand(options: MigrateOptions, db: Connection, io: Io): 
   const result = await migrate(db.driver, {
     ...adapterOptions(options),
     partition: options.partition ?? null,
+    storage: options.storage ?? null,
   });
 
   if (result.from === result.to) {
@@ -308,6 +378,8 @@ async function watchedPass(s: Sealing): Promise<SealPass> {
   try {
     return await sealPass(s);
   } catch (error) {
+    if (error instanceof WrongStorageSideError) throw error;
+
     s.io.err(`auditeur: sealing failed: ${(error as Error).message}\n`);
 
     return { sealed: 0, signed: 0, certified: 0, failed: 1, more: false };
@@ -387,11 +459,29 @@ async function seal(options: SealOptions, db: Connection, io: Io): Promise<numbe
 }
 
 async function health(options: DatabaseOptions, db: Connection, io: Io): Promise<number> {
-  const report = await postgresAdapter(db.driver, adapterOptions(options)).health();
-  const oldest = report.oldestPendingMs === null ? 'none' : `${report.oldestPendingMs} ms`;
+  const adapter = postgresAdapter(db.driver, adapterOptions(options));
+  const { storage } = await checkSchema({ exec: db.driver.pool, n: adapter.names });
+  const report = await adapter.health();
 
-  io.out(`Unsealed entries: ${report.pending}\n`);
-  io.out(`Oldest unsealed: ${oldest}\n`);
+  function wait(ms: number | null): string {
+    return ms === null ? 'none' : `${ms} ms`;
+  }
+
+  if (storage === 'app') {
+    io.out('Database: the app database of split storage (the outbox and the keys)\n');
+
+    if (report.problems.length === 0) {
+      const outbox = await adapter.intakeHealth!();
+
+      io.out(`Outbox entries: ${outbox.pending}\n`);
+      io.out(`Oldest in the outbox: ${wait(outbox.oldestPendingMs)}\n`);
+    }
+  } else {
+    if (storage === 'log') io.out('Database: the log database of split storage\n');
+
+    io.out(`Unsealed entries: ${report.pending}\n`);
+    io.out(`Oldest unsealed: ${wait(report.oldestPendingMs)}\n`);
+  }
 
   for (const problem of report.problems) io.out(`Problem: ${problem}\n`);
 
@@ -415,19 +505,22 @@ async function verify(options: VerifyCommandOptions, db: Connection, io: Io): Pr
       tenantId: options.tenant,
       ...(options.from === undefined ? {} : { from: options.from }),
       ...(options.to === undefined ? {} : { to: options.to }),
+      anchors: options.anchor !== undefined,
     },
-    { keys, anchors: [], policy: DEFAULT_CHECKPOINTS },
+    { keys, anchors: options.anchor ?? [], policy: DEFAULT_CHECKPOINTS },
   );
 
   if (options.json === true) {
     io.out(`${JSON.stringify(report, null, 2)}\n`);
   } else {
     io.out(
-      `Checked ${report.checked} seals and ${report.checkpoints} checkpoints of ${report.tenantId}, sequences ${report.from} to ${report.to}.\n`,
+      `Checked ${report.checked} ${report.checked === 1 ? 'seal' : 'seals'} and ${report.checkpoints} ${report.checkpoints === 1 ? 'checkpoint' : 'checkpoints'} of ${report.tenantId}, sequences ${report.from} to ${report.to}.\n`,
     );
 
     if (report.purged > 0) {
-      io.out(`Of those, ${report.purged} entries were purged, as signed purge records list.\n`);
+      io.out(
+        `Of those, ${report.purged} ${report.purged === 1 ? 'entry was' : 'entries were'} purged, as signed purge records list.\n`,
+      );
     }
 
     for (const problem of report.problems) io.out(`Problem: ${JSON.stringify(problem)}\n`);

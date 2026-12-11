@@ -4,13 +4,13 @@ import { z } from 'astro/zod';
 
 /**
  * Every Markdown page of the site, from `content/`. Where a file sits is its URL (src/lib/pages.ts):
- * `content/docs/02.postgres/01.setup.md` is `/docs/postgres/setup/`.
+ * `content/docs/02.postgres/01.drizzle.mdx` is `/docs/postgres/drizzle/`.
  */
 const pages = defineCollection({
   loader: glob({
-    pattern: '**/*.md',
+    pattern: '**/*.{md,mdx}',
     base: './content',
-    generateId: ({ entry }) => entry.replace(/\.md$/, ''),
+    generateId: ({ entry }) => entry.replace(/\.mdx?$/, ''),
   }),
   schema: z.object({
     title: z.string(),

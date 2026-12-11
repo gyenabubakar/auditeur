@@ -19,6 +19,7 @@ CREATE TABLE "auditeur_anchor_receipts" (
 	"sequence" bigint,
 	"receipt" text,
 	"published_at" timestamp with time zone DEFAULT date_trunc('milliseconds'::text, clock_timestamp()) NOT NULL,
+	"disagrees" boolean DEFAULT false NOT NULL,
 	CONSTRAINT "auditeur_anchor_receipts_pkey" PRIMARY KEY("anchor","tenant_id","sequence")
 );
 --> statement-breakpoint
@@ -52,9 +53,9 @@ CREATE TABLE "auditeur_coalesce" (
 	"tenant_id" text,
 	"action" text,
 	"key_hash" text,
-	"key" text NOT NULL,
 	"window_start" timestamp with time zone,
 	"window_end" timestamp with time zone NOT NULL,
+	"after" integer NOT NULL,
 	"count" bigint NOT NULL,
 	"first_at" timestamp with time zone NOT NULL,
 	"last_at" timestamp with time zone NOT NULL,
@@ -221,6 +222,7 @@ CREATE TABLE "auditeur_subjects" (
 	CONSTRAINT "auditeur_subjects_pkey" PRIMARY KEY("tenant_id","subject_id","email_hmac")
 );
 --> statement-breakpoint
+CREATE INDEX "auditeur_anchor_receipts_disagrees" ON "auditeur_anchor_receipts" ("anchor") WHERE "disagrees";--> statement-breakpoint
 CREATE INDEX "auditeur_checkpoints_created" ON "auditeur_checkpoints" ("created_at","tenant_id","sequence");--> statement-breakpoint
 CREATE INDEX "auditeur_coalesce_end" ON "auditeur_coalesce" ("window_end");--> statement-breakpoint
 CREATE UNIQUE INDEX "auditeur_events_id" ON "auditeur_events" ("tenant_id","id");--> statement-breakpoint

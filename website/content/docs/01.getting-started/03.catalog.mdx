@@ -1,0 +1,527 @@
+---
+title: 'The event catalog'
+description: 'The ready-made events Auditeur ships for sign-ins, members, roles, API keys and more, and how to define your own with privacy markers.'
+---
+
+Auditeur ships 48 ready-made [events](/docs/getting-started/how-it-works/#event) for what most SaaS apps log: sign-ins
+and accounts, members, teams and roles, API keys, support impersonation, workspaces, data exports and incident
+response. Use them when they fit, and define your own with `defineEvent()` when they do not.
+
+Each catalog event is a plain `defineEvent()`, the same function you use for your own. It comes with a schema,
+[privacy markers](#privacy-markers) on its personal data, and a label and a description in 12 languages: English,
+German, French, Spanish, Brazilian Portuguese (`pt-BR`), Japanese, Simplified Chinese (`zh-CN`), Italian, Dutch,
+Korean, Arabic and Hebrew.
+
+## Use a catalog event
+
+Import the events you need, and list them in `events` when you create the instance:
+
+```ts twoslash title="src/server/audit.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { ApiKeyCreated } from 'auditeur/events/api-keys';
+import { AuthLoginFailed } from 'auditeur/events/auth';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+
+export const db = drizzle(process.env.DATABASE_URL!);
+
+const database = drizzleAdapter(db);
+
+export const audit = auditeur({
+  database,
+  events: [ApiKeyCreated, AuthLoginFailed, MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+
+declare module 'auditeur' {
+  interface Register {
+    database: typeof database;
+  }
+}
+```
+
+Then call `.log()` on the event where the thing happens. Here Ada creates the `ci-deploy` API key. The event's types
+say what it needs:
+
+```ts twoslash title="src/server/api-keys.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { ApiKeyCreated } from 'auditeur/events/api-keys';
+import { AuthLoginFailed } from 'auditeur/events/auth';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+const audit = auditeur({ database, events: [ApiKeyCreated, AuthLoginFailed, MemberRoleUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
+declare module 'auditeur' {
+  interface Register {
+    database: typeof database;
+  }
+}
+// ---cut---
+type Input = Parameters<typeof ApiKeyCreated.log>[0];
+
+type Changes = Input['changes'];
+//   ^?
+
+type Metadata = Input['metadata'];
+//   ^?
+
+// The new key, as your app made it.
+declare const key: { id: string; name: string; scopes: string[]; token: string };
+
+await db.transaction(async (tx) => {
+  // …insert the key into your own table with `tx`…
+
+  await ApiKeyCreated.log({
+    tx,
+    target: { id: key.id, name: key.name },
+    changes: { before: null, after: { name: key.name, scopes: key.scopes, expiresAt: null } },
+    metadata: { token: key.token },
+  });
+});
+```
+
+`before: null` means the key did not exist before. The token is passed only so Auditeur can keep a short keyed
+fingerprint of it: the event marks it `secret()`, so the token itself is never stored. A leaked key can then be
+matched to the entry that made it.
+
+TypeScript checks every call. Get a field name wrong, and the build fails:
+
+```ts twoslash title="src/server/members.ts"
+// @errors: 2353
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { ApiKeyCreated } from 'auditeur/events/api-keys';
+import { AuthLoginFailed } from 'auditeur/events/auth';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+const audit = auditeur({ database, events: [ApiKeyCreated, AuthLoginFailed, MemberRoleUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
+declare module 'auditeur' {
+  interface Register {
+    database: typeof database;
+  }
+}
+// ---cut---
+await db.transaction(async (tx) => {
+  await MemberRoleUpdated.log({
+    tx,
+    target: { id: 'usr_lin', name: 'Lin Park' },
+    affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },
+    changes: {
+      before: { role: 'member' },
+      after: { rank: 'admin' },
+    },
+  });
+});
+```
+
+The same goes for a missing field: `member.role_updated` is about a person, so a call without `affectedUser` does not
+compile either. Events with no change of their own, such as a failed sign-in, are `standalone` and need no `tx`:
+
+```ts twoslash title="src/server/sign-in.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { ApiKeyCreated } from 'auditeur/events/api-keys';
+import { AuthLoginFailed } from 'auditeur/events/auth';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+const audit = auditeur({ database, events: [ApiKeyCreated, AuthLoginFailed, MemberRoleUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
+declare module 'auditeur' {
+  interface Register {
+    database: typeof database;
+  }
+}
+// ---cut---
+await AuthLoginFailed.log({
+  tenantId: 'tenant_acme',
+  actor: { type: 'anonymous' },
+  metadata: { identifier: 'sam@acme.dev', reason: 'invalid_credentials' },
+});
+```
+
+The action name of each event is its export name in snake case: `AuthLoginFailed` is `auth.login_failed`,
+`ApiKeyUsedDenied` is `api_key.used_denied`.
+
+## Change a catalog event: extend or copy
+
+There are two ways to make a catalog event your own.
+
+**`extend()`** changes only what a reader sees and how long the entry is kept: the label, the description and the
+retention tier. Everything that decides what is stored stays the same: the action name, the schemas and the privacy
+markers.
+
+```ts twoslash title="src/server/events.ts"
+import { d } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+
+export const RoleChanged = MemberRoleUpdated.extend({
+  tier: 'critical',
+  label: { en: 'Access changed', sw: 'Ufikiaji umebadilishwa' },
+  describe: {
+    // `base` is the catalog's own sentence in that language: build on it, or ignore it.
+    en: (e, base) => d`${base} (was ${e.changes?.before?.role})`,
+  },
+});
+```
+
+- Register the extension in `events`, in place of the original or next to it. The extension wins: code that logs
+  the original, such as the [better-auth integration](/docs/integrations/better-auth/), writes through yours, with your
+  tier.
+- Labels and descriptions merge per language. Yours win where both have one; the catalog's other languages stay. A
+  language only you have (`sw` above) gets the English sentence as `base`.
+- A `tier` must be one of your `retention.tiers`, or startup fails. The catalog sets no tier itself, since it cannot
+  know the names you chose. See [retention](/docs/privacy/retention/).
+- You can extend an extension. Auditeur's own `audit_log.*` events cannot be extended.
+
+**Copying** is for everything else: different fields, another schema library, another name. Copy the event's
+definition from Auditeur's source (`packages/core/src/catalog/`) into your app and change it. A copy is your own event. Keep its action name
+and field names if you want the [default alerts](#the-default-alerts) and the
+[compliance packs](/docs/compliance/packs/) to keep finding it.
+
+| You want to…                                 | Use        |
+| -------------------------------------------- | ---------- |
+| Rename it on screen, or in another language  | `extend()` |
+| Keep it longer or shorter than other entries | `extend()` |
+| Add, remove or rename a field                | a copy     |
+| Use Zod or ArkType for its schema            | a copy     |
+| Change which fields are encrypted            | a copy     |
+
+Why can `extend()` not change fields? Because entries already stored must keep meaning the same thing. If an
+extension could drop a privacy marker, the next entry would store in plain text what the last one encrypted.
+
+## The modules
+
+| Import                          | Events                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auditeur/events/auth`          | `AuthLoginSucceeded`, `AuthLoginFailed`, `AuthLoginBlocked`, `AuthLogout`, `AuthMfaEnabled`, `AuthMfaDisabled`, `AuthMfaBackupCodesRegenerated`, `AuthPasswordChanged`, `AuthSessionsRevoked`, `AuthEmailChanged`, `AuthAccountLinked`, `AuthAccountUnlinked`, `AuthUserCreated`, `AuthUserDeleted`, `AuthSsoEnabled`, `AuthSsoUpdated`, `AuthSsoDomainVerified`, `AuthSsoDisabled`, `AuthPasskeyAdded`, `AuthPasskeyRenamed`, `AuthPasskeyRemoved`, `AuthUsernameChanged`, `AuthPhoneNumberChanged` |
+| `auditeur/events/users`         | `UserRoleUpdated`, `UserBanned`, `UserUnbanned`                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `auditeur/events/members`       | `MemberInvited`, `MemberInvitationRejected`, `MemberInvitationCanceled`, `MemberJoined`, `MemberRoleUpdated`, `MemberRemoved`, `MemberSupportNoteAdded`                                                                                                                                                                                                                                                                                                                                              |
+| `auditeur/events/teams`         | `TeamCreated`, `TeamUpdated`, `TeamDeleted`, `TeamMemberAdded`, `TeamMemberRemoved`                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `auditeur/events/roles`         | `RoleCreated`, `RoleUpdated`, `RoleDeleted`                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `auditeur/events/api-keys`      | `ApiKeyCreated`, `ApiKeyUpdated`, `ApiKeyScopesUpdated`, `ApiKeyRevoked`, `ApiKeyExpired`, `ApiKeyUsedDenied`                                                                                                                                                                                                                                                                                                                                                                                        |
+| `auditeur/events/impersonation` | `ImpersonationStarted`, `ImpersonationEnded`                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `auditeur/events/workspace`     | `WorkspaceCreated`, `WorkspaceRenamed`, `WorkspaceOwnerTransferred`, `WorkspaceSettingsUpdated`, `WorkspaceDeleted`                                                                                                                                                                                                                                                                                                                                                                                  |
+| `auditeur/events/data`          | `DataExported`, `DataImported`, and the built-in `DataErased`, `DataRedacted`                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `auditeur/events/incident`      | `IncidentAcknowledged`, `IncidentResolved`                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+
+### auth
+
+- Sign-ins, sign-outs, blocked sign-ins and `sessions_revoked` are `standalone`: they often run inside an auth
+  library, with no transaction of yours. The other auth events record a change to an account, and need `tx`.
+- `login_failed` and `login_blocked`: the actor is usually `anonymous`. The identifier that was typed is marked
+  `pii`. Pass `affectedUser` when it belongs to an account, so erasing that person hides it; otherwise it is kept
+  under the entry's own key.
+- `login_failed` **coalesces**: past 5 entries with the same IP and identifier in 10 minutes, Auditeur only counts
+  the rest, and writes one summary entry with the exact count when the window ends. A new identifier or IP is always
+  written in full, so an attack that tries many accounts keeps one entry per account. Copy the event without
+  `coalesce` to keep every try. See [coalescing](/docs/delivery/alerts/#coalescing).
+- `password_changed` never holds the password. `metadata.reset` says if a reset link was used.
+- `email_changed` marks both emails `pii`. `account_linked` names the provider (`github`), never its tokens.
+- `username_changed` and `phone_number_changed` mark both values `pii`. `passkey_added` and `passkey_removed` keep
+  the passkey's id, and its name as `pii`, since a name such as "Ada's phone" can name its owner. `passkey_renamed`
+  keeps the old and the new name in `changes`, both `pii`.
+- `login_succeeded` and `logout` take the account as an optional `affectedUser`, so `affected_user:` finds
+  everything about one account, its sign-ins included.
+- `sso_enabled`, `sso_updated`, `sso_domain_verified` and `sso_disabled`: the target is the SSO connection, named
+  after its provider (`Okta`). `sso_updated` keeps the issuer, the domains and whether they are verified in `changes`,
+  and only says with `configChanged` that the OIDC or SAML settings changed: they hold secrets.
+
+The [better-auth integration](/docs/integrations/better-auth/) logs most of these for you.
+
+### users
+
+An account across the whole app, changed by an administrator of your app. `user.role_updated` is the account's own
+role, not its role in one workspace (that is `member.role_updated`). `user.banned` keeps its free-text reason as
+`sensitive()`, and `expiresAt` when the ban ends.
+
+### members
+
+Who belongs to a workspace, and with what role. The member is both the target and the affected user, so their name
+and email are encrypted with their own key. `role` is a plain string, since every app has its own roles.
+`member.invited` and `member.invitation_canceled` target the invitation, and the invitee's email is `pii`.
+`member.invitation_rejected` is logged with the invitee as the actor. `member.support_note_added` keeps the note as
+`sensitive()`.
+
+### api-keys
+
+The key itself is never stored. `api_key.created` takes it as `metadata.token` only to keep a keyed fingerprint. Its
+`name` may be `null`. `api_key.updated` is any change other than the scopes, such as the name, the end date or
+turning the key off (`enabled`), and takes any object as `changes`. The person who owns a key can be its optional
+`affectedUser`. `api_key.expired` is a key removed because it passed its end date, usually by the auth library, with
+no one acting. `api_key.used_denied` is logged with the key as the actor, when a key calls something it may not call. It is
+`standalone`, and coalesces by key and scope past 3 tries in an hour: a script that keeps calling says nothing new
+with each try.
+
+### impersonation
+
+When Jon, from support, works inside Sam's account, log `impersonation.started` and `impersonation.ended` with the
+impersonation actor, `{ type: 'impersonation', operator, subject }`, and use the same actor for everything Jon does
+in between. Sam is the affected user. The reason is optional and `sensitive()`. Both events are `standalone`.
+
+### workspace, teams and roles
+
+The target is the workspace, the team or the role. `workspace.settings_updated`, `team.updated` and `role.updated`
+take any object as `changes`, since every app has its own fields, and mark nothing. Copy them and declare your
+fields, with a marker on any field that holds personal data or a secret. `role.created` and `role.updated` are for
+roles a workspace defines itself; `permission` maps a resource to the actions the role allows, such as
+`{ project: ['read', 'update'] }`.
+
+### data
+
+`data.exported` and `data.imported` are yours to log; both are `standalone`. Pass `affectedUser` to `data.exported`
+when it is one person's data. `data.erased` and `data.redacted` are written by [`audit.erase()`](/docs/privacy/requests/#erasing-a-person) and [`audit.redact()`](/docs/privacy/requests/#redacting-one-entry),
+and are always registered: the module exports them only so one import lists the group. An [export of the audit log](/docs/reading/describing/#exports)
+itself is `audit_log.exported`, which Auditeur writes.
+
+### incident
+
+Log the human response, not the outage: who took the incident on (`incident.acknowledged`) and who closed it
+(`incident.resolved`). Both are `standalone`, for webhooks from your incident tool. The note is `sensitive()`.
+
+## Define your own event
+
+When no catalog event fits, define one. Here Ada changes the URL and the signing secret of Acme's `Order events`
+webhook:
+
+```ts twoslash title="src/server/events.ts"
+import { d, defineEvent, pii, secret, sensitive } from 'auditeur';
+import { z } from 'zod';
+
+export const WebhookUpdated = defineEvent('webhook.updated', {
+  target: 'webhook',
+  changes: z.object({ url: z.string(), signingSecret: z.string() }),
+  metadata: z.object({ contactEmail: z.string(), note: z.string().optional() }),
+  privacy: {
+    'changes.signingSecret': secret({ mask: 'fingerprint' }),
+    'metadata.contactEmail': pii('actor'),
+    'metadata.note': sensitive(),
+  },
+  label: { en: 'Webhook updated' },
+  describe: { en: (e) => d`${e.actor} updated the webhook ${e.target}` },
+});
+```
+
+- **The action** is `area.verb_in_past_tense`, lowercase, with at least one dot: `webhook.updated`,
+  `billing.plan_changed`. `audit_log.*`, `data.erased` and `data.redacted` belong to Auditeur.
+- **`target`** names the type of thing acted on. Add `targetIsPerson: true` when the target is a person, so its name
+  is encrypted with their key.
+- **`affectedUser`**: `'required'` or `'optional'` when the event is about a person other than the actor.
+- **`changes`** is the schema of the fields that can change. You log them as `{ before, after }`.
+- **`metadata`** is the schema of anything else worth keeping. Auditeur stores what the schema returns, so a Zod or
+  Valibot object drops a field it does not declare.
+- **`standalone: true`** for an event with no change of its own; its `.log()` then needs no `tx`.
+- **`label`** and **`describe`** are what readers see. Build the sentence with the `d` tag, so the actor and target
+  stay parts a UI can turn into links. See [describing entries](/docs/reading/describing/).
+
+Add the event to `events` in `auditeur()`, then log it like a catalog event.
+
+## Privacy markers
+
+`privacy` maps a path under `changes.` or `metadata.` to one marker. TypeScript checks the paths against your
+schemas, so a typo is a compile error. The names and emails of the actor, the target and the affected user, and the
+IP address and user agent, are encrypted already. The data you add is yours to mark.
+
+| Marker                                       | For                                       | What is stored                                                        |
+| -------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------- |
+| `pii('actor' \| 'affectedUser' \| 'target')` | Data about that person                    | Encrypted with that person's key. Unreadable once they are erased.    |
+| `sensitive()`                                | Free text an admin may need to hide later | Encrypted with the entry's own key. Masked for most readers.          |
+| `secret()`                                   | Passwords, tokens, signing secrets        | Never stored. A mask, or with `{ mask: 'fingerprint' }` a keyed hash. |
+
+Ada logs the change:
+
+```ts twoslash title="src/server/webhooks.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, d, defineEvent, pii, secret, sensitive } from 'auditeur';
+import { drizzle } from 'drizzle-orm/postgres';
+import { z } from 'zod';
+const WebhookUpdated = defineEvent('webhook.updated', {
+  target: 'webhook',
+  changes: z.object({ url: z.string(), signingSecret: z.string() }),
+  metadata: z.object({ contactEmail: z.string(), note: z.string().optional() }),
+  privacy: {
+    'changes.signingSecret': secret({ mask: 'fingerprint' }),
+    'metadata.contactEmail': pii('actor'),
+    'metadata.note': sensitive(),
+  },
+  label: { en: 'Webhook updated' },
+  describe: { en: (e) => d`${e.actor} updated the webhook ${e.target}` },
+});
+const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+const audit = auditeur({ database, events: [WebhookUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
+declare module 'auditeur' {
+  interface Register {
+    database: typeof database;
+  }
+}
+// ---cut---
+await db.transaction(async (tx) => {
+  // …update the webhook in your own table with `tx`…
+
+  await WebhookUpdated.log({
+    tx,
+    target: { id: 'whk_orders', name: 'Order events' },
+    changes: {
+      before: { url: 'https://hooks.acme.dev/orders', signingSecret: 'whsec_4f1b…' },
+      after: { url: 'https://hooks.acme.dev/v2/orders', signingSecret: 'whsec_9c2e…' },
+    },
+    metadata: { contactEmail: 'ada@acme.dev', note: 'Moved to v2 after the outage on Lin’s team' },
+  });
+});
+```
+
+This is what Postgres stores for `changes` and `metadata`:
+
+```json title="Stored"
+{
+  "changes": {
+    "fields": ["signingSecret", "url"],
+    "before": {
+      "url": "https://hooks.acme.dev/orders",
+      "signingSecret": { "$secret": { "v": 1, "mask": "fingerprint", "value": "09ac2aa4" } }
+    },
+    "after": {
+      "url": "https://hooks.acme.dev/v2/orders",
+      "signingSecret": { "$secret": { "v": 1, "mask": "fingerprint", "value": "a197e852" } }
+    }
+  },
+  "metadata": {
+    "contactEmail": {
+      "$enc": { "v": 1, "alg": "A256GCM", "kid": "sk_4be1a07c9d2f4e3b8a6c5d1e0f9b2a73", "iv": "p8SDfQQWH_cG-0eu", "ct": "XWC9dQcu57VH5cNn9WmB0OpkAqHV2nfdOUNYSEpu" }
+    },
+    "note": {
+      "$enc": { "v": 1, "alg": "A256GCM", "kid": "ek_c3f27a9e5d1b4c8f9e0a6b2d7c4f1e83", "iv": "CyN2zudoSCTFBCnO", "ct": "DMEzBjv10IuB0NPKbpyaQNc3Guho1hSXO7Jc8F39qrdJ2DQL8hPbpgRIm13hK5ByQSLYI4Oal832SOKWsyA" }
+    }
+  }
+}
+```
+
+- `url` has no marker, so it is stored as it is.
+- `signingSecret` is `secret()`: the secret never reaches the database. The fingerprint is the first 8 hex characters
+  of a keyed hash. It shows that the secret changed, and lets you check a leaked secret against it, but cannot be
+  turned back into the secret. With the default mask, `drop`, nothing at all is kept.
+- `contactEmail` is `pii('actor')`: encrypted with Ada's key (`sk_…`). If Ada is erased, it becomes unreadable with
+  the rest of her data.
+- `note` is `sensitive()`: encrypted with this entry's own key (`ek_…`). It names Lin's team, which is why free text
+  should never be stored in plain text. `audit.redact()` can destroy this one key without touching any other entry.
+
+And this is what a reader gets back from `audit.query()` when no `authorize` rule says otherwise: personal data
+decrypted, `sensitive()` values masked, secrets still masked.
+
+```json title="Read with audit.query()"
+{
+  "metadata": {
+    "contactEmail": "ada@acme.dev",
+    "note": { "$redacted": "sensitive" }
+  }
+}
+```
+
+Who may read what is up to your `authorize` function. See [who may read what](/docs/reading/querying/#who-may-read-what).
+
+:::warning[Mark it before the first entry]
+A marker only protects entries written after you add it. A value already stored in plain text stays in plain text,
+because stored entries never change. Mark personal data in the same change that adds the field.
+:::
+
+To find fields you forgot, turn on `dev: true` in `auditeur()` during development: it warns when a value that looks
+like an email, an IP address or a token is stored with no marker.
+
+## Schema libraries
+
+Auditeur works with any library that implements [Standard Schema](https://standardschema.dev), a shared interface
+that Zod, Valibot and ArkType all follow. Use the one your app already has.
+
+There is one difference between them. You can log only the fields that changed, such as
+`before: { seats: 10 }, after: { seats: 12 }`, against a schema with more fields. To accept that, Auditeur must know
+which fields the schema declares, and it reads them from the schema's
+[Standard JSON Schema](https://standardschema.dev/json-schema).
+
+- **Zod** and **ArkType** provide it themselves. Nothing to do.
+- **Valibot** needs `toStandardJsonSchema()` from `@valibot/to-json-schema` around the schema. Without it, a side
+  that leaves out fields is refused. You can also make the schema partial with `v.partial()`, or always pass whole
+  records.
+
+```ts twoslash title="Zod"
+import { defineEvent } from 'auditeur';
+import { z } from 'zod';
+
+export const PlanChanged = defineEvent('billing.plan_changed', {
+  target: 'subscription',
+  changes: z.object({ plan: z.string(), seats: z.number() }),
+});
+```
+
+```ts twoslash title="Valibot"
+import { toStandardJsonSchema } from '@valibot/to-json-schema';
+import { defineEvent } from 'auditeur';
+import * as v from 'valibot';
+
+export const PlanChanged = defineEvent('billing.plan_changed', {
+  target: 'subscription',
+  changes: toStandardJsonSchema(v.object({ plan: v.string(), seats: v.number() })),
+});
+```
+
+```ts twoslash title="ArkType"
+import { defineEvent } from 'auditeur';
+import { type } from 'arktype';
+
+export const PlanChanged = defineEvent('billing.plan_changed', {
+  target: 'subscription',
+  changes: type({ plan: 'string', seats: 'number' }),
+});
+```
+
+All three log the same way:
+
+```ts twoslash title="src/server/billing.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import { drizzle } from 'drizzle-orm/postgres';
+import { z } from 'zod';
+const PlanChanged = defineEvent('billing.plan_changed', {
+  target: 'subscription',
+  changes: z.object({ plan: z.string(), seats: z.number() }),
+});
+const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+const audit = auditeur({ database, events: [PlanChanged], keys: { kek: process.env.AUDITEUR_KEK! } });
+declare module 'auditeur' {
+  interface Register {
+    database: typeof database;
+  }
+}
+// ---cut---
+await db.transaction(async (tx) => {
+  await PlanChanged.log({
+    tx,
+    target: { id: 'sub_acme', name: 'Acme Business' },
+    changes: { before: { seats: 10 }, after: { seats: 12 } },
+  });
+});
+```
+
+The catalog's own events use Valibot, which Auditeur depends on. Its object schemas keep only the fields they declare,
+so a whole database row passed by mistake never ends up in the log.
+
+## The default alerts
+
+[`defaultAlerts()`](/docs/delivery/alerts/) is a set of alert rules written for the catalog's action names:
+
+| Rule                    | Fires on                                                                                     |
+| ----------------------- | -------------------------------------------------------------------------------------------- |
+| `admin-granted`         | `member.role_updated` or `user.role_updated` when `changes.after.role` is `admin` or `owner` |
+| `mfa-disabled`          | `auth.mfa_disabled`                                                                          |
+| `api-key-scope-widened` | `api_key.scopes_updated` when the new scopes have one the old ones lack                      |
+| `impersonation-used`    | any entry with an impersonation actor, so `impersonation.started` and everything after it    |
+| `audit-log-exported`    | `audit_log.exported`, which Auditeur writes when someone exports the log                     |
+| `stream-failing`        | `audit_log.stream_failing`, which Auditeur writes when a log stream keeps failing            |
+
+If you copy one of these events, keep its action name and field names, or write a rule of your own.

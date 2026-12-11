@@ -5,7 +5,7 @@ import type { Json } from '~/canonicalize.ts';
 import type { Prepared } from './types.ts';
 
 export interface CoalesceRequest {
-  /** The transaction the keys and the counter are in: `null` with split storage. */
+  /** The write's transaction, which the keys and the counter are in. */
   tx: unknown;
   prepared: Prepared;
   store: KeyStore<unknown>;
@@ -13,8 +13,8 @@ export interface CoalesceRequest {
 
 /**
  * For a coalescing event: counts the entry in its key's window, and says whether the window
- * is past its limit, so the entry is held back. Counted in the write's transaction, except
- * with split storage, where the counter is in the remote store.
+ * is past its limit, so the entry is held back. Counted in the write's transaction, in the app's
+ * database: a write that rolls back is not counted.
  */
 export async function heldBack(
   db: DatabaseAdapter<unknown>,
@@ -52,6 +52,7 @@ export async function heldBack(
     keyHash,
     windowStart: new Date(start).toISOString(),
     windowEnd: new Date(start + coalesce.windowMs).toISOString(),
+    after: coalesce.after,
   });
 
   return count > coalesce.after;

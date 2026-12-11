@@ -28,7 +28,7 @@ const Pinged = defineEvent('probe.pinged', {
   standalone: true,
   target: 'probe',
   describe: {
-    en: () => d`pinged at ${new Date('2026-03-01T00:00:00.000Z')} with ${10n} and ${undefined}`,
+    en: () => d`pinged at ${new Date('2026-03-01T00:00:00.000Z')} with ${10n} and ${{ n: 1n }}`,
   },
 });
 
@@ -73,7 +73,7 @@ describe('toDTO', () => {
       { kind: 'text', text: ' with ' },
       { kind: 'value', value: '10' },
       { kind: 'text', text: ' and ' },
-      { kind: 'value', value: null },
+      { kind: 'value', value: { n: '1' } },
     ]);
     expect(JSON.parse(JSON.stringify(dto))).toEqual(dto);
   });

@@ -1,0 +1,401 @@
+---
+title: 'Descriptions, versions and exports'
+description: 'Give each event a label and a plain sentence in 12 languages, change an event safely with versions, and export entries as CSV or NDJSON.'
+---
+
+An entry is data. People want a sentence: "Ada Moreau changed the role of Lin Park to admin". This page shows how
+each event gets a short label and a sentence in the reader's language, how an event can change shape over the
+years without breaking old entries, and how to export entries for people to read.
+
+## Labels and descriptions
+
+An event says how to name itself (`label`) and how to describe one entry (`describe`), per language. This is
+`member.role_updated` from the [catalog](/docs/getting-started/catalog/), shortened to two languages:
+
+```ts twoslash title="events.ts"
+import { d, defineEvent } from 'auditeur';
+import { z } from 'zod';
+
+export const MemberRoleUpdated = defineEvent('member.role_updated', {
+  target: 'member',
+  targetIsPerson: true,
+  affectedUser: 'required',
+  changes: z.object({ role: z.string() }),
+  label: { en: 'Role changed', de: 'Rolle geändert' },
+  describe: {
+    en: (e) => d`${e.actor} changed the role of ${e.affectedUser} to ${e.changes?.after?.role}`,
+    de: (e) => d`${e.actor} hat die Rolle von ${e.affectedUser} auf ${e.changes?.after?.role} geändert`,
+  },
+});
+```
+
+- `label` is a short name for a column or a title: "Role changed".
+- `describe` gets the entry as the reader sees it (`e`, typed by the event's schemas) and returns a sentence built
+  with the `d` tag.
+
+Every entry that `query()` or `export()` returns has both, in the locale you ask for:
+
+```ts twoslash title="read.ts"
+// @filename: audit.ts
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: read.ts
+// ---cut---
+import { toText } from 'auditeur';
+import { audit } from './audit';
+
+const asAda = audit.bind({ tenantId: 'tenant_acme', actor: { type: 'user', id: 'usr_ada' } });
+
+const page = await asAda.query({ filter: 'action:member.role_updated', locale: 'de' });
+const entry = page.entries[0]!;
+
+entry.label;
+// 'Rolle geändert'
+
+toText(entry.description);
+// 'Ada Moreau hat die Rolle von Lin Park auf admin geändert'
+```
+
+### The `d` tag: a sentence in parts
+
+`d` does not glue the values into one string. It keeps each value as its own part, so a UI can make the actor a
+link and show a hidden value as a grey "hidden" badge. This is the English description above, as `query()`
+returns it:
+
+```json
+[
+  { "kind": "actor", "actor": { "type": "user", "user": { "id": "usr_ada", "email": "ada@acme.dev", "name": "Ada Moreau" } } },
+  { "kind": "text", "text": " changed the role of " },
+  { "kind": "user", "user": { "id": "usr_lin", "email": "lin@acme.dev", "name": "Lin Park" } },
+  { "kind": "text", "text": " to " },
+  { "kind": "value", "value": "admin" }
+]
+```
+
+`d` decides the kind of each value from its shape:
+
+| Part       | Made from                                    | As text (`toText`)                                                 |
+| ---------- | -------------------------------------------- | ------------------------------------------------------------------ |
+| `text`     | the words of the template                    | the words                                                          |
+| `actor`    | `e.actor`                                    | the name, else the email, else the id; `API key …` for a key       |
+| `user`     | `e.affectedUser`, or any person in the entry | the name, else the email, else the id; `erased user` after erasure |
+| `target`   | `e.target`                                   | the target's name, else `member usr_lin` (type and id)             |
+| `redacted` | a value this reader may not see              | `hidden`, or `erased`                                              |
+| `value`    | anything else                                | the value; JSON for objects                                        |
+
+A `value` part is always JSON: a `Date` becomes its ISO string and a `bigint` becomes a string. So a
+description can go into an export or to a browser as it is.
+
+A value that is `undefined` or `null` was not given, such as `e.changes?.after?.role` on a denied role change
+with no `changes`. `d` does not put it in the sentence as "null": the reader shows the plain sentence instead,
+`{actor} — {label} — {target}` ("Ada Moreau — Role changed — Lin Park"). A value that was erased or that the
+reader may not see is not missing: it is a `redacted` part, and the sentence is said with "erased" or "hidden" in
+its place.
+
+So `d` throws on `null` and `undefined`, and a custom event whose sentence uses a field that can be missing shows
+the plain sentence every time that field is missing. To say something better, check the field first and pick the
+sentence:
+
+```ts twoslash title="events.ts"
+import { d, defineEvent } from 'auditeur';
+import { z } from 'zod';
+
+export const RoleChangeTried = defineEvent('member.role_change_tried', {
+  target: 'member',
+  targetIsPerson: true,
+  affectedUser: 'required',
+  changes: z.object({ role: z.string() }),
+  describe: {
+    en: (e) =>
+      e.changes?.after?.role
+        ? d`${e.actor} changed the role of ${e.affectedUser} to ${e.changes.after.role}`
+        : d`${e.actor} tried to change the role of ${e.affectedUser}`,
+  },
+});
+```
+
+`toText(description)` gives plain text, for a CSV or a log line. To render the parts yourself:
+
+```ts twoslash title="description-html.ts"
+import { toText } from 'auditeur';
+import type { Description, DescriptionPart } from 'auditeur';
+
+const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+function partHtml(part: DescriptionPart): string {
+  const text = escape(toText([part]));
+
+  switch (part.kind) {
+    case 'actor':
+      return part.actor.type === 'user'
+        ? `<a href="/members/${encodeURIComponent(part.actor.user.id)}">${text}</a>`
+        : `<b>${text}</b>`;
+    case 'user':
+      return `<a href="/members/${encodeURIComponent(part.user.id)}">${text}</a>`;
+    case 'redacted':
+      return `<span class="hidden-value">${text}</span>`;
+    default:
+      return text;
+  }
+}
+
+export function descriptionHtml(description: Description): string {
+  return description.map(partHtml).join('');
+}
+```
+
+### Made when read, never stored
+
+The sentence is built each time an entry is read. It is never stored. A stored sentence would copy names and
+emails out of the encrypted fields into plain text, where [erasure](/docs/getting-started/how-it-works/#erasure-crypto-shredding)
+could not reach them.
+
+Because it is built at read time, it follows what the reader may see:
+
+| Reader                              | Description                                         |
+| ----------------------------------- | --------------------------------------------------- |
+| Ada, with `pii: 'decrypt'`          | Ada Moreau changed the role of Lin Park to admin    |
+| Jon, with `pii: 'mask'`             | usr_ada changed the role of usr_lin to admin        |
+| anyone, after Lin's data was erased | Ada Moreau changed the role of erased user to admin |
+
+See [who may read what](/docs/reading/querying/#who-may-read-what) for `pii: 'mask'`.
+
+### Secrets cannot leak into a sentence
+
+A field marked `secret()` is never stored, so it is also left out of what `describe` gets. Using one does not
+compile:
+
+```ts twoslash title="events.ts"
+// @errors: 2339
+import { d, defineEvent, secret } from 'auditeur';
+import { z } from 'zod';
+
+export const WebhookCreated = defineEvent('webhook.created', {
+  target: 'webhook',
+  metadata: z.object({ url: z.string(), signingSecret: z.string() }),
+  privacy: { 'metadata.signingSecret': secret() },
+  describe: {
+    en: (e) => d`${e.actor} created ${e.target} with ${e.metadata.signingSecret}`,
+  },
+});
+```
+
+### Languages and fallbacks
+
+Every event in the catalog has its label and description in 12 languages: `en`, `de`, `fr`, `es`, `pt-BR`, `ja`,
+`zh-CN`, `it`, `nl`, `ko`, `ar` and `he`. The same role change in each:
+
+| Locale  | Label            | Description                                                 |
+| ------- | ---------------- | ----------------------------------------------------------- |
+| `en`    | Role changed     | Ada Moreau changed the role of Lin Park to admin            |
+| `de`    | Rolle geändert   | Ada Moreau hat die Rolle von Lin Park auf admin geändert    |
+| `fr`    | Rôle modifié     | Ada Moreau a changé le rôle de Lin Park en admin            |
+| `es`    | Rol cambiado     | Ada Moreau cambió el rol de Lin Park a admin                |
+| `pt-BR` | Função alterada  | Ada Moreau alterou a função de Lin Park para admin          |
+| `ja`    | ロール変更       | Ada MoreauがLin Parkのロールをadminに変更しました           |
+| `zh-CN` | 角色已更改       | Ada Moreau将Lin Park的角色更改为admin                       |
+| `it`    | Ruolo modificato | Ada Moreau ha modificato il ruolo di Lin Park in admin      |
+| `nl`    | Rol gewijzigd    | Ada Moreau heeft de rol van Lin Park gewijzigd naar admin   |
+| `ko`    | 역할 변경됨      | Ada Moreau이(가) Lin Park의 역할을 admin(으)로 변경했습니다 |
+| `ar`    | تم تغيير الدور   | غيّر Ada Moreau دور Lin Park إلى admin                       |
+| `he`    | התפקיד שונה      | Ada Moreau שינה את התפקיד של Lin Park ל-admin               |
+
+Your own events can use any locale names you like. `query({ locale })` picks one this way, and case does not
+matter:
+
+1. the exact locale: `pt-BR` (or `pt-br`);
+2. its language: `de-AT` finds `de`;
+3. another locale of that language: `pt` finds `pt-BR`;
+4. English: `sw` finds `en`;
+5. with no description at all, a plain sentence: actor, label, target.
+
+The plain sentence is what an event with no `describe` gets, and also what you get when a `describe` function
+throws: a read never fails because of a sentence. For a `report.locked` event with a label but no description,
+it reads "Ada Moreau — Report locked — Q3 revenue". With no label either, the action takes its place:
+"Ada Moreau — report.archived — Q3 revenue".
+
+`label` falls back the same way. Its last step is a name made from the action: `report.archived` reads
+"Report archived".
+
+To change the wording of a catalog event, or add a language, use [`extend()`](/docs/getting-started/catalog/#change-a-catalog-event-extend-or-copy):
+
+```ts twoslash title="events.ts"
+import { d } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+
+export const RoleUpdated = MemberRoleUpdated.extend({
+  label: { sw: 'Jukumu limebadilishwa' },
+  describe: {
+    en: (e) => d`${e.actor} made ${e.affectedUser} ${e.changes?.after?.role}`,
+  },
+});
+```
+
+Register `RoleUpdated` in `events` in place of `MemberRoleUpdated`. Your labels and descriptions are merged with
+the event's own; for a locale both have, yours wins.
+
+## Versions
+
+Events change. A `project.renamed` event first stored the new name as `changes.name`, and later you want it as
+`changes.title`. You cannot rewrite the old entries: every byte of a stored entry is part of the
+[hash chain](/docs/getting-started/how-it-works/#hash-chain), so a changed entry would break the chain.
+
+So you leave stored entries alone, bump the event's `version`, and say how an older entry becomes the new shape:
+
+```ts twoslash title="events.ts"
+import { defineEvent } from 'auditeur';
+import type { JsonObject } from 'auditeur';
+import { z } from 'zod';
+
+function nameToTitle(side: JsonObject | null): JsonObject | null {
+  if (side === null) return null;
+
+  const { name, ...rest } = side;
+
+  return name === undefined ? rest : { ...rest, title: name };
+}
+
+export const ProjectRenamed = defineEvent('project.renamed', {
+  version: 2,
+  target: 'project',
+  changes: z.object({ title: z.string() }),
+  upcast: {
+    1: (old) => ({
+      ...old,
+      changes: old.changes && {
+        fields: old.changes.fields.map((field) => (field === 'name' ? 'title' : field)),
+        before: nameToTitle(old.changes.before),
+        after: nameToTitle(old.changes.after),
+      },
+    }),
+  },
+});
+```
+
+Every entry records the version it was written with. When an entry is read, Auditeur runs the upcast functions
+one version at a time (1 to 2, then 2 to 3, and so on) until the entry has the current shape. `eventVersion` in
+the result is the version it reached. The stored entry never changes, so `verify()` still passes.
+
+What to know:
+
+- An upcast gets what the reader sees. A value this reader may not see is a `Redacted` object such as
+  `{ "$redacted": "pii" }`, not the value. Your upcast must cope with that.
+- If an upcast throws, the entry stays at the version it had reached, and the read goes on. One odd old entry
+  never breaks a page.
+- Filters run on what is stored, before any upcast. `changed:title` does not find version 1 entries, which
+  stored `name`. Search for `changed:name changed:title` while both exist.
+
+## Exports
+
+`export()` gives the entries that match a filter as CSV or NDJSON, for people to read in a spreadsheet or a
+script. It streams: it reads 1000 entries at a time and never holds the whole export in memory.
+
+```ts twoslash title="export-march.ts"
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+const asAda = audit.bind({ tenantId: 'tenant_acme', actor: { type: 'user', id: 'usr_ada' } });
+// ---cut---
+import { createWriteStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+
+const lines = asAda.export({ filter: 'action:member.* created:2026-03', format: 'csv', locale: 'fr' });
+
+await pipeline(lines, createWriteStream('acme-members-2026-03.csv'));
+```
+
+The CSV starts with three comment lines (the filter, when, and who exported it), then a header with stable column
+names, then one row per entry. The filter is written as the `audit_log.exported` entry keeps it: an email in it
+becomes `email:` and the start of its keyed hash, so a search by email does not put the email in the file.
+
+```text
+# filter: action:member.* created:2026-03-01T00:00:00.000Z..2026-03-31T23:59:59.999Z
+# exported at: 2026-12-10T13:23:34.692Z
+# exported by: usr_ada
+id,occurred_at,recorded_at,action,label,outcome,actor_type,actor_id,actor,target_type,target_id,target,affected_user_id,affected_user,changed_fields,denial_reason,request_id,country,sequence,description
+01M9G1Z7MTF4BZ0AGE0P98BPKK,2026-03-12T09:30:00.000Z,2026-03-12T09:30:00.000Z,member.role_updated,Rôle modifié,allowed,user,usr_ada,Ada Moreau,member,usr_lin,Lin Park,usr_lin,Lin Park,role,,,GH,4821,Ada Moreau a changé le rôle de Lin Park en admin
+```
+
+- `label` and `description` are in the export's `locale`.
+- A hidden value is written `[pii]`, `[sensitive]` or `[erased]`.
+- A value that a spreadsheet would run as a formula (it starts with `=`, `+`, `-`, `@`, a tab or a carriage
+  return) gets a `'` in front, so opening the file cannot run anything.
+- The CSV has the names of the changed fields, not their values. For the full entries, with `changes` and
+  `metadata`, use `format: 'ndjson'`: one entry per line, the same JSON that `query()` returns.
+
+An export goes through `authorize` like a query (operation `export`), and writes an `audit_log.exported` entry
+(see [every read is logged](/docs/reading/querying/#every-read-is-logged)).
+
+### Exports over HTTP
+
+For a `Response` body, `exportStream()` gives the same lines as UTF-8 bytes. Two things matter in a request
+handler:
+
+- The body is read after the handler returns, when the request's async [context](/docs/getting-started/how-it-works/#context) is gone. So take the reader from
+  `bind()`, not from `audit.context.run()`.
+- `exportStream()` runs `authorize` and checks the [tenant](/docs/getting-started/how-it-works/#tenant) and the filter before it returns the stream. A refused
+  export throws `AuditPermissionError`, a bad filter `AuditValidationError`, while you can still answer 403 or 400.
+
+```ts twoslash title="routes/audit-export.ts"
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+import { auditeur } from 'auditeur';
+import { AuditPermissionError, AuditValidationError } from 'auditeur';
+
+// Your app's session: who is signed in, and in which workspace.
+declare function sessionOf(request: Request): Promise<{ userId: string; orgId: string }>;
+
+export async function GET(request: Request): Promise<Response> {
+  const session = await sessionOf(request);
+  const filter = new URL(request.url).searchParams.get('filter') ?? '';
+
+  try {
+    const stream = await audit
+      .bind({ tenantId: session.orgId, actor: { type: 'user', id: session.userId } })
+      .exportStream({ filter, format: 'csv' });
+
+    return new Response(stream, {
+      headers: {
+        'content-type': 'text/csv; charset=utf-8',
+        'content-disposition': 'attachment; filename="audit-log.csv"',
+      },
+    });
+  } catch (error) {
+    if (error instanceof AuditPermissionError) return new Response(null, { status: 403 });
+    if (error instanceof AuditValidationError) return new Response(error.message, { status: 400 });
+
+    throw error;
+  }
+}
+```
+
+If the client goes away during the download, the stream is cancelled and the read stops. Its
+`audit_log.exported` entry says `complete: false`, with the number of entries already sent.
+
+:::note[Exports are for people, bundles are for proof]
+A CSV can be edited in any text editor, so it proves nothing on its own. To give someone the log in a form they
+can check was not changed, export a bundle: see [verifying the log](/docs/integrity/verify/).
+:::

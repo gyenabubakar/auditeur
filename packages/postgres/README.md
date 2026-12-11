@@ -24,17 +24,17 @@ await db.transaction(async (tx) => {
 });
 ```
 
-- [Setting up Postgres](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/setup.md)
-- [Drizzle](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/drizzle.md)
-- [node-postgres](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/node-postgres.md)
-- [The write path](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/write-path.md)
-- [Running the sealer](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/sealer.md)
-- [Hardening with roles](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/roles.md)
-- [Backups and crypto-shredding](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/backups.md)
-- [Rotating the KEK](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/rotating-the-kek.md)
-- [Performance](https://github.com/gyenabubakar/auditeur/blob/main/docs/postgres/performance.md)
-- [Erasure and access requests](https://github.com/gyenabubakar/auditeur/blob/main/docs/privacy/requests.md)
-- [Legal holds](https://github.com/gyenabubakar/auditeur/blob/main/docs/privacy/holds.md)
-- [Retention and purge](https://github.com/gyenabubakar/auditeur/blob/main/docs/privacy/retention.md)
+- [Setting up Postgres](https://auditeur.dev/docs/getting-started/setup/)
+- [Drizzle](https://auditeur.dev/docs/postgres/drizzle/)
+- [node-postgres](https://auditeur.dev/docs/postgres/node-postgres/)
+- [The write path](https://auditeur.dev/docs/postgres/write-path/)
+- [Running the sealer](https://auditeur.dev/docs/postgres/sealer/)
+- [Hardening with roles](https://auditeur.dev/docs/postgres/roles/)
+- [Backups and crypto-shredding](https://auditeur.dev/docs/postgres/backups/)
+- [Rotating the KEK](https://auditeur.dev/docs/postgres/rotating-the-kek/)
+- [Performance](https://auditeur.dev/docs/postgres/performance/)
+- [Erasure and access requests](https://auditeur.dev/docs/privacy/requests/)
+- [Legal holds](https://auditeur.dev/docs/privacy/holds/)
+- [Retention and purge](https://auditeur.dev/docs/privacy/retention/)
 
 Postgres 15 to 18, through `pg` or Drizzle's own driver (`drizzle-orm/postgres`).

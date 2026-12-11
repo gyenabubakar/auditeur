@@ -32,6 +32,7 @@ await build({
   keyStore,
   tx: null,
   resolvers: {},
+  defaultTier: null,
   causedBy: null,
   batchId: null,
 });
@@ -47,6 +48,14 @@ describe('building one entry', () => {
       defaultTenant: undefined,
     });
 
-    await build({ prepared, keyStore, tx: null, resolvers: {}, causedBy: null, batchId: null });
+    await build({
+      prepared,
+      keyStore,
+      tx: null,
+      resolvers: {},
+      defaultTier: null,
+      causedBy: null,
+      batchId: null,
+    });
   });
 });

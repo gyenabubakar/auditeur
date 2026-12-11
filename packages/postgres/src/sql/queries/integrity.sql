@@ -107,9 +107,9 @@ order by s.sealed_at, h.tenant_id
 limit $1::int
 
 -- name: insert_receipt
--- $1: anchor, $2: tenant, $3: sequence, $4: receipt.
-insert into {{receipts}} (anchor, tenant_id, sequence, receipt)
-values ($1, $2, $3::bigint, $4)
+-- $1: anchor, $2: tenant, $3: sequence, $4: receipt, $5: disagrees.
+insert into {{receipts}} (anchor, tenant_id, sequence, receipt, disagrees)
+values ($1, $2, $3::bigint, $4, $5::boolean)
 on conflict (anchor, tenant_id, sequence) do nothing
 
 -- name: unanchored
@@ -125,7 +125,8 @@ limit $2::int
 -- name: anchor_lag
 -- $1: anchor.
 select count(*)::text as behind,
-  to_char(min(c.created_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as oldest
+  to_char(min(c.created_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as oldest,
+  (select count(*) from {{receipts}} d where d.anchor = $1 and d.disagrees)::text as disagrees
 from {{checkpoints}} c
 where not exists (
   select 1 from {{receipts}} r
