@@ -7,7 +7,7 @@
     "dev": "astro dev",
     "build": "astro build && pagefind --site dist",
     "preview": "astro preview",
-    "typecheck": "astro check",
+    "typecheck": "astro check && node scripts/check-code.ts",
     "check-code": "node scripts/check-code.ts"
   },
   "dependencies": {

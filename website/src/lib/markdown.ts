@@ -6,7 +6,7 @@ import type { SupportedLanguages } from '@pierre/diffs';
 import type { Element, Root as HastRoot, Text } from 'hast';
 import type { Root as MdastRoot } from 'mdast';
 import { renderIcon } from './icons';
-import { docsTwoslasher } from './twoslash';
+import { codeWithoutTypes, readCache, twoslashKey } from './twoslash-cache';
 
 /**
  * Errors thrown while rendering pages. Astro's content loader only logs a page that fails to render and
@@ -179,29 +179,33 @@ function escapeHtml(text: string) {
 }
 
 /**
- * Runs the TypeScript compiler over a snippet.
- * `// ^?` under an identifier shows its inferred type; `// @errors: 2322` marks an error the page expects.
- * Any other compiler error fails the build, so example code can't quietly stop type-checking.
+ * Shows a twoslash block with the types scripts/check-code.ts saved for it: `// ^?` boxes and the errors the
+ * block expects (`// @errors: 2322`). Rendering never runs the compiler. A block with no saved entry (it changed
+ * and the check has not run yet) shows plain code.
  *
  * Pierre has no Shiki-transformer hook, so results go in through its line annotations: each annotated line
  * gets a `<slot name="annotation-N">` below it in the shadow DOM, filled by the elements returned here.
  */
-function typecheck(source: string, lang: string) {
-  const result = docsTwoslasher()(source, lang);
+function withTypes(source: string, lang: string) {
+  const entry = readCache()[twoslashKey(lang, source)];
+  if (!entry) {
+    return { code: codeWithoutTypes(source).replace(/\n$/, ''), annotations: [], slots: '' };
+  }
+
   const notes = new Map<number, string[]>();
 
   function note(line: number, html: string) {
     notes.set(line, [...(notes.get(line) ?? []), html]);
   }
 
-  for (const query of result.queries) {
+  for (const query of entry.queries) {
     note(
       query.line + 1,
-      `<div class="twoslash-query" style="--column:${query.character}"><code>${escapeHtml(query.text ?? '')}</code></div>`,
+      `<div class="twoslash-query" style="--column:${query.character}"><code>${escapeHtml(query.text)}</code></div>`,
     );
   }
 
-  for (const error of result.errors) {
+  for (const error of entry.errors) {
     note(
       error.line + 1,
       `<div class="twoslash-error" style="--column:${error.character}"><code>${escapeHtml(error.text)}</code><span>ts(${error.code})</span></div>`,
@@ -214,7 +218,7 @@ function typecheck(source: string, lang: string) {
   );
 
   return {
-    code: result.code.replace(/\n$/, ''),
+    code: entry.code.replace(/\n$/, ''),
     annotations: [...notes.keys()].map((lineNumber) => ({ lineNumber })),
     slots: slots.join(''),
   };
@@ -243,7 +247,7 @@ export async function renderCodeBlock(source: string, lang: string, title?: stri
  * declarative shadow root so it needs no client JS.
  * Meta: ```ts title="task.ts"  — the title becomes the file header.
  *       ```ts diff              — each line starts with "+", "-" or a space; rendered as a diff.
- *       ```ts twoslash          — type-checked; `// ^?` shows inferred types (see typecheck()).
+ *       ```ts twoslash          — `// ^?` shows inferred types from the saved check results (see withTypes()).
  */
 export function rehypePierre() {
   return async (tree: HastRoot) => {
@@ -304,7 +308,7 @@ export function rehypePierre() {
           },
         });
       } else if (/(^|\s)twoslash(\s|$)/.test(meta) && (lang === 'ts' || lang === 'tsx')) {
-        const checked = typecheck(source, lang);
+        const checked = withTypes(source, lang);
         contents = checked.code;
         slots = checked.slots;
         render = preloadFile({

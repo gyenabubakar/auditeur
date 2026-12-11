@@ -16,7 +16,7 @@ function drizzlePaths() {
 
 let twoslasher: ReturnType<typeof createTwoslasher> | undefined;
 
-/** The compiler docs code runs through: the settings of a strict app on Node. Shared by the site and check-code. */
+/** The compiler docs code runs through: the settings of a strict app on Node. Only scripts/check-code.ts uses it. */
 export function docsTwoslasher() {
   twoslasher ??= createTwoslasher({
     compilerOptions: {

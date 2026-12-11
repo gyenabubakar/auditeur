@@ -1527,7 +1527,7 @@ html.dark diffs-container {
 }
 
 /*
- * Twoslash results (src/lib/markdown.ts → typecheck()), slotted under their line. Same font and size as the
+ * Twoslash results (src/lib/markdown.ts → withTypes()), slotted under their line. Same font and size as the
  * code, so `--column` in ch lines each note up under the identifier or error it belongs to.
  */
 .twoslash-notes {
