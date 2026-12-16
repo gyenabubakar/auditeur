@@ -12,12 +12,12 @@ throws again what your function threw. The entries your function writes carry th
 
 ## Setup
 
-Register the agent events and your own event. `document.updated` is the event the tool writes:
+Add the agent events and your own event to `events`. `document.updated` is the event the tool writes:
 
 ```ts twoslash title="audit.ts"
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur, defineEvent } from 'auditeur';
-import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 import * as z from 'zod';
 
@@ -31,7 +31,7 @@ export const DocumentUpdated = defineEvent('document.updated', {
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  events: { ...agents, DocumentUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 ```
@@ -44,7 +44,7 @@ First, write the work of the tool as a function. It logs `document.updated` wher
 // @filename: audit.ts
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur, defineEvent } from 'auditeur';
-import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 import * as z from 'zod';
 
@@ -58,15 +58,15 @@ export const DocumentUpdated = defineEvent('document.updated', {
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  events: { ...agents, DocumentUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: rename.ts
 // ---cut---
-import { DocumentUpdated } from './audit';
+import { audit } from './audit';
 
 export async function rename(id: string, title: string) {
-  await DocumentUpdated.log({
+  await audit.log.DocumentUpdated({
     target: { id },
     changes: { before: null, after: { title } },
   });
@@ -79,6 +79,9 @@ Create the tool with `tool()` of `@langchain/core` and wrap that work. A tool's 
 `config.toolCall.id`: pass it as `toolCallId`. `keep` names the arguments whose values are stored:
 
 ```ts twoslash title="rename-tool.ts"
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
 // @filename: rename.ts
 export declare function rename(id: string, title: string): Promise<string>;
 // @filename: rename-tool.ts
@@ -86,11 +89,13 @@ export declare function rename(id: string, title: string): Promise<string>;
 import { tool } from '@langchain/core/tools';
 import { auditToolCall } from 'auditeur/integrations/agents';
 import * as z from 'zod';
+import { audit } from './audit';
 import { rename } from './rename';
 
 export const renameDocument = tool(
   (input: { id: string; title: string }, config) =>
     auditToolCall(
+      audit,
       {
         tool: 'rename_document',
         toolCallId: config?.toolCall?.id,
@@ -138,7 +143,7 @@ Run the graph inside the context that holds the agent. The context follows the c
 // @filename: audit.ts
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur, defineEvent } from 'auditeur';
-import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 import * as z from 'zod';
 
@@ -152,7 +157,7 @@ export const DocumentUpdated = defineEvent('document.updated', {
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  events: { ...agents, DocumentUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: rename-tool.ts
@@ -209,14 +214,20 @@ with `Command({ resume })`, LangGraph runs the whole tool again. That second run
 and it runs in the request that resumes, so that request must set the agent in the context again:
 
 ```ts twoslash title="delete-tool.ts"
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
+// @filename: delete-tool.ts
+// ---cut---
 import { tool } from '@langchain/core/tools';
 import { interrupt } from '@langchain/langgraph';
 import { auditToolCall } from 'auditeur/integrations/agents';
 import * as z from 'zod';
+import { audit } from './audit';
 
 export const deleteFile = tool(
   (input: { path: string }) =>
-    auditToolCall({ tool: 'delete_file', arguments: input }, async () => {
+    auditToolCall(audit, { tool: 'delete_file', arguments: input }, async () => {
       const answer = interrupt({ question: `Delete ${input.path}?` });
 
       return answer === 'yes' ? `Deleted ${input.path}` : 'Not deleted';
@@ -230,5 +241,5 @@ export const deleteFile = tool(
 ```
 
 LangGraph does not record who answered. To store it, add `approval: { decision: 'approved', by, at, via: 'app' }` to
-the first argument of `auditToolCall()`, from where your app stored the answer. See
+the call argument of `auditToolCall()`, from where your app stored the answer. See
 [Approvals](/docs/ai-agents/#approvals) for the fields.

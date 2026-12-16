@@ -4,7 +4,7 @@ description: 'How to decide what goes in the audit log and what does not, with g
 ---
 
 An audit log is only useful if you can find the entries that matter. This page helps you decide what to log,
-with examples of good and bad entries. Read it before you go through your app adding `.log()` calls.
+with examples of good and bad entries. Read it before you go through your app adding `audit.log.Event()` calls.
 
 ## The one question
 
@@ -29,15 +29,15 @@ log it. If none of them would, it is noise. Noise makes the real entries harder 
 | Data leaving the system                    | Ada exports every member as CSV                         | `DataExported`                                                                                 |
 | Data removed on purpose                    | Ada deletes a workspace, or a person is erased          | `WorkspaceDeleted`, `data.erased`                                                              |
 | Settings that weaken security              | Ada widens the IP allow-list to `0.0.0.0/0`             | your own event                                                                                 |
-| Refusals                                   | Lin, still a member, tries to change a role             | `MemberRoleUpdated.deny()`                                                                     |
+| Refusals                                   | Lin, still a member, tries to change a role             | `audit.deny.MemberRoleUpdated()`                                                               |
 | Views of sensitive records, where required | Jon opens a patient record in a health app              | your own access event                                                                          |
 | The human response to an incident          | Jon takes on the incident, then closes it               | `IncidentAcknowledged`, `IncidentResolved`                                                     |
 | Money and contract changes made by people  | Staff give Acme a refund, or change its plan            | your own event, or [Stripe](/docs/integrations/stripe/) and [Polar](/docs/integrations/polar/) |
 | Actions an AI agent took for a person      | `support-bot` resets Sam's password because Sam asked   | any event, with the `agent` actor                                                              |
 
-A few of these need more than a `.log()` call:
+A few of these need more than an `audit.log.Event()` call:
 
-- **Refusals** are logged with `Event.deny({ …, reason })`. A refusal is often the most interesting entry of all:
+- **Refusals** are logged with `audit.deny.Event({ …, reason })`. A refusal is often the most interesting entry of all:
   it is where someone tried to go past their rights.
 - **Failed sign-ins** come in floods during an attack. `AuthLoginFailed` [coalesces](/docs/delivery/alerts/#coalescing) them: past 5 tries from the same
   IP for the same account in 10 minutes, Auditeur counts the rest and writes one summary entry with the exact count.
@@ -78,23 +78,17 @@ import { WorkspaceSettingsUpdated } from 'auditeur/events/workspace';
 import { drizzle } from 'drizzle-orm/postgres';
 export const db = drizzle(process.env.DATABASE_URL!);
 export const database = drizzleAdapter(db);
-export const audit = auditeur({ database, events: [WorkspaceSettingsUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
+export const audit = auditeur({ database, events: { WorkspaceSettingsUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
 // @filename: settings.ts
 // ---cut---
-import { WorkspaceSettingsUpdated } from 'auditeur/events/workspace';
-import { db } from './server/db';
+import { audit, db } from './server/db';
 
 // Acme's settings before and after Ada's change, as your app holds them.
 declare const before: { sessionTimeoutMinutes: number; slackWebhookUrl: string; ipAllowList: string[] };
 declare const after: typeof before;
 
 await db.transaction(async (tx) => {
-  await WorkspaceSettingsUpdated.log({
+  await audit.log.WorkspaceSettingsUpdated({
     tx,
     target: { id: 'tenant_acme', name: 'Acme' },
     changes: { before, after },
@@ -150,12 +144,7 @@ const SettingsUpdated = defineEvent('workspace.settings_updated', {
   privacy: { 'changes.slackWebhookUrl': secret({ mask: 'fingerprint' }) },
 });
 const database = drizzleAdapter(db);
-const audit = auditeur({ database, events: [SettingsUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
+const audit = auditeur({ database, events: { SettingsUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
 // Acme's settings before and after Ada's change, as your app holds them.
 declare const before: { sessionTimeoutMinutes: number; slackWebhookUrl: string; ipAllowList: string[] };
 declare const after: typeof before;
@@ -168,7 +157,7 @@ if (changes.fields.length > 0) {
   await db.transaction(async (tx) => {
     // …save the new settings with `tx`…
 
-    await SettingsUpdated.log({ tx, target: { id: 'tenant_acme', name: 'Acme' }, changes });
+    await audit.log.SettingsUpdated({ tx, target: { id: 'tenant_acme', name: 'Acme' }, changes });
   });
 }
 ```
@@ -251,7 +240,7 @@ import { MemberRoleUpdated } from 'auditeur/events/members';
 
 export const audit = auditeur({
   database,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   dev: process.env.NODE_ENV !== 'production' && {
     auditedTables: ['members', 'api_keys', 'workspace_settings'],

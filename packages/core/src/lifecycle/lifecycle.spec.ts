@@ -29,7 +29,7 @@ describe('retention', () => {
   it('refuses a bad duration, an unknown default, and an event in a tier it does not list', () => {
     const database = memoryAdapter();
     function make(retention: { tiers: Record<string, string>; default: string }) {
-      return createInstance({ database, events: [], keys: { kek: TEST_KEK }, retention }, true);
+      return createInstance({ database, events: {}, keys: { kek: TEST_KEK }, retention }, true);
     }
 
     expect(() => make({ tiers: { standard: '1 year' }, default: 'standard' })).toThrow(
@@ -45,7 +45,7 @@ describe('retention', () => {
       createInstance(
         {
           database,
-          events: [Noisy],
+          events: { Noisy },
           keys: { kek: TEST_KEK },
           retention: { tiers: { standard: '1y' }, default: 'standard' },
         },
@@ -60,21 +60,21 @@ describe('retention', () => {
     const Plain = defineEvent('page.closed', { standalone: true });
     const app = auditeur({
       database,
-      events: [Noisy, Plain],
+      events: { Noisy, Plain },
       keys: { kek: TEST_KEK },
       retention: { tiers: { standard: '1y', noisy: '30d' }, default: 'standard' },
     });
 
-    const plain = await app.context.run(CONTEXT, () => Plain.log({}));
+    const plain = await app.context.run(CONTEXT, () => app.log.Plain({}));
 
-    await app.context.run(CONTEXT, () => Noisy.log({}));
+    await app.context.run(CONTEXT, () => app.log.Noisy({}));
     await app.seal();
     expect(plain.tier).toBe('standard');
 
     // As the CLI builds it: no events, and only the tiers it was told about.
     const job = auditeur({
       database,
-      events: [],
+      events: {},
       keys: { kek: TEST_KEK },
       retention: { tiers: { long: '7y' }, default: 'long' },
     });
@@ -91,7 +91,7 @@ describe('retention', () => {
 
   it('warns once, when the sealer first runs, if no retention was chosen', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const audit = auditeur({ database: memoryAdapter(), events: [], keys: { kek: TEST_KEK } });
+    const audit = auditeur({ database: memoryAdapter(), events: {}, keys: { kek: TEST_KEK } });
 
     expect(warn).not.toHaveBeenCalled();
 
@@ -112,11 +112,11 @@ describe('access events and dev checks', () => {
     });
     const database = memoryAdapter();
     const audit = createInstance(
-      { database, events: [ProfileViewed], keys: { kek: TEST_KEK } },
+      { database, events: { ProfileViewed }, keys: { kek: TEST_KEK } },
       true,
     );
     function view(who: typeof ADA) {
-      return audit.context.run(CONTEXT, () => ProfileViewed.log({ affectedUser: who }));
+      return audit.context.run(CONTEXT, () => audit.log.ProfileViewed({ affectedUser: who }));
     }
 
     await view(ADA);
@@ -124,7 +124,7 @@ describe('access events and dev checks', () => {
     await view({ id: 'usr_bob', email: 'bob@example.com', name: 'Bob' });
     // A refused look is never folded into an allowed one.
     await audit.context.run(CONTEXT, () =>
-      ProfileViewed.deny({ affectedUser: ADA, reason: 'not their team' }),
+      audit.deny.ProfileViewed({ affectedUser: ADA, reason: 'not their team' }),
     );
 
     expect(database.entries().map((entry) => entry.index.outcome)).toEqual([
@@ -165,13 +165,13 @@ describe('access events and dev checks', () => {
 
     for (const dev of [false, true]) {
       const audit = createInstance(
-        { database: memoryAdapter(), events: [Contact], keys: { kek: TEST_KEK }, dev },
+        { database: memoryAdapter(), events: { Contact }, keys: { kek: TEST_KEK }, dev },
         true,
       );
 
       for (let i = 0; i < 2; i++) {
         await audit.context.run(CONTEXT, () =>
-          Contact.log({ metadata: { email: 'ada@example.com' } }),
+          audit.log.Contact({ metadata: { email: 'ada@example.com' } }),
         );
       }
     }
@@ -185,13 +185,13 @@ describe('audit.exportForSubject()', () => {
   it('decrypts only that person’s data, groups by action, and logs the export', async () => {
     const database = memoryAdapter();
     const audit = createInstance(
-      { database, events: [MemberRoleUpdated], keys: { kek: TEST_KEK } },
+      { database, events: { MemberRoleUpdated }, keys: { kek: TEST_KEK } },
       true,
     );
 
     await audit.context.run(CONTEXT, () =>
       database.transaction((tx) =>
-        MemberRoleUpdated.log({
+        audit.log.MemberRoleUpdated({
           tx,
           target: { id: ADA.id, name: 'Member' },
           affectedUser: ADA,
@@ -229,7 +229,7 @@ describe('audit.exportForSubject()', () => {
     const masked = createInstance(
       {
         database,
-        events: [],
+        events: {},
         keys: { kek: TEST_KEK },
         authorize: () => ({ allow: true, pii: 'mask' }),
       },

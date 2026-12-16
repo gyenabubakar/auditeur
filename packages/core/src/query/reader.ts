@@ -1,9 +1,11 @@
 import { currentStore } from '~/context.ts';
+import { byName } from '~/named-methods.ts';
 import { sha256Hex } from '~/seal-hash.ts';
 import type { AuditReader } from '~/auditeur-types.ts';
 import type { JsonObject } from '~/canonicalize.ts';
-import type { AuditContext, AuditEvent } from '~/events/index.ts';
+import type { AuditContext, AuditEvent, EventMap } from '~/events/index.ts';
 import { exportLines, toStream } from './export.ts';
+import { normalizeFilter } from './filter.ts';
 import { AuditLogExported, AuditLogViewed } from './internal-events.ts';
 import { loggedFilter, prepareRead, readPage } from './read.ts';
 import type { ExportOptions } from './export.ts';
@@ -29,13 +31,22 @@ export interface ReaderDeps {
 const READ_LOG_WINDOW_MS = 10 * 60_000;
 
 /** The read methods as `bound`, or else the current context, reads them. */
-export function readerFor(deps: ReaderDeps, bound: AuditContext | null): AuditReader {
+export function readerFor(
+  deps: ReaderDeps,
+  bound: AuditContext | null,
+  events: EventMap,
+): AuditReader {
   function who(): AuditContext | undefined {
     return bound ?? currentStore()?.context;
   }
 
   return {
     query: (queryOptions = {}) => query(deps, queryOptions, who()),
+    read: byName(events, (event) => (given: QueryOptions = {}) => {
+      const filter = { ...normalizeFilter(given.filter ?? {}), action: [event.action] };
+
+      return query(deps, { ...given, filter }, who()) as never;
+    }),
     export: (exportOptions) => exportAs(deps, exportOptions, who()),
     exportStream: (exportOptions) => exportStreamAs(deps, exportOptions, who()),
   };

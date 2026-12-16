@@ -53,10 +53,8 @@ import { auditeur } from 'auditeur';
 import { AUDITED_TABLES, EVENTS } from './audit-events';
 import { db } from './db';
 
-const database = drizzleAdapter(db);
-
 export const audit = auditeur({
-  database,
+  database: drizzleAdapter(db),
   events: EVENTS,
   keys: { kek: process.env.AUDITEUR_KEK! },
   signing: {
@@ -66,24 +64,19 @@ export const audit = auditeur({
   },
   dev: process.env.NODE_ENV !== 'production' && { auditedTables: AUDITED_TABLES },
 });
-
-// Types `tx` in `Event.log()` as this app's transaction.
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
 ```
 
-With node-postgres, `pgAdapter(pool)` from `@auditeur/postgres/pg`. `events` lists every event
-the app writes, catalog ones included; logging an event that isn't listed fails. Keep the events
+With node-postgres, `pgAdapter(pool)` from `@auditeur/postgres/pg`. `events` is an object of
+every event the app writes, catalog ones included, keyed by the name you call it with, such as
+`audit.log.MemberRoleUpdated()`. An event that isn't listed has no method, so a typo or a
+missing event is a compile error. `tx` is typed by the instance. Keep the events
 and `AUDITED_TABLES` (the tables whose changes must be audited) in one module next to it.
 
 Done when the server starts with the instance imported.
 
 ### 4. Set the context for every request
 
-`tenantId` and `actor` come from `audit.context.run()`, so each `.log()` call doesn't repeat
+`tenantId` and `actor` come from `audit.context.run()`, so each `audit.log.Event()` call doesn't repeat
 them. Wrap each request once, where the app already knows the user (middleware, a server hook,
 a route wrapper):
 
@@ -129,13 +122,13 @@ code. Change the list as they ask.
 
 ### 7. Log each event
 
-Call `.log()` inside the transaction that makes the change, with `tx`:
+Call `audit.log.Event()` inside the transaction that makes the change, with `tx`:
 
 ```ts
 await db.transaction(async (tx) => {
   await tx.update(members).set({ role: 'admin' }).where(eq(members.id, member.id));
 
-  await MemberRoleUpdated.log({
+  await audit.log.MemberRoleUpdated({
     tx,
     target: { id: member.id, name: member.name },
     affectedUser: { id: member.id, email: member.email, name: member.name },
@@ -146,7 +139,7 @@ await db.transaction(async (tx) => {
 
 - **Read `before` inside the transaction**, with `for update` when the row may change
   concurrently, so `before` is what this change really replaced.
-- **A refused action** (no permission) is logged with `Event.deny({ ..., reason })`, outside any
+- **A refused action** (no permission) is logged with `audit.deny.Event({ ..., reason })`, outside any
   transaction: it commits on its own, even when the request fails. It takes a second
   connection: with a pool of one connection, call it after the transaction ends. Writes with
   `tx` need no second connection.

@@ -32,7 +32,7 @@ export const RoleUpdated = MemberRoleUpdated.extend({ tier: 'critical' });
 
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [PageViewed, RoleUpdated, MemberInvited],
+  events: { PageViewed, MemberRoleUpdated: RoleUpdated, MemberInvited },
   keys: { kek: process.env.AUDITEUR_KEK! },
   retention: {
     tiers: { critical: '7y', standard: '1y', noisy: '90d' },
@@ -95,7 +95,7 @@ const pool = new pg.Pool({ connectionString: process.env.RETENTION_DATABASE_URL 
 
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [],
+  events: {},
   keys: { kek: process.env.AUDITEUR_KEK! },
   signing: {
     current: { keyId: 'sig_2026_01', privateKey: process.env.AUDITEUR_SIGNING_KEY! },
@@ -116,7 +116,7 @@ import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.RETENTION_DATABASE_URL });
 const audit = auditeur({
   database: pgAdapter(pool),
-  events: [],
+  events: {},
   keys: { kek: process.env.AUDITEUR_KEK! },
   signing: { current: { keyId: 'sig_2026_01', privateKey: process.env.AUDITEUR_SIGNING_KEY! } },
   retention: { tiers: { critical: '7y', standard: '1y', noisy: '90d' }, default: 'standard' },
@@ -234,7 +234,7 @@ import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.RETENTION_DATABASE_URL });
 const audit = auditeur({
   database: pgAdapter(pool),
-  events: [],
+  events: {},
   keys: { kek: process.env.AUDITEUR_KEK! },
   signing: { current: { keyId: 'sig_2026_01', privateKey: process.env.AUDITEUR_SIGNING_KEY! } },
   retention: { tiers: { critical: '7y', standard: '1y', noisy: '90d' }, default: 'standard' },
@@ -283,7 +283,7 @@ const PageViewed = defineEvent('page.viewed', { standalone: true, tier: 'noisy' 
 const RoleUpdated = MemberRoleUpdated.extend({ tier: 'critical' });
 const audit = auditeur({
   database: pgAdapter(pool),
-  events: [PageViewed, RoleUpdated, MemberInvited],
+  events: { PageViewed, MemberRoleUpdated: RoleUpdated, MemberInvited },
   keys: { kek: process.env.AUDITEUR_KEK! },
   retention: { tiers: { critical: '7y', standard: '1y', noisy: '90d' }, default: 'standard' },
 });

@@ -23,7 +23,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK!, kekId: 'kek_1' },
 });
 ```
@@ -52,7 +52,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 // ---cut---
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: {
     kek: process.env.AUDITEUR_KEK!,
     kekId: 'kek_1',
@@ -75,7 +75,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 // ---cut---
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: {
     kek: process.env.AUDITEUR_KEK!, // now holds the new KEK
     kekId: 'kek_2',
@@ -109,7 +109,7 @@ import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: {
     kek: process.env.AUDITEUR_KEK!,
     kekId: 'kek_2',

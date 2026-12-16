@@ -1,21 +1,4 @@
-import type { DatabaseAdapter } from '~/adapter.ts';
 import type { ApiKeySnapshot, EventSource } from '~/types.ts';
-
-/**
- * Augment this to type `tx` in `Event.log()` with your adapter's transaction:
- *
- * ```ts
- * declare module 'auditeur' {
- *   interface Register {
- *     database: typeof database;
- *   }
- * }
- * ```
- */
-// oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type
-export interface Register {}
-
-export type RegisteredTx = Register extends { database: DatabaseAdapter<infer Tx> } ? Tx : unknown;
 
 export type AffectedUserMode = 'required' | 'optional' | 'none';
 
@@ -173,7 +156,7 @@ export type TxField<Tx, Standalone extends boolean> = Standalone extends true
     ? { tx?: null }
     : { tx: Tx };
 
-export type LogInput<D extends EventDef, Tx = RegisteredTx> = EntryFields<D, true> &
+export type LogInput<D extends EventDef, Tx = unknown> = EntryFields<D, true> &
   TxField<Tx, D['standalone']>;
 
 export type StageInput<D extends EventDef> = EntryFields<D, true>;

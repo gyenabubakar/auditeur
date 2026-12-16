@@ -44,7 +44,7 @@ import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: read.ts
@@ -239,8 +239,9 @@ export const RoleUpdated = MemberRoleUpdated.extend({
 });
 ```
 
-Register `RoleUpdated` in `events` in place of `MemberRoleUpdated`. Your labels and descriptions are merged with
-the event's own; for a locale both have, yours wins.
+Put the extension in `events`, in place of the original: `events: { MemberRoleUpdated: RoleUpdated }`. Keep the key, and
+your code keeps calling `audit.log.MemberRoleUpdated()`. Your labels and descriptions are merged with the event's own;
+for a locale both have, yours wins.
 
 ## Versions
 
@@ -314,7 +315,7 @@ import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 const asAda = audit.bind({ tenantId: 'tenant_acme', actor: { type: 'user', id: 'usr_ada' } });
@@ -367,7 +368,7 @@ import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // ---cut---
@@ -387,7 +388,7 @@ import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 declare function sessionOf(request: Request): Promise<{ userId: string; orgId: string }>;

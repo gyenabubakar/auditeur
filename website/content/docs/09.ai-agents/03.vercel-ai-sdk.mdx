@@ -5,19 +5,19 @@ description: 'Log every tool call of generateText and streamText in the Vercel A
 icon: ph-lightning
 ---
 
-`auditTools(tools)` wraps the `execute` of each tool of the Vercel AI SDK (`ai`), so every call of `generateText()` or
+`auditTools(audit, tools)` wraps the `execute` of each tool of the Vercel AI SDK (`ai`), so every call of `generateText()` or
 `streamText()` is logged with the agent from the context, and the entries the tool writes carry the call's ID.
 `auditApprovals()` logs tool approvals: who approved a call, and when. The ideas behind both are in
 [AI agents & MCP](/docs/ai-agents/).
 
 ## Setup
 
-Register the agent events and your own event. `document.updated` is the event the tool writes:
+Add the agent events and your own event to `events`. `document.updated` is the event the tool writes:
 
 ```ts twoslash title="audit.ts"
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur, defineEvent } from 'auditeur';
-import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 import * as z from 'zod';
 
@@ -31,7 +31,7 @@ export const DocumentUpdated = defineEvent('document.updated', {
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  events: { ...agents, DocumentUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 ```
@@ -44,7 +44,7 @@ First, a tool that writes. Its `execute` logs `document.updated`, like any code 
 // @filename: audit.ts
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur, defineEvent } from 'auditeur';
-import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 import * as z from 'zod';
 
@@ -58,20 +58,20 @@ export const DocumentUpdated = defineEvent('document.updated', {
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  events: { ...agents, DocumentUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: rename.ts
 // ---cut---
 import { tool } from 'ai';
 import * as z from 'zod';
-import { DocumentUpdated } from './audit';
+import { audit } from './audit';
 
 export const renameDocument = tool({
   description: 'Rename a document',
   inputSchema: z.object({ id: z.string(), title: z.string() }),
   execute: async ({ id, title }) => {
-    await DocumentUpdated.log({
+    await audit.log.DocumentUpdated({
       target: { id },
       changes: { before: null, after: { title } },
     });
@@ -81,13 +81,13 @@ export const renameDocument = tool({
 });
 ```
 
-Then wrap your tools with `auditTools()`. The second argument names the arguments to keep, and which tools only read:
+Then wrap your tools with `auditTools()`. The third argument names the arguments to keep, and which tools only read:
 
 ```ts twoslash title="tools.ts"
 // @filename: audit.ts
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur, defineEvent } from 'auditeur';
-import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 import * as z from 'zod';
 
@@ -101,19 +101,19 @@ export const DocumentUpdated = defineEvent('document.updated', {
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  events: { ...agents, DocumentUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: rename.ts
 import { tool } from 'ai';
 import * as z from 'zod';
-import { DocumentUpdated } from './audit';
+import { audit } from './audit';
 
 export const renameDocument = tool({
   description: 'Rename a document',
   inputSchema: z.object({ id: z.string(), title: z.string() }),
   execute: async ({ id, title }) => {
-    await DocumentUpdated.log({
+    await audit.log.DocumentUpdated({
       target: { id },
       changes: { before: null, after: { title } },
     });
@@ -126,9 +126,11 @@ export const renameDocument = tool({
 import { tool } from 'ai';
 import { auditTools } from 'auditeur/integrations/ai-sdk';
 import * as z from 'zod';
+import { audit } from './audit';
 import { renameDocument } from './rename';
 
 export const tools = auditTools(
+  audit,
   {
     rename_document: renameDocument,
     list_documents: tool({
@@ -147,14 +149,14 @@ Run the model inside the context that holds the agent, and pass the wrapped tool
 // @filename: audit.ts
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur } from 'auditeur';
-import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 
 const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled, AgentToolRead],
+  events: { ...agents },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: tools.ts
@@ -197,14 +199,20 @@ a call is still one entry: both are your own agent using one tool, so the inner 
 only the tools:
 
 ```ts twoslash title="mcp-tools.ts"
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
+// @filename: mcp-tools.ts
+// ---cut---
 import { createMCPClient } from '@ai-sdk/mcp';
 import { auditTools } from 'auditeur/integrations/ai-sdk';
+import { audit } from './audit';
 
 const client = await createMCPClient({
   transport: { type: 'http', url: 'https://docs.example.com/mcp' },
 });
 
-export const tools = auditTools(await client.tools());
+export const tools = auditTools(audit, await client.tools());
 ```
 
 See [Audit log for an MCP client](/docs/ai-agents/mcp-client/) for `auditMcpClient()`.
@@ -216,11 +224,17 @@ asks a person, then calls `generateText()` again with their answer. No part of t
 pass `by`, and `at` if it is not now. First the tools and the approval rule, shared by both requests:
 
 ```ts twoslash title="approvals.ts"
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
+// @filename: approvals.ts
+// ---cut---
 import { tool } from 'ai';
 import { auditTools } from 'auditeur/integrations/ai-sdk';
 import * as z from 'zod';
+import { audit } from './audit';
 
-export const tools = auditTools({
+export const tools = auditTools(audit, {
   delete_file: tool({
     description: 'Delete a file',
     inputSchema: z.object({ path: z.string() }),
@@ -246,14 +260,14 @@ request that waits as `awaiting_approval`:
 // @filename: audit.ts
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur } from 'auditeur';
-import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 
 const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled, AgentToolRead],
+  events: { ...agents },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: approvals.ts
@@ -276,7 +290,7 @@ export async function ask(messages: ModelMessage[]) {
   return audit.context.run(context, async () => {
     const result = await generateText({ model, tools, toolApproval, messages });
 
-    await auditApprovals(result, { by: lin });
+    await auditApprovals(audit, result, { by: lin });
 
     return result;
   });
@@ -291,14 +305,14 @@ written once.
 // @filename: audit.ts
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur } from 'auditeur';
-import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 
 const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled, AgentToolRead],
+  events: { ...agents },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: approvals.ts
@@ -319,7 +333,7 @@ declare const model: LanguageModel;
 
 export async function resume(messages: ModelMessage[]) {
   return audit.context.run(context, async () => {
-    await auditApprovals(messages, { by: lin, at: new Date() });
+    await auditApprovals(audit, messages, { by: lin, at: new Date() });
 
     return generateText({ model, tools, toolApproval, messages, stopWhen: isStepCount(3) });
   });

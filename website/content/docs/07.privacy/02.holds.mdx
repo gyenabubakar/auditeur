@@ -22,7 +22,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [],
+  events: {},
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 ```
@@ -45,7 +45,7 @@ import { pgAdapter } from '@auditeur/postgres/pg';
 import { auditeur } from 'auditeur';
 import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-const audit = auditeur({ database: pgAdapter(pool), events: [], keys: { kek: process.env.AUDITEUR_KEK! } });
+const audit = auditeur({ database: pgAdapter(pool), events: {}, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
 const hold = await audit.hold({
   tenantId: 'tenant_acme',
@@ -85,7 +85,7 @@ import { pgAdapter } from '@auditeur/postgres/pg';
 import { auditeur } from 'auditeur';
 import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-const audit = auditeur({ database: pgAdapter(pool), events: [], keys: { kek: process.env.AUDITEUR_KEK! } });
+const audit = auditeur({ database: pgAdapter(pool), events: {}, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
 const active = await audit.holds({ tenantId: 'tenant_acme' });
 const all = await audit.holds({ tenantId: 'tenant_acme', active: false }); // released ones too
@@ -132,7 +132,7 @@ import { pgAdapter } from '@auditeur/postgres/pg';
 import { auditeur } from 'auditeur';
 import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-const audit = auditeur({ database: pgAdapter(pool), events: [], keys: { kek: process.env.AUDITEUR_KEK! } });
+const audit = auditeur({ database: pgAdapter(pool), events: {}, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
 import { AuditHoldError } from 'auditeur';
 

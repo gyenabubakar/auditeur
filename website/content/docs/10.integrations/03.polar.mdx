@@ -4,7 +4,7 @@ description: 'Turn verified Polar webhook events into audit entries, written onc
 ---
 
 Polar tells your app about orders, subscriptions and refunds with webhooks. `fromPolarEvent()`, from
-`auditeur/integrations/polar`, turns one verified webhook event into the input of `.log()`. Use it when a change in
+`auditeur/integrations/polar`, turns one verified webhook event into the input of `audit.log.Event()`. Use it when a change in
 Polar should show up in a workspace's audit log, such as "order paid" or "subscription revoked".
 
 ## Define the event
@@ -30,7 +30,7 @@ export const OrderPaid = defineEvent('billing.order_paid', {
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [OrderPaid],
+  events: { OrderPaid },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 ```
@@ -82,7 +82,7 @@ export const OrderPaid = defineEvent('billing.order_paid', {
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [OrderPaid],
+  events: { OrderPaid },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: polar-event.ts
@@ -95,7 +95,7 @@ export declare function verifiedEvent(
 // @filename: route.ts
 // ---cut---
 import { fromPolarEvent } from 'auditeur/integrations/polar';
-import { OrderPaid } from './audit';
+import { audit } from './audit';
 import { verifiedEvent } from './polar-event';
 
 // Your own lookup: which workspace this Polar customer is.
@@ -112,7 +112,7 @@ export async function POST(request: Request): Promise<Response> {
   if (event.type === 'order.paid') {
     const tenantId = await tenantOfCustomer(event.data.customer_id);
 
-    await OrderPaid.log({ tenantId, ...fromPolarEvent(event, { id: headers['webhook-id'] }) });
+    await audit.log.OrderPaid({ tenantId, ...fromPolarEvent(event, { id: headers['webhook-id'] }) });
   }
 
   return new Response(null, { status: 202 });
@@ -122,7 +122,7 @@ export async function POST(request: Request): Promise<Response> {
 Pass the `webhook-id` header as `id`. It is Polar's ID for the event, and it stays the same on every retry. The next
 two parts explain why that matters.
 
-Answer with a 2xx status only after `log()` returns. If the write fails, the route throws, Polar sees an error, and it
+Answer with a 2xx status only after `audit.log.OrderPaid()` returns. If the write fails, the route throws, Polar sees an error, and it
 sends the event again later.
 
 ## What it returns
@@ -165,7 +165,7 @@ the event, not of each entry).
 ## Retried webhooks are written once
 
 Polar retries an event until your route answers with a 2xx status, and it can send some events more than once. An
-[idempotency key](/docs/postgres/write-path/#idempotency) is a name you give an entry so that writing it twice has no effect: when `log()` gets a key already
+[idempotency key](/docs/postgres/write-path/#idempotency) is a name you give an entry so that writing it twice has no effect: when `audit.log.OrderPaid()` gets a key already
 used in the same [tenant](/docs/getting-started/how-it-works/#tenant), it writes nothing and returns the entry that is already there. It does not throw.
 
 The key must be the same on every delivery of one event. The helper picks it in this order:
@@ -206,13 +206,13 @@ export const OrderPaid = defineEvent('billing.order_paid', {
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [OrderPaid],
+  events: { OrderPaid },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: handlers.ts
 import { webhooks } from '@polar-sh/sdk/2026-10';
 import { fromPolarEvent } from 'auditeur/integrations/polar';
-import { OrderPaid } from './audit';
+import { audit } from './audit';
 
 declare function tenantOfCustomer(customerId: string): Promise<string>;
 // ---cut---
@@ -220,7 +220,7 @@ declare function tenantOfCustomer(customerId: string): Promise<string>;
 export async function onOrderPaid(event: webhooks.WebhookOrderPaidPayload) {
   const tenantId = await tenantOfCustomer(event.data.customer_id);
 
-  await OrderPaid.log({ tenantId, ...fromPolarEvent(event) });
+  await audit.log.OrderPaid({ tenantId, ...fromPolarEvent(event) });
 }
 ```
 
@@ -251,13 +251,13 @@ export const OrderPaid = defineEvent('billing.order_paid', {
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [OrderPaid],
+  events: { OrderPaid },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: route.ts
 import { webhooks } from '@polar-sh/sdk/2026-10';
 import { fromPolarEvent } from 'auditeur/integrations/polar';
-import { OrderPaid } from './audit';
+import { audit } from './audit';
 
 declare const event: webhooks.WebhookOrderPaidPayload;
 declare const headers: Record<string, string>;
@@ -266,7 +266,7 @@ declare const tenantId: string;
 // In audit.ts, the schema gains: totalAmount: z.number(), currency: z.string()
 const input = fromPolarEvent(event, { id: headers['webhook-id'] });
 
-await OrderPaid.log({
+await audit.log.OrderPaid({
   tenantId,
   ...input,
   metadata: { ...input.metadata, totalAmount: event.data.total_amount, currency: event.data.currency },

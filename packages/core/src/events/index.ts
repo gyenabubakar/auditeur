@@ -13,8 +13,6 @@ export type {
   EventDef,
   LogInput,
   OriginInput,
-  Register,
-  RegisteredTx,
   StageInput,
   TargetRef,
   TxField,
@@ -32,11 +30,12 @@ export type {
   SubjectSource,
 } from './markers.ts';
 export { jsonPointer } from './paths.ts';
-export { baseOf, bindEvent } from './registry.ts';
-export type { EventRunner } from './registry.ts';
+export { baseOf } from './registry.ts';
 export type {
   AuditEvent,
+  DefOf,
   EventHandle,
+  EventMap,
   EventOptionsRuntime,
   ExtendOptions,
   StagedEntry,

@@ -33,37 +33,42 @@ the pack requires. These are the catalog modules the `soc2` pack takes its event
 
 ```ts twoslash title="events.ts"
 import * as authEvents from 'auditeur/events/auth';
-import * as dataEvents from 'auditeur/events/data';
+import { DataExported, DataImported } from 'auditeur/events/data';
 import * as incidentEvents from 'auditeur/events/incident';
 import * as memberEvents from 'auditeur/events/members';
 import * as workspaceEvents from 'auditeur/events/workspace';
 
-export const events = [
-  ...Object.values(authEvents),
-  ...Object.values(memberEvents),
-  ...Object.values(workspaceEvents),
-  ...Object.values(dataEvents),
-  ...Object.values(incidentEvents),
-];
+export const events = {
+  ...authEvents,
+  ...memberEvents,
+  ...workspaceEvents,
+  ...incidentEvents,
+  DataExported,
+  DataImported,
+};
 ```
+
+Each catalog module is spread into the object. The `data` module is the exception: it also holds events that Auditeur
+writes itself, so the two it takes from you are named one by one.
 
 Then pass them to `auditeur()` with the pack, and set the options the audit needs:
 
 ```ts twoslash title="audit.ts"
 // @filename: events.ts
 import * as authEvents from 'auditeur/events/auth';
-import * as dataEvents from 'auditeur/events/data';
+import { DataExported, DataImported } from 'auditeur/events/data';
 import * as incidentEvents from 'auditeur/events/incident';
 import * as memberEvents from 'auditeur/events/members';
 import * as workspaceEvents from 'auditeur/events/workspace';
 
-export const events = [
-  ...Object.values(authEvents),
-  ...Object.values(memberEvents),
-  ...Object.values(workspaceEvents),
-  ...Object.values(dataEvents),
-  ...Object.values(incidentEvents),
-];
+export const events = {
+  ...authEvents,
+  ...memberEvents,
+  ...workspaceEvents,
+  ...incidentEvents,
+  DataExported,
+  DataImported,
+};
 // @filename: audit.ts
 // ---cut---
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
@@ -104,8 +109,8 @@ impersonation) are optional in the packs. Register them only if you use the feat
 include them. The incident events are not optional: the pack expects your app to log who took on and closed an
 incident.
 
-Registering an event is the easy half. The real work is to **log it where it happens**: call `AuthLoginFailed.log()`
-in the code that refuses a sign-in, `MemberRoleUpdated.log()` where roles change, and so on. Step 5 finds the ones
+Registering an event is the easy half. The real work is to **log it where it happens**: call `audit.log.AuthLoginFailed()`
+in the code that refuses a sign-in, `audit.log.MemberRoleUpdated()` where roles change, and so on. Step 5 finds the ones
 you missed.
 
 ### 2. Keep the events long enough

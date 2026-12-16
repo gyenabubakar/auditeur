@@ -1,6 +1,7 @@
 import { currentStore } from '~/context.ts';
 import { AuditConfigError } from '~/errors.ts';
 import { keptNames, trackToolCall } from '~/integrations/agents/tool-call.ts';
+import type { AuditInstance } from '~/auditeur-types.ts';
 import type { ReadsMode, Verdict } from '~/integrations/agents/tool-call.ts';
 import { verdictOfMcpError, verdictOfResult } from './judge.ts';
 import type { McpToolResult } from './judge.ts';
@@ -38,6 +39,7 @@ const AUDITED = new WeakSet<object>();
  * inside `callTool`: the retries are one entry, not several.
  */
 export function auditMcpClient<C extends McpClientLike>(
+  audit: AuditInstance,
   client: C,
   options: AuditMcpClientOptions = {},
 ): C {
@@ -65,6 +67,7 @@ export function auditMcpClient<C extends McpClientLike>(
       },
       () => original(params, ...rest),
       {
+        audit,
         ...(options.reads === undefined ? {} : { reads: options.reads }),
         judge: judgeCall,
         remote: true,

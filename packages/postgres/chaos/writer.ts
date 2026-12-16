@@ -1,6 +1,6 @@
 // A chaos writer: writes entries in business transactions until it is killed. Some
 // transactions roll back, and some repeat an idempotency key.
-import { app, env, ItemChanged, pick, TENANTS } from './shared.ts';
+import { app, env, pick, TENANTS } from './shared.ts';
 
 const sealing = process.argv[2] === 'inline' ? 'inline' : 'deferred';
 const { pool, audit } = app(env(), sealing);
@@ -32,7 +32,7 @@ async function once(): Promise<void> {
         origin: { ip: '203.0.113.7' },
       },
       () =>
-        audit.log(ItemChanged, {
+        audit.log.ItemChanged({
           tx: client,
           target: { id: `item_${Math.floor(Math.random() * 100)}` },
           affectedUser: { id: pick(people), email: null, name: null },

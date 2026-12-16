@@ -19,7 +19,7 @@ export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [],
+  events: {},
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 ```
@@ -45,7 +45,7 @@ export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [],
+  events: {},
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // ---cut---
@@ -80,7 +80,7 @@ export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [],
+  events: {},
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // ---cut---
@@ -115,7 +115,7 @@ export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [],
+  events: {},
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // ---cut---
@@ -168,7 +168,7 @@ export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [],
+  events: {},
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // ---cut---
@@ -200,7 +200,7 @@ export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [],
+  events: {},
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // ---cut---

@@ -19,7 +19,7 @@ import {
 import { serve } from '~/integrations/_test/http.ts';
 import { stdioPair } from '~/integrations/_test/stdio.ts';
 import { agentDenied, auditToolCall, denyToolCall } from '~/integrations/agents/index.ts';
-import type { TestAudit } from '~/testing/index.ts';
+import type { AgentAudit } from '~/integrations/_test/agents.ts';
 import { auditMcpExtension, auditMcpServer } from './index.ts';
 import type { AuditMcpServerOptions } from './index.ts';
 
@@ -34,7 +34,7 @@ function textOf(result: unknown): string {
 }
 
 /** What Sociales does: a tool runner that catches every error, and calls a nested function. */
-function registerSocialesTools(server: McpServer, audit: TestAudit): void {
+function registerSocialesTools(server: McpServer, audit: AgentAudit): void {
   async function runTool<R>(work: () => Promise<R>) {
     try {
       return { content: [{ type: 'text' as const, text: JSON.stringify(await work()) }] };
@@ -48,7 +48,7 @@ function registerSocialesTools(server: McpServer, audit: TestAudit): void {
   server.registerTool(
     'update_document',
     { description: 'Update a document', inputSchema: z.object({ title: z.string() }) },
-    ({ title }) => runTool(async () => (await updateDocument(title)).id),
+    ({ title }) => runTool(async () => (await updateDocument(audit, title)).id),
   );
   server.registerTool(
     'send_invoice',
@@ -87,14 +87,14 @@ interface Running {
 }
 
 async function run(
-  audit: TestAudit,
+  audit: AgentAudit,
   options: AuditMcpServerOptions = {},
   setup: (server: McpServer) => void = (server) => registerSocialesTools(server, audit),
 ): Promise<Running> {
   const handler = createMcpHandler(() => {
     const server = new McpServer({ name: 'app', version: '1.0.0' });
 
-    auditMcpServer(server, options);
+    auditMcpServer(audit, server, options);
     setup(server);
 
     return server;
@@ -328,8 +328,8 @@ describe('auditMcpServer on the MCP SDK v2, over HTTP', () => {
     const audit = agentAudit();
     const { client, close } = await run(audit, {}, (server) =>
       server.registerTool('a', { inputSchema: z.object({}) }, () =>
-        auditToolCall({ tool: 'a' }, async () => {
-          await updateDocument('x');
+        auditToolCall(audit, { tool: 'a' }, async () => {
+          await updateDocument(audit, 'x');
 
           return { content: [{ type: 'text' as const, text: 'ok' }] };
         }),
@@ -351,7 +351,7 @@ describe('auditMcpServer on the MCP SDK v2, over HTTP', () => {
     const handler = createMcpHandler(() => {
       const server = new McpServer({ name: 'sociales', version: '1.0.0' });
 
-      auditMcpServer(server, { keep: { update_document: ['title'] } });
+      auditMcpServer(audit, server, { keep: { update_document: ['title'] } });
       registerSocialesTools(server, audit);
 
       return server;
@@ -362,7 +362,7 @@ describe('auditMcpServer on the MCP SDK v2, over HTTP', () => {
       return inContext(audit, async () => {
         // The plan gate runs before any tool: a refusal needs agentDenied.
         if (!planAllowed.current) {
-          await agentDenied({ reason: 'plan_gate', request });
+          await agentDenied(audit, { reason: 'plan_gate', request });
 
           return new Response('plan required', { status: 402 });
         }
@@ -423,7 +423,7 @@ describe('auditMcpServer on the MCP SDK v2, over HTTP', () => {
       const server = new McpServer(
         { name: 'app', version: '1.0.0' },
         {
-          extensions: [auditMcpExtension({ keep: ['title'] })],
+          extensions: [auditMcpExtension(audit, { keep: ['title'] })],
         },
       );
 
@@ -448,17 +448,17 @@ describe('auditMcpServer on the MCP SDK v2, over HTTP', () => {
   });
 
   it('refuses to audit a server twice, and runs no tool without an agent in the context', async () => {
+    const audit = agentAudit();
     const server = new McpServer({ name: 'app', version: '1.0.0' });
 
-    auditMcpServer(server);
+    auditMcpServer(audit, server);
 
-    expect(() => auditMcpServer(server)).toThrow(AuditConfigError);
+    expect(() => auditMcpServer(audit, server)).toThrow(AuditConfigError);
 
-    const audit = agentAudit();
     const handler = createMcpHandler(() => {
       const fresh = new McpServer({ name: 'app', version: '1.0.0' });
 
-      auditMcpServer(fresh);
+      auditMcpServer(audit, fresh);
       registerSocialesTools(fresh, audit);
 
       return fresh;
@@ -492,7 +492,7 @@ describe('auditMcpServer on the MCP SDK v2, over stdio', () => {
     return pair.next();
   }
 
-  async function start(audit: TestAudit, options: AuditMcpServerOptions) {
+  async function start(audit: AgentAudit, options: AuditMcpServerOptions) {
     const pair = stdioPair();
 
     // The context is set around the start, as an app would: stdio does not carry it to the tools.
@@ -501,7 +501,7 @@ describe('auditMcpServer on the MCP SDK v2, over stdio', () => {
         () => {
           const server = new McpServer({ name: 'app', version: '1.0.0' });
 
-          auditMcpServer(server, options);
+          auditMcpServer(audit, server, options);
           registerSocialesTools(server, audit);
 
           return server;

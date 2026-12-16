@@ -158,25 +158,21 @@ const database = drizzleAdapter(db);
 
 export const audit = auditeur({
   database,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
-
-// Tells TypeScript that `tx` in `.log()` is this app's Drizzle transaction.
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
 ```
 
 - `database` is the adapter: how Auditeur reaches your Postgres. With node-postgres, it is `pgAdapter(pool)` from
   `@auditeur/postgres/pg`.
-- `events` lists every [event](/docs/getting-started/how-it-works/#event) this app writes. Logging an event that is not
-  in the list fails. `MemberRoleUpdated` comes from the [catalog](/docs/getting-started/catalog/) of ready-made events.
+- `events` holds every [event](/docs/getting-started/how-it-works/#event) this app writes, by the name you call it
+  with: `MemberRoleUpdated` gives you `audit.log.MemberRoleUpdated()`. An event that is not in the object has no
+  method, so a typo or a missing event is a compile error. `MemberRoleUpdated` comes from the
+  [catalog](/docs/getting-started/catalog/) of ready-made events.
 - `keys.kek` is the KEK from step 2.
-- The `Register` declaration types the `tx` that `.log()` takes. Drizzle's transaction type depends on your schema,
-  so it differs from app to app; this one line gives Auditeur yours.
+
+The instance also types the `tx` that `audit.log.Event()` takes: it is your adapter's transaction, so you add no
+setup for it.
 
 Before its first write, Auditeur checks that the tables are as it expects, and refuses to write if they are not. When
 the instance starts, it also warns that you have set no `retention`: until you choose how long to keep entries,
@@ -187,7 +183,7 @@ nothing is ever deleted. That is fine for now. See [retention](/docs/privacy/ret
 Every entry needs a [tenant](/docs/getting-started/how-it-works/#tenant) and an
 [actor](/docs/getting-started/how-it-works/#actor-target-and-affected-user). You set them once per request with
 `audit.context.run()`, in the place where your app already knows who is signed in: a middleware, a server hook, or a
-wrapper around your routes. Every `.log()` inside it uses them.
+wrapper around your routes. Every `audit.log.Event()` inside it uses them.
 
 ```ts twoslash title="src/server/handle.ts"
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
@@ -196,7 +192,7 @@ import { MemberRoleUpdated } from 'auditeur/events/members';
 import { drizzle } from 'drizzle-orm/postgres';
 const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
-const audit = auditeur({ database, events: [MemberRoleUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
+const audit = auditeur({ database, events: { MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
 // Stands for your auth library: who is signed in, and in which workspace.
 declare function getSession(request: Request): Promise<{
@@ -232,7 +228,7 @@ pass the context by hand with `audit.bind(context)`.
 
 ## 6. Log your first entry
 
-Call `.log()` in the same transaction as the change it records, and pass it the transaction as `tx`. Here, Ada makes
+Call `audit.log.Event()` in the same transaction as the change it records, and pass it the transaction as `tx`. Here, Ada makes
 Lin an admin:
 
 ```ts twoslash title="src/server/members.ts"
@@ -249,12 +245,7 @@ const members = pgTable('members', {
 });
 const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
-const audit = auditeur({ database, events: [MemberRoleUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
+const audit = auditeur({ database, events: { MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
 import { eq } from 'drizzle-orm';
 
@@ -267,7 +258,7 @@ export async function changeRole(memberId: string, role: string) {
 
     await tx.update(members).set({ role }).where(eq(members.id, member.id));
 
-    return MemberRoleUpdated.log({
+    return audit.log.MemberRoleUpdated({
       tx,
       target: { id: member.id, name: member.name },
       affectedUser: { id: member.id, email: member.email, name: member.name },
@@ -294,18 +285,13 @@ const members = pgTable('members', {
 });
 const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
-const audit = auditeur({ database, events: [MemberRoleUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
+const audit = auditeur({ database, events: { MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
 async function changeRole(memberId: string, role: string) {
   return db.transaction(async (tx) => {
     const [member] = await tx.select().from(members).where(eq(members.id, memberId)).for('update');
     if (member === undefined) throw new Error(`No member ${memberId}`);
     await tx.update(members).set({ role }).where(eq(members.id, member.id));
-    return MemberRoleUpdated.log({
+    return audit.log.MemberRoleUpdated({
       tx,
       target: { id: member.id, name: member.name },
       affectedUser: { id: member.id, email: member.email, name: member.name },
@@ -326,18 +312,18 @@ entry.seal;
 //    ^?
 ```
 
-If the update fails, the entry rolls back with it. If the entry is not valid, `.log()` throws and the update rolls
+If the update fails, the entry rolls back with it. If the entry is not valid, `audit.log.Event()` throws and the update rolls
 back. Either both are saved, or neither is. Pass anything other than the transaction as `tx`, such as `db`, and
 Auditeur [refuses it](/docs/postgres/drizzle/#pass-tx-never-db).
 
-`.log()` returns the entry. Its `seal` is `null`: the entry is stored, but not yet in the hash chain. That is the
+`audit.log.Event()` returns the entry. Its `seal` is `null`: the entry is stored, but not yet in the hash chain. That is the
 next step.
 
 Two more calls you will need soon:
 
-- When someone tries something they may not do, log it with `Event.deny({ …, reason })`. It takes no `tx` and
+- When someone tries something they may not do, log it with `audit.deny.Event({ …, reason })`. It takes no `tx` and
   commits on its own, so it is kept even when the request fails.
-- Events with no change of their own, such as a failed sign-in, are `standalone`: their `.log()` needs no `tx`.
+- Events with no change of their own, such as a failed sign-in, are `standalone`: their `audit.log.Event()` needs no `tx`.
 
 ## 7. Run the sealer
 
@@ -408,7 +394,7 @@ const database = drizzleAdapter(db);
 // ---cut---
 export const audit = auditeur({
   database,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   signing: {
     publicKeys: { sig_2026_12: process.env.AUDITEUR_SIGNING_PUBLIC_KEY! },

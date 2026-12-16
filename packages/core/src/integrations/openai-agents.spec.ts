@@ -20,17 +20,18 @@ describe('auditToolOptions', () => {
     const audit = agentAudit();
     const update = tool(
       auditToolOptions(
+        audit,
         {
           name: 'update_document',
           description: 'Update a document',
           parameters: z.object({ title: z.string(), token: z.string() }),
-          execute: async ({ title }: { title: string }) => (await updateDocument(title)).id,
+          execute: async ({ title }: { title: string }) => (await updateDocument(audit, title)).id,
         },
         { keep: ['title'] },
       ),
     );
     const crash = tool(
-      auditToolOptions({
+      auditToolOptions(audit, {
         name: 'crash',
         description: 'Fails',
         parameters: z.object({}),
@@ -91,13 +92,14 @@ describe('auditToolOptions', () => {
     ]);
     const del = tool(
       auditToolOptions(
+        audit,
         {
           name: 'delete_file',
           description: 'Delete',
           parameters: z.object({ path: z.string() }),
           needsApproval: true,
           execute: async ({ path }: { path: string }) => {
-            await updateDocument(`deleted ${path}`);
+            await updateDocument(audit, `deleted ${path}`);
 
             return `deleted ${path}`;
           },
@@ -134,6 +136,6 @@ describe('auditToolOptions', () => {
   it('leaves options without execute as they are', () => {
     const options = { name: 'hosted' };
 
-    expect(auditToolOptions(options)).toBe(options);
+    expect(auditToolOptions(agentAudit(), options)).toBe(options);
   });
 });

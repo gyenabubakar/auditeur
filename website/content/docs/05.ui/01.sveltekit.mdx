@@ -121,7 +121,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 // ---cut---
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   authorize: async ({ reader, tenantId }) => {
     const actor = reader?.actor;
@@ -198,7 +198,7 @@ declare function roleOf(userId: string, tenantId: string): Promise<Role | null>;
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   authorize: async ({ reader, tenantId }) => {
     const actor = reader?.actor;
@@ -293,7 +293,7 @@ declare function roleOf(userId: string, tenantId: string): Promise<Role | null>;
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   authorize: async ({ reader, tenantId }) => {
     const actor = reader?.actor;
@@ -393,7 +393,7 @@ declare function roleOf(userId: string, tenantId: string): Promise<Role | null>;
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   authorize: async ({ reader, tenantId }) => {
     const actor = reader?.actor;
@@ -487,7 +487,7 @@ declare function roleOf(userId: string, tenantId: string): Promise<Role | null>;
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   authorize: async ({ reader, tenantId }) => {
     const actor = reader?.actor;
@@ -811,7 +811,7 @@ declare function roleOf(userId: string, tenantId: string): Promise<Role | null>;
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   authorize: async ({ reader, tenantId }) => {
     const actor = reader?.actor;

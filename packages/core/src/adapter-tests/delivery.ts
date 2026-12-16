@@ -22,6 +22,8 @@ const LoginFailed = defineEvent('conformance.login_failed', {
   coalesce: { key: (e) => [e.origin?.ip, e.affectedUser?.id], after: 3, window: '1s' },
 });
 
+const DELIVERY_EVENTS = { Pinged, Changed, LoginFailed };
+
 /** Batches each recorder received, by recorder id. A recorder can fail its next sends. */
 const received = new Map<string, DeliveryBatch[]>();
 const failNext = new Map<string, number>();
@@ -54,7 +56,7 @@ async function setup<Tx>(h: ConformanceHarness<Tx>, keyStoreOf: KeyStoreOf<Tx>, 
   const audit = createInstance(
     {
       database: h.adapter,
-      events: [Pinged, Changed, LoginFailed],
+      events: DELIVERY_EVENTS,
       keys: await keyStoreOf(h.adapter),
       destinations: {
         recorder: (config) => ({ type: 'recorder', send: sendTo(String(config.id)) }),
@@ -62,10 +64,10 @@ async function setup<Tx>(h: ConformanceHarness<Tx>, keyStoreOf: KeyStoreOf<Tx>, 
       ...extra,
     } as AuditeurOptions<unknown>,
     true,
-  ) as unknown as Auditeur<unknown>;
+  ) as unknown as Auditeur<unknown, typeof DELIVERY_EVENTS>;
 
   function ping(target: string) {
-    return audit.context.run(CONTEXT, () => Pinged.log({ target: { id: target } }));
+    return audit.context.run(CONTEXT, () => audit.log.Pinged({ target: { id: target } }));
   }
 
   return { audit, ping, inContext: <T>(fn: () => Promise<T>) => audit.context.run(CONTEXT, fn) };
@@ -92,7 +94,7 @@ export function describeDelivery<Tx>(
       await expect(
         h.transaction(async (tx) => {
           await audit.context.run(CONTEXT, () =>
-            Changed.log({ tx: tx as never, target: { id: 'rolled_back' } }),
+            audit.log.Changed({ tx: tx as never, target: { id: 'rolled_back' } }),
           );
           throw new Error('roll back');
         }),
@@ -274,7 +276,7 @@ export function describeDelivery<Tx>(
       await ping('first');
       await audit.seal();
       await audit.deliver();
-      await audit.context.run(other, () => Pinged.log({ target: { id: 'hit' } }));
+      await audit.context.run(other, () => audit.log.Pinged({ target: { id: 'hit' } }));
       await audit.seal();
       // The first run sees the new tenant, the next one reads it from its first entry.
       await audit.deliver();
@@ -366,7 +368,7 @@ export function describeDelivery<Tx>(
 
       try {
         for (let attempt = 0; attempt < 50; attempt++) {
-          await audit.context.run(flood, () => LoginFailed.deny({ reason: 'bad password' }));
+          await audit.context.run(flood, () => audit.deny.LoginFailed({ reason: 'bad password' }));
         }
       } finally {
         vi.useRealTimers();
@@ -392,7 +394,7 @@ export function describeDelivery<Tx>(
       // A worker built without the event: each window keeps its own `after`, so the summary
       // counts stay right.
       const worker = createInstance(
-        { database: h.adapter, events: [], keys: await keyStoreOf(h.adapter) },
+        { database: h.adapter, events: {}, keys: await keyStoreOf(h.adapter) },
         true,
       );
 

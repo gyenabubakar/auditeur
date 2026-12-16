@@ -54,7 +54,6 @@ import {
   WorkspaceRenamed,
   WorkspaceSettingsUpdated,
 } from '~/catalog/workspace.ts';
-import type { EventHandle } from '~/events/types.ts';
 
 /** The part of a better-auth plugin this reads: its id, and the options it was given. */
 export interface PluginLike {
@@ -76,7 +75,7 @@ export interface Groups {
   phoneNumber: boolean;
 }
 
-const CORE = [
+const CORE = {
   AuthLoginSucceeded,
   AuthLoginFailed,
   AuthLogout,
@@ -87,24 +86,24 @@ const CORE = [
   AuthEmailChanged,
   AuthAccountLinked,
   AuthAccountUnlinked,
-] as const;
+};
 
-const TWO_FACTOR = [
+const TWO_FACTOR = {
   AuthMfaEnabled,
   AuthMfaDisabled,
   AuthMfaBackupCodesRegenerated,
   AuthLoginBlocked,
-] as const;
+};
 
-const ADMIN = [
+const ADMIN = {
   ImpersonationStarted,
   ImpersonationEnded,
   UserRoleUpdated,
   UserBanned,
   UserUnbanned,
-] as const;
+};
 
-const ORGANIZATION = [
+const ORGANIZATION = {
   WorkspaceCreated,
   WorkspaceRenamed,
   WorkspaceSettingsUpdated,
@@ -115,23 +114,47 @@ const ORGANIZATION = [
   MemberJoined,
   MemberRoleUpdated,
   MemberRemoved,
-] as const;
+};
 
-const TEAMS = [TeamCreated, TeamUpdated, TeamDeleted, TeamMemberAdded, TeamMemberRemoved] as const;
+const TEAMS = { TeamCreated, TeamUpdated, TeamDeleted, TeamMemberAdded, TeamMemberRemoved };
 
-const ROLES = [RoleCreated, RoleUpdated, RoleDeleted] as const;
+const ROLES = { RoleCreated, RoleUpdated, RoleDeleted };
 
-const PASSKEY = [AuthPasskeyAdded, AuthPasskeyRenamed, AuthPasskeyRemoved] as const;
+const PASSKEY = { AuthPasskeyAdded, AuthPasskeyRenamed, AuthPasskeyRemoved };
 
-const API_KEY = [
+const API_KEY = {
   ApiKeyCreated,
   ApiKeyUpdated,
   ApiKeyScopesUpdated,
   ApiKeyRevoked,
   ApiKeyExpired,
-] as const;
+};
 
-const SSO = [AuthSsoEnabled, AuthSsoUpdated, AuthSsoDomainVerified, AuthSsoDisabled] as const;
+const SSO = { AuthSsoEnabled, AuthSsoUpdated, AuthSsoDomainVerified, AuthSsoDisabled };
+
+/**
+ * A group's events when a plugin with `id` is in `Ids`. Plugin ids that are only known as
+ * `string` make the group optional, since it may or may not be there.
+ */
+type Group<Ids extends string, Id extends string, G> = string extends Ids
+  ? Partial<G>
+  : Id extends Ids
+    ? G
+    : unknown;
+
+/**
+ * The events the plugin writes for the better-auth plugins with these ids. Teams and roles
+ * depend on the organization plugin's options, so they are optional.
+ */
+export type BetterAuthEvents<Ids extends string = string> = typeof CORE &
+  Group<Ids, 'two-factor', typeof TWO_FACTOR> &
+  Group<Ids, 'admin', typeof ADMIN> &
+  Group<Ids, 'organization', typeof ORGANIZATION & Partial<typeof TEAMS & typeof ROLES>> &
+  Group<Ids, 'passkey', typeof PASSKEY> &
+  Group<Ids, 'api-key', typeof API_KEY> &
+  Group<Ids, 'sso', typeof SSO> &
+  Group<Ids, 'username', { AuthUsernameChanged: typeof AuthUsernameChanged }> &
+  Group<Ids, 'phone-number', { AuthPhoneNumberChanged: typeof AuthPhoneNumberChanged }>;
 
 export function groupsOf(plugins: readonly PluginLike[]): Groups {
   const organization = plugins.find((plugin) => plugin.id === 'organization');
@@ -164,24 +187,27 @@ export function groupsOf(plugins: readonly PluginLike[]): Groups {
  *
  * ```ts
  * const plugins = [twoFactor(), organization()];
- * const audit = auditeur({ events: [...betterAuthEvents(plugins), ...yours], ... });
+ * const audit = auditeur({ events: { ...betterAuthEvents(plugins), ...yours }, ... });
  * const auth = betterAuth({ plugins: [...plugins, auditeur({ audit, ... })] });
  * ```
  */
-export function betterAuthEvents(plugins: readonly PluginLike[] = []): EventHandle[] {
-  const groups = groupsOf(plugins);
+export function betterAuthEvents<const P extends readonly PluginLike[] = []>(
+  plugins?: P,
+): BetterAuthEvents<P[number]['id']> {
+  const groups = groupsOf(plugins ?? []);
 
-  return [
+  // The groups follow the plugin ids at run time, as the return type says they do.
+  return {
     ...CORE,
-    ...(groups.twoFactor ? TWO_FACTOR : []),
-    ...(groups.admin ? ADMIN : []),
-    ...(groups.organization ? ORGANIZATION : []),
-    ...(groups.teams ? TEAMS : []),
-    ...(groups.roles ? ROLES : []),
-    ...(groups.passkey ? PASSKEY : []),
-    ...(groups.apiKey ? API_KEY : []),
-    ...(groups.sso ? SSO : []),
-    ...(groups.username ? [AuthUsernameChanged] : []),
-    ...(groups.phoneNumber ? [AuthPhoneNumberChanged] : []),
-  ];
+    ...(groups.twoFactor ? TWO_FACTOR : {}),
+    ...(groups.admin ? ADMIN : {}),
+    ...(groups.organization ? ORGANIZATION : {}),
+    ...(groups.teams ? TEAMS : {}),
+    ...(groups.roles ? ROLES : {}),
+    ...(groups.passkey ? PASSKEY : {}),
+    ...(groups.apiKey ? API_KEY : {}),
+    ...(groups.sso ? SSO : {}),
+    ...(groups.username ? { AuthUsernameChanged } : {}),
+    ...(groups.phoneNumber ? { AuthPhoneNumberChanged } : {}),
+  } as BetterAuthEvents<P[number]['id']>;
 }

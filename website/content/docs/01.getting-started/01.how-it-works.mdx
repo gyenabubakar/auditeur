@@ -50,15 +50,9 @@ const database = drizzleAdapter(db);
 
 export const audit = auditeur({
   database,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
-
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
 ```
 
 And this is the code that runs when Ada saves the form:
@@ -77,12 +71,7 @@ const members = pgTable('members', {
 });
 const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
-const audit = auditeur({ database, events: [MemberRoleUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
+const audit = auditeur({ database, events: { MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
 import { eq } from 'drizzle-orm';
 
@@ -94,7 +83,7 @@ export async function makeAdmin(memberId: string) {
 
     await tx.update(members).set({ role: 'admin' }).where(eq(members.id, member.id));
 
-    await MemberRoleUpdated.log({
+    await audit.log.MemberRoleUpdated({
       tx,
       target: { id: member.id, name: member.name },
       affectedUser: { id: member.id, email: member.email, name: member.name },
@@ -113,7 +102,7 @@ import { MemberRoleUpdated } from 'auditeur/events/members';
 import { drizzle } from 'drizzle-orm/postgres';
 const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
-const audit = auditeur({ database, events: [MemberRoleUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
+const audit = auditeur({ database, events: { MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
 declare function makeAdmin(memberId: string): Promise<void>;
 // ---cut---
 await audit.context.run(
@@ -131,7 +120,7 @@ Five things happen, in this order:
   <EntryLife client:visible />
 </Figure>
 
-1. `MemberRoleUpdated.log({ tx, … })` builds the [entry](#entry), encrypts the personal data in it, and inserts it
+1. `audit.log.MemberRoleUpdated({ tx, … })` builds the [entry](#entry), encrypts the personal data in it, and inserts it
    with the role change, in the [same transaction](#same-transaction).
 2. The transaction commits. The role change and the entry are saved together, or not at all.
 3. The [sealer](#sealing-and-the-sealer) gives the entry the next number in Acme's [hash chain](#hash-chain). From
@@ -214,8 +203,8 @@ const action = MemberRoleUpdated.action;
 //    ^?
 ```
 
-You define an event once, with `defineEvent()`, and then call `.log()` on it wherever that thing happens. TypeScript
-then checks every call: a missing target or a wrong field is a compile error. Auditeur ships ready-made events for
+You define an event once, with `defineEvent()`, and add it to `events` when you create `audit`. Then you call `audit.log.Event()` wherever that thing happens.
+TypeScript checks every call: a missing target, a wrong field or an event you did not add is a compile error. Auditeur ships ready-made events for
 what most apps need, such as sign-ins, members, roles and API keys. See [the event catalog](/docs/getting-started/catalog/).
 
 ### Actor, target and affected user
@@ -262,8 +251,8 @@ type is a tenant ID that a user can change.
 ### Context
 
 The context is what every entry in a request has in common: the tenant, the actor, the request ID and where the
-request came from. You set it once per request with `audit.context.run()`, and every `.log()` inside it uses it. That
-is why the `log()` call in `makeAdmin()` names neither Ada nor Acme.
+request came from. You set it once per request with `audit.context.run()`, and every `audit.log.Event()` inside it uses it. That
+is why the log call in `makeAdmin()` names neither Ada nor Acme.
 
 ```ts twoslash title="src/server/handle.ts"
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
@@ -272,7 +261,7 @@ import { MemberRoleUpdated } from 'auditeur/events/members';
 import { drizzle } from 'drizzle-orm/postgres';
 const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
-const audit = auditeur({ database, events: [MemberRoleUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
+const audit = auditeur({ database, events: { MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
 // Stands for your auth library: who is signed in, and in which workspace.
 declare function getSession(request: Request): Promise<{
@@ -299,12 +288,12 @@ export async function handle(request: Request): Promise<Response> {
 ```
 
 The context follows your code through every `await`, with Node's `AsyncLocalStorage`. Any field of the context can
-also be passed to one `.log()` call, and then that call's value wins.
+also be passed to one `audit.log.Event()` call, and then that call's value wins.
 
 ### Same transaction
 
 Auditeur writes an entry inside the same database transaction as the change it records. The two commit together, or
-neither commits. This is the main reason `.log()` takes your `tx`.
+neither commits. This is the main reason `audit.log.Event()` takes your `tx`.
 
 Look at what goes wrong without it:
 
@@ -323,12 +312,7 @@ const members = pgTable('members', {
 });
 const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
-const audit = auditeur({ database, events: [MemberRoleUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
+const audit = auditeur({ database, events: { MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
 const [member] = await db.select().from(members).where(eq(members.id, 'usr_lin'));
 
@@ -336,7 +320,7 @@ await db.update(members).set({ role: 'admin' }).where(eq(members.id, member.id))
 // The process crashes here: Lin is an admin, and the log never says so.
 
 await db.transaction((tx) =>
-  MemberRoleUpdated.log({
+  audit.log.MemberRoleUpdated({
     tx,
     target: { id: member.id, name: member.name },
     affectedUser: { id: member.id, email: member.email, name: member.name },
@@ -351,9 +335,9 @@ and never invents one.
 
 Two kinds of entries have no change of their own to join, and commit alone:
 
-- A **denial**, written with `Event.deny({ …, reason })`, when someone tries something they may not do. It commits on
+- A **denial**, written with `audit.deny.Event({ …, reason })`, when someone tries something they may not do. It commits on
   its own, so it is kept even when the request fails.
-- A **standalone** event, such as a failed sign-in. Its `.log()` needs no `tx`.
+- A **standalone** event, such as a failed sign-in. Its `audit.log.Event()` needs no `tx`.
 
 ### Hash chain
 
@@ -575,7 +559,7 @@ import { MemberRoleUpdated } from 'auditeur/events/members';
 import { drizzle } from 'drizzle-orm/postgres';
 const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
-const audit = auditeur({ database, events: [MemberRoleUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
+const audit = auditeur({ database, events: { MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
 const receipt = await audit.erase({
   tenantId: 'tenant_acme',
@@ -617,7 +601,7 @@ const database = drizzleAdapter(db);
 // ---cut---
 export const audit = auditeur({
   database,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   retention: {
     tiers: { standard: '1y', critical: '7y' },
@@ -646,7 +630,7 @@ import { MemberRoleUpdated } from 'auditeur/events/members';
 import { drizzle } from 'drizzle-orm/postgres';
 const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
-const audit = auditeur({ database, events: [MemberRoleUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
+const audit = auditeur({ database, events: { MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
 const hold = await audit.hold({
   tenantId: 'tenant_acme',
@@ -666,7 +650,7 @@ Placing and releasing a hold are themselves logged. See [legal holds](/docs/priv
 The log is **tamper-evident**, not tamper-proof: nothing can stop a person with enough access from changing rows, but
 Auditeur makes the change show up. And some things no log can prove:
 
-- **That everything was logged.** A code path that changes data and never calls `.log()` leaves no trace. In
+- **That everything was logged.** A code path that changes data and never calls `audit.log.Event()` leaves no trace. In
   development, Auditeur can warn about these: see [unaudited changes](/docs/postgres/unaudited-changes/).
 - **That an entry was true.** If your code logs the wrong user, the log keeps a well-signed wrong entry.
 - **That nothing happened before the seal.** An entry is protected once it is sealed, and signed once a checkpoint

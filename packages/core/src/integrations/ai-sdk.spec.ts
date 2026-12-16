@@ -20,6 +20,7 @@ import {
 import { serve } from './_test/http.ts';
 import { auditApprovals, auditTools } from './ai-sdk.ts';
 import { auditMcpClient } from './mcp/index.ts';
+import type { AgentAudit } from './_test/agents.ts';
 
 /*
  * The AI SDK 7 (`ai`), driven by its own mock model (`ai/test`): the calls are real, only the
@@ -83,18 +84,18 @@ function scripted(...steps: Step[]) {
   });
 }
 
-function toolsOf() {
+function toolsOf(audit: AgentAudit) {
   return {
     update_document: tool({
       description: 'Update a document',
       inputSchema: z.object({ title: z.string() }),
-      execute: async ({ title }) => (await updateDocument(title)).id,
+      execute: async ({ title }) => (await updateDocument(audit, title)).id,
     }),
     delete_file: tool({
       description: 'Delete a file',
       inputSchema: z.object({ path: z.string() }),
       execute: async ({ path }) => {
-        await updateDocument(`deleted ${path}`);
+        await updateDocument(audit, `deleted ${path}`);
 
         return `deleted ${path}`;
       },
@@ -130,7 +131,7 @@ describe('auditTools', () => {
     await inContext(audit, () =>
       generateText({
         model,
-        tools: auditTools(toolsOf(), { keep: ['title'], readOnly: ['list_files'] }),
+        tools: auditTools(audit, toolsOf(audit), { keep: ['title'], readOnly: ['list_files'] }),
         prompt: 'go',
         stopWhen: isStepCount(3),
       }),
@@ -160,7 +161,7 @@ describe('auditTools', () => {
     const result = await inContext(audit, async () => {
       const stream = streamText({
         model,
-        tools: auditTools(toolsOf()),
+        tools: auditTools(audit, toolsOf(audit)),
         prompt: 'go',
         stopWhen: isStepCount(3),
       });
@@ -184,7 +185,7 @@ describe('auditTools', () => {
     const result = await inContext(audit, () =>
       generateText({
         model,
-        tools: auditTools(toolsOf()),
+        tools: auditTools(audit, toolsOf(audit)),
         prompt: 'go',
         stopWhen: isStepCount(2),
       }),
@@ -211,11 +212,12 @@ describe('auditTools', () => {
       return server;
     });
     const http = await serve((request) => handler.fetch(request));
+    const audit = agentAudit();
     const client = auditMcpClient(
+      audit,
       await createMCPClient({ transport: { type: 'http', url: http.url.href } }),
     );
-    const audit = agentAudit();
-    const tools = auditTools(await client.tools());
+    const tools = auditTools(audit, await client.tools());
 
     await inContext(audit, () =>
       generateText({
@@ -239,11 +241,13 @@ describe('auditTools', () => {
       },
     };
 
-    expect(() => auditTools({ streaming })).toThrow(AuditConfigError);
+    const audit = agentAudit();
+
+    expect(() => auditTools(audit, { streaming })).toThrow(AuditConfigError);
 
     const schema = { description: 'client side' };
 
-    expect(auditTools({ schema }).schema).toBe(schema);
+    expect(auditTools(audit, { schema }).schema).toBe(schema);
   });
 });
 
@@ -253,10 +257,10 @@ describe('auditApprovals', () => {
 
   /** The first request ends with an approval request; the second one resumes it. */
   async function approvalRound(
-    audit: ReturnType<typeof agentAudit>,
+    audit: AgentAudit,
     decision: { approved: boolean; reason?: string },
   ) {
-    const tools = auditTools(toolsOf());
+    const tools = auditTools(audit, toolsOf(audit));
     const toolApproval = { delete_file: 'user-approval' } as const;
     const first = await inContext(audit, () =>
       generateText({
@@ -268,7 +272,7 @@ describe('auditApprovals', () => {
       }),
     );
 
-    await inContext(audit, () => auditApprovals(first, { by, at }));
+    await inContext(audit, () => auditApprovals(audit, first, { by, at }));
 
     const request = first.content.find((part) => part.type === 'tool-approval-request')!;
     const messages: ModelMessage[] = [
@@ -289,7 +293,7 @@ describe('auditApprovals', () => {
 
     // The resuming request: the context is set again, and the person's answer is logged.
     await inContext(audit, async () => {
-      await auditApprovals(messages, { by, at });
+      await auditApprovals(audit, messages, { by, at });
       await generateText({
         model: scripted([{ type: 'text', text: 'ok' }]),
         tools,
@@ -350,15 +354,15 @@ describe('auditApprovals', () => {
     const audit = agentAudit();
     const messages = await approvalRound(audit, { approved: true });
 
-    await inContext(audit, () => auditApprovals(messages, { by, at }));
-    await inContext(audit, () => auditApprovals(messages, { by, at }));
+    await inContext(audit, () => auditApprovals(audit, messages, { by, at }));
+    await inContext(audit, () => auditApprovals(audit, messages, { by, at }));
 
     expect(await entriesOf(audit, 'agent.tool_called')).toHaveLength(3);
   });
 
   it('logs automatic decisions as the policy, with nobody as the approver', async () => {
     const audit = agentAudit();
-    const tools = auditTools(toolsOf());
+    const tools = auditTools(audit, toolsOf(audit));
     const approved = await inContext(audit, () =>
       generateText({
         model: scripted([call('p1', 'delete_file', { path: 'a' })]),
@@ -379,8 +383,8 @@ describe('auditApprovals', () => {
     );
 
     await inContext(audit, async () => {
-      await auditApprovals(approved, { by });
-      await auditApprovals(denied, { by });
+      await auditApprovals(audit, approved, { by });
+      await auditApprovals(audit, denied, { by });
     });
 
     const decisions = (await entriesOf(audit, 'agent.tool_called')).filter(

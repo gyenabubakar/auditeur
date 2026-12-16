@@ -8,9 +8,11 @@ import { AuditConfigError } from '~/errors.ts';
 import { defineEvent } from '~/events/index.ts';
 import * as lifecycle from '~/lifecycle/events.ts';
 import { memoryAdapter } from '~/memory/adapter.ts';
+import { writerOf } from '~/named-methods.ts';
 import { toText } from '~/query/describe.ts';
 import { INTERNAL_EVENTS } from '~/query/internal-events.ts';
 import { TEST_KEK } from '~/testing/index.ts';
+import type { Auditeur } from '~/auditeur-types.ts';
 import type { DeliveryBatch } from '~/delivery/types.ts';
 import type { ActorInput } from '~/events/index.ts';
 import type { MemoryTx } from '~/memory/tx.ts';
@@ -40,22 +42,24 @@ const TEAM = { id: 'team_1', name: 'Support' };
 const ROLE = { id: 'role_1', name: 'auditor' };
 const AGENT = { id: 'conn_1', name: 'Claude' };
 
-const EVENTS = [
-  ...Object.values(agents),
-  ...Object.values(auth),
-  ...Object.values(members),
-  ...Object.values(apiKeys),
-  ...Object.values(impersonation),
-  ...Object.values(workspace),
-  ...Object.values(data),
-  ...Object.values(incident),
-  ...Object.values(users),
-  ...Object.values(teams),
-  ...Object.values(roles),
-];
+const EVENTS = {
+  ...agents,
+  ...auth,
+  ...members,
+  ...apiKeys,
+  ...impersonation,
+  ...workspace,
+  ...data,
+  ...incident,
+  ...users,
+  ...teams,
+  ...roles,
+};
+
+type CatalogAudit = Auditeur<MemoryTx, typeof EVENTS>;
 
 /** Every event defined in the catalog: `data.ts` also re-exports two from lifecycle. */
-const CATALOG = EVENTS.filter(
+const CATALOG = Object.values(EVENTS).filter(
   (event) => !(lifecycle.LIFECYCLE_EVENTS as readonly unknown[]).includes(event),
 );
 
@@ -63,7 +67,7 @@ const LOCALES = ['en', 'de', 'fr', 'es', 'pt-BR', 'ja', 'zh-CN', 'it', 'nl', 'ko
 
 interface Case {
   actor?: ActorInput;
-  write: (tx: MemoryTx) => Promise<unknown>;
+  write: (audit: CatalogAudit, tx: MemoryTx) => Promise<unknown>;
   en: string;
   de: string;
   fr: string;
@@ -71,15 +75,15 @@ interface Case {
 
 const CASES: Record<string, Case> = {
   'auth.login_succeeded': {
-    write: (tx) => auth.AuthLoginSucceeded.log({ tx, metadata: { method: 'password' } }),
+    write: (audit, tx) => audit.log.AuthLoginSucceeded({ tx, metadata: { method: 'password' } }),
     en: 'Zoë logged in',
     de: 'Zoë hat sich angemeldet',
     fr: 'Connexion de Zoë',
   },
   'auth.login_failed': {
     actor: { type: 'anonymous' },
-    write: () =>
-      auth.AuthLoginFailed.log({
+    write: (audit) =>
+      audit.log.AuthLoginFailed({
         affectedUser: ADA,
         metadata: { identifier: ADA.email, reason: 'invalid_credentials' },
       }),
@@ -89,8 +93,8 @@ const CASES: Record<string, Case> = {
   },
   'auth.login_blocked': {
     actor: { type: 'anonymous' },
-    write: () =>
-      auth.AuthLoginBlocked.log({
+    write: (audit) =>
+      audit.log.AuthLoginBlocked({
         affectedUser: ADA,
         metadata: { identifier: ADA.email, reason: 'too_many_attempts' },
       }),
@@ -99,41 +103,42 @@ const CASES: Record<string, Case> = {
     fr: 'Connexion en tant que ada@example.com bloquée',
   },
   'auth.logout': {
-    write: () => auth.AuthLogout.log({}),
+    write: (audit) => audit.log.AuthLogout({}),
     en: 'Zoë logged out',
     de: 'Zoë hat sich abgemeldet',
     fr: 'Déconnexion de Zoë',
   },
   'auth.mfa_enabled': {
-    write: (tx) => auth.AuthMfaEnabled.log({ tx, affectedUser: ADA, metadata: { method: 'totp' } }),
+    write: (audit, tx) =>
+      audit.log.AuthMfaEnabled({ tx, affectedUser: ADA, metadata: { method: 'totp' } }),
     en: 'Zoë turned on two-factor authentication for Ada',
     de: 'Zoë hat die Zwei-Faktor-Authentifizierung für Ada aktiviert',
     fr: "Zoë a activé l'authentification à deux facteurs pour Ada",
   },
   'auth.mfa_disabled': {
-    write: (tx) =>
-      auth.AuthMfaDisabled.log({ tx, affectedUser: ADA, metadata: { method: 'totp' } }),
+    write: (audit, tx) =>
+      audit.log.AuthMfaDisabled({ tx, affectedUser: ADA, metadata: { method: 'totp' } }),
     en: 'Zoë turned off two-factor authentication for Ada',
     de: 'Zoë hat die Zwei-Faktor-Authentifizierung für Ada deaktiviert',
     fr: "Zoë a désactivé l'authentification à deux facteurs pour Ada",
   },
   'auth.password_changed': {
-    write: (tx) =>
-      auth.AuthPasswordChanged.log({ tx, affectedUser: ADA, metadata: { reset: false } }),
+    write: (audit, tx) =>
+      audit.log.AuthPasswordChanged({ tx, affectedUser: ADA, metadata: { reset: false } }),
     en: 'Zoë changed the password of Ada',
     de: 'Zoë hat das Passwort von Ada geändert',
     fr: 'Zoë a modifié le mot de passe de Ada',
   },
   'auth.sessions_revoked': {
-    write: () =>
-      auth.AuthSessionsRevoked.log({ affectedUser: ADA, metadata: { count: 3, reason: 'admin' } }),
+    write: (audit) =>
+      audit.log.AuthSessionsRevoked({ affectedUser: ADA, metadata: { count: 3, reason: 'admin' } }),
     en: 'Zoë ended the sessions of Ada',
     de: 'Zoë hat die Sitzungen von Ada beendet',
     fr: 'Zoë a fermé les sessions de Ada',
   },
   'auth.sso_enabled': {
-    write: (tx) =>
-      auth.AuthSsoEnabled.log({
+    write: (audit, tx) =>
+      audit.log.AuthSsoEnabled({
         tx,
         target: { id: 'sso_1', name: 'Okta' },
         metadata: { protocol: 'saml', domains: ['acme.com'] },
@@ -143,8 +148,8 @@ const CASES: Record<string, Case> = {
     fr: "Zoë a activé l'authentification unique via Okta",
   },
   'auth.sso_updated': {
-    write: (tx) =>
-      auth.AuthSsoUpdated.log({
+    write: (audit, tx) =>
+      audit.log.AuthSsoUpdated({
         tx,
         target: { id: 'sso_1', name: 'Okta' },
         changes: diff(
@@ -162,8 +167,8 @@ const CASES: Record<string, Case> = {
     fr: "Zoë a modifié l'authentification unique via Okta",
   },
   'auth.sso_domain_verified': {
-    write: (tx) =>
-      auth.AuthSsoDomainVerified.log({
+    write: (audit, tx) =>
+      audit.log.AuthSsoDomainVerified({
         tx,
         target: { id: 'sso_1', name: 'Okta' },
         metadata: { domains: ['acme.com'] },
@@ -173,8 +178,8 @@ const CASES: Record<string, Case> = {
     fr: 'Zoë a vérifié le domaine de Okta',
   },
   'auth.passkey_renamed': {
-    write: (tx) =>
-      auth.AuthPasskeyRenamed.log({
+    write: (audit, tx) =>
+      audit.log.AuthPasskeyRenamed({
         tx,
         affectedUser: ADA,
         changes: diff({ name: "Ada's phone" }, { name: 'Work laptop' }),
@@ -185,8 +190,8 @@ const CASES: Record<string, Case> = {
     fr: "Zoë a renommé une clé d'accès de Ada",
   },
   'member.invited': {
-    write: (tx) =>
-      members.MemberInvited.log({
+    write: (audit, tx) =>
+      audit.log.MemberInvited({
         tx,
         target: { id: 'inv_1' },
         metadata: { email: 'new@example.com', role: 'editor' },
@@ -197,8 +202,8 @@ const CASES: Record<string, Case> = {
   },
   'member.joined': {
     actor: { type: 'user', user: ADA },
-    write: (tx) =>
-      members.MemberJoined.log({
+    write: (audit, tx) =>
+      audit.log.MemberJoined({
         tx,
         target: MEMBER,
         affectedUser: ADA,
@@ -209,8 +214,8 @@ const CASES: Record<string, Case> = {
     fr: "Ada a rejoint l'espace de travail en tant que editor",
   },
   'member.role_updated': {
-    write: (tx) =>
-      members.MemberRoleUpdated.log({
+    write: (audit, tx) =>
+      audit.log.MemberRoleUpdated({
         tx,
         target: MEMBER,
         affectedUser: ADA,
@@ -221,8 +226,8 @@ const CASES: Record<string, Case> = {
     fr: 'Zoë a changé le rôle de Ada en admin',
   },
   'member.removed': {
-    write: (tx) =>
-      members.MemberRemoved.log({
+    write: (audit, tx) =>
+      audit.log.MemberRemoved({
         tx,
         target: MEMBER,
         affectedUser: ADA,
@@ -233,8 +238,8 @@ const CASES: Record<string, Case> = {
     fr: 'Zoë a retiré Ada',
   },
   'member.support_note_added': {
-    write: (tx) =>
-      members.MemberSupportNoteAdded.log({
+    write: (audit, tx) =>
+      audit.log.MemberSupportNoteAdded({
         tx,
         target: MEMBER,
         affectedUser: ADA,
@@ -245,8 +250,8 @@ const CASES: Record<string, Case> = {
     fr: 'Zoë a ajouté une note de support sur Ada',
   },
   'api_key.created': {
-    write: (tx) =>
-      apiKeys.ApiKeyCreated.log({
+    write: (audit, tx) =>
+      audit.log.ApiKeyCreated({
         tx,
         target: KEY,
         changes: { before: null, after: { name: 'CI', scopes: ['read'], expiresAt: null } },
@@ -257,8 +262,8 @@ const CASES: Record<string, Case> = {
     fr: "Zoë a créé la clé d'API CI",
   },
   'api_key.scopes_updated': {
-    write: (tx) =>
-      apiKeys.ApiKeyScopesUpdated.log({
+    write: (audit, tx) =>
+      audit.log.ApiKeyScopesUpdated({
         tx,
         target: KEY,
         changes: diff({ scopes: ['read'] }, { scopes: ['read', 'write'] }),
@@ -268,8 +273,8 @@ const CASES: Record<string, Case> = {
     fr: "Zoë a modifié les autorisations de la clé d'API CI",
   },
   'api_key.updated': {
-    write: (tx) =>
-      apiKeys.ApiKeyUpdated.log({
+    write: (audit, tx) =>
+      audit.log.ApiKeyUpdated({
         tx,
         target: KEY,
         affectedUser: ADA,
@@ -280,30 +285,30 @@ const CASES: Record<string, Case> = {
     fr: "Zoë a modifié la clé d'API CI",
   },
   'api_key.revoked': {
-    write: (tx) => apiKeys.ApiKeyRevoked.log({ tx, target: KEY, metadata: {} }),
+    write: (audit, tx) => audit.log.ApiKeyRevoked({ tx, target: KEY, metadata: {} }),
     en: 'Zoë revoked the API key CI',
     de: 'Zoë hat den API-Schlüssel CI widerrufen',
     fr: "Zoë a révoqué la clé d'API CI",
   },
   'api_key.expired': {
     actor: { type: 'system', name: 'better-auth' },
-    write: (tx) => apiKeys.ApiKeyExpired.log({ tx, target: KEY, affectedUser: ADA }),
+    write: (audit, tx) => audit.log.ApiKeyExpired({ tx, target: KEY, affectedUser: ADA }),
     en: 'The API key CI expired and was removed',
     de: 'Der API-Schlüssel CI ist abgelaufen und wurde entfernt',
     fr: "La clé d'API CI a expiré et a été supprimée",
   },
   'api_key.used_denied': {
     actor: { type: 'api_key', key: KEY, issuedBy: ZOE },
-    write: () =>
-      apiKeys.ApiKeyUsedDenied.log({ metadata: { scope: 'billing:write', resource: 'invoices' } }),
+    write: (audit) =>
+      audit.log.ApiKeyUsedDenied({ metadata: { scope: 'billing:write', resource: 'invoices' } }),
     en: 'API key CI was refused: it lacks the scope billing:write',
     de: 'Zugriff für API key CI verweigert: Die Berechtigung billing:write fehlt',
     fr: "Accès refusé à API key CI : l'autorisation billing:write manque",
   },
   'agent.tool_called': {
     actor: { type: 'agent', id: 'conn_1', name: 'Claude', verified: true, onBehalfOf: ADA },
-    write: () =>
-      agents.AgentToolCalled.log({
+    write: (audit) =>
+      audit.log.AgentToolCalled({
         metadata: {
           tool: 'send_invoice',
           arguments: {},
@@ -319,8 +324,8 @@ const CASES: Record<string, Case> = {
   },
   'agent.tool_read': {
     actor: { type: 'agent', id: 'conn_1', name: 'Claude', verified: true, onBehalfOf: ADA },
-    write: () =>
-      agents.AgentToolRead.log({
+    write: (audit) =>
+      audit.log.AgentToolRead({
         metadata: {
           tool: 'list_invoices',
           arguments: {},
@@ -335,8 +340,8 @@ const CASES: Record<string, Case> = {
     fr: "Claude a consulté des données avec l'outil list_invoices",
   },
   'agent.connected': {
-    write: (tx) =>
-      agents.AgentConnected.log({
+    write: (audit, tx) =>
+      audit.log.AgentConnected({
         tx,
         target: AGENT,
         affectedUser: ADA,
@@ -347,15 +352,15 @@ const CASES: Record<string, Case> = {
     fr: "Zoë a connecté l'agent Claude",
   },
   'agent.disconnected': {
-    write: (tx) =>
-      agents.AgentDisconnected.log({ tx, target: AGENT, metadata: { reason: 'user_request' } }),
+    write: (audit, tx) =>
+      audit.log.AgentDisconnected({ tx, target: AGENT, metadata: { reason: 'user_request' } }),
     en: 'Zoë disconnected the agent Claude',
     de: 'Zoë hat den Agenten Claude getrennt',
     fr: "Zoë a déconnecté l'agent Claude",
   },
   'agent.scopes_updated': {
-    write: (tx) =>
-      agents.AgentScopesUpdated.log({
+    write: (audit, tx) =>
+      audit.log.AgentScopesUpdated({
         tx,
         target: AGENT,
         changes: diff(
@@ -368,8 +373,8 @@ const CASES: Record<string, Case> = {
     fr: "Zoë a modifié les autorisations de l'agent Claude",
   },
   'agent.tools_updated': {
-    write: (tx) =>
-      agents.AgentToolsUpdated.log({
+    write: (audit, tx) =>
+      audit.log.AgentToolsUpdated({
         tx,
         target: AGENT,
         changes: diff({ tools: ['list_invoices'] }, { tools: ['list_invoices', 'send_invoice'] }),
@@ -380,8 +385,8 @@ const CASES: Record<string, Case> = {
   },
   'impersonation.started': {
     actor: { type: 'impersonation', operator: ZOE, subject: ADA },
-    write: () =>
-      impersonation.ImpersonationStarted.log({
+    write: (audit) =>
+      audit.log.ImpersonationStarted({
         affectedUser: ADA,
         metadata: { reason: 'Ada asked for help', ticket: 'SUP-1' },
       }),
@@ -391,20 +396,20 @@ const CASES: Record<string, Case> = {
   },
   'impersonation.ended': {
     actor: { type: 'impersonation', operator: ZOE, subject: ADA },
-    write: () => impersonation.ImpersonationEnded.log({ affectedUser: ADA }),
+    write: (audit) => audit.log.ImpersonationEnded({ affectedUser: ADA }),
     en: 'Zoë stopped acting as Ada',
     de: 'Zoë hat aufgehört, als Ada zu handeln',
     fr: "Zoë a cessé d'agir en tant que Ada",
   },
   'workspace.created': {
-    write: (tx) => workspace.WorkspaceCreated.log({ tx, target: WORKSPACE }),
+    write: (audit, tx) => audit.log.WorkspaceCreated({ tx, target: WORKSPACE }),
     en: 'Zoë created the workspace Acme',
     de: 'Zoë hat den Workspace Acme erstellt',
     fr: "Zoë a créé l'espace de travail Acme",
   },
   'workspace.renamed': {
-    write: (tx) =>
-      workspace.WorkspaceRenamed.log({
+    write: (audit, tx) =>
+      audit.log.WorkspaceRenamed({
         tx,
         target: WORKSPACE,
         changes: diff({ name: 'Acme Ltd' }, { name: 'Acme' }),
@@ -414,8 +419,8 @@ const CASES: Record<string, Case> = {
     fr: "Zoë a renommé l'espace de travail en Acme",
   },
   'workspace.owner_transferred': {
-    write: (tx) =>
-      workspace.WorkspaceOwnerTransferred.log({
+    write: (audit, tx) =>
+      audit.log.WorkspaceOwnerTransferred({
         tx,
         target: WORKSPACE,
         affectedUser: ADA,
@@ -426,8 +431,8 @@ const CASES: Record<string, Case> = {
     fr: "Zoë a transféré l'espace de travail Acme à Ada",
   },
   'workspace.settings_updated': {
-    write: (tx) =>
-      workspace.WorkspaceSettingsUpdated.log({
+    write: (audit, tx) =>
+      audit.log.WorkspaceSettingsUpdated({
         tx,
         target: WORKSPACE,
         changes: diff({ locale: 'en' }, { locale: 'de' }),
@@ -437,28 +442,28 @@ const CASES: Record<string, Case> = {
     fr: "Zoë a modifié les paramètres de l'espace de travail Acme",
   },
   'workspace.deleted': {
-    write: (tx) => workspace.WorkspaceDeleted.log({ tx, target: WORKSPACE, metadata: {} }),
+    write: (audit, tx) => audit.log.WorkspaceDeleted({ tx, target: WORKSPACE, metadata: {} }),
     en: 'Zoë deleted the workspace Acme',
     de: 'Zoë hat den Workspace Acme gelöscht',
     fr: "Zoë a supprimé l'espace de travail Acme",
   },
   'auth.user_created': {
     actor: { type: 'user', user: ADA },
-    write: (tx) =>
-      auth.AuthUserCreated.log({ tx, affectedUser: ADA, metadata: { method: 'password' } }),
+    write: (audit, tx) =>
+      audit.log.AuthUserCreated({ tx, affectedUser: ADA, metadata: { method: 'password' } }),
     en: 'An account was created for Ada',
     de: 'Für Ada wurde ein Konto erstellt',
     fr: 'Un compte a été créé pour Ada',
   },
   'auth.user_deleted': {
-    write: (tx) => auth.AuthUserDeleted.log({ tx, affectedUser: ADA }),
+    write: (audit, tx) => audit.log.AuthUserDeleted({ tx, affectedUser: ADA }),
     en: 'Zoë deleted the account of Ada',
     de: 'Zoë hat das Konto von Ada gelöscht',
     fr: 'Zoë a supprimé le compte de Ada',
   },
   'auth.email_changed': {
-    write: (tx) =>
-      auth.AuthEmailChanged.log({
+    write: (audit, tx) =>
+      audit.log.AuthEmailChanged({
         tx,
         affectedUser: ADA,
         changes: diff({ email: 'ada@old.example' }, { email: ADA.email }),
@@ -468,34 +473,34 @@ const CASES: Record<string, Case> = {
     fr: "Zoë a modifié l'adresse e-mail de Ada",
   },
   'auth.account_linked': {
-    write: (tx) =>
-      auth.AuthAccountLinked.log({ tx, affectedUser: ADA, metadata: { provider: 'github' } }),
+    write: (audit, tx) =>
+      audit.log.AuthAccountLinked({ tx, affectedUser: ADA, metadata: { provider: 'github' } }),
     en: 'Zoë linked github to the account of Ada',
     de: 'Zoë hat github mit dem Konto von Ada verknüpft',
     fr: 'Zoë a lié github au compte de Ada',
   },
   'auth.account_unlinked': {
-    write: (tx) =>
-      auth.AuthAccountUnlinked.log({ tx, affectedUser: ADA, metadata: { provider: 'github' } }),
+    write: (audit, tx) =>
+      audit.log.AuthAccountUnlinked({ tx, affectedUser: ADA, metadata: { provider: 'github' } }),
     en: 'Zoë unlinked github from the account of Ada',
     de: 'Zoë hat github vom Konto von Ada getrennt',
     fr: 'Zoë a délié github du compte de Ada',
   },
   'auth.mfa_backup_codes_regenerated': {
-    write: (tx) => auth.AuthMfaBackupCodesRegenerated.log({ tx, affectedUser: ADA }),
+    write: (audit, tx) => audit.log.AuthMfaBackupCodesRegenerated({ tx, affectedUser: ADA }),
     en: 'Zoë made new backup codes for Ada',
     de: 'Zoë hat neue Backup-Codes für Ada erstellt',
     fr: 'Zoë a généré de nouveaux codes de secours pour Ada',
   },
   'auth.sso_disabled': {
-    write: (tx) => auth.AuthSsoDisabled.log({ tx, target: { id: 'sso_1', name: 'Okta' } }),
+    write: (audit, tx) => audit.log.AuthSsoDisabled({ tx, target: { id: 'sso_1', name: 'Okta' } }),
     en: 'Zoë turned off single sign-on with Okta',
     de: 'Zoë hat Single Sign-on über Okta deaktiviert',
     fr: "Zoë a désactivé l'authentification unique via Okta",
   },
   'auth.passkey_added': {
-    write: (tx) =>
-      auth.AuthPasskeyAdded.log({
+    write: (audit, tx) =>
+      audit.log.AuthPasskeyAdded({
         tx,
         affectedUser: ADA,
         metadata: { passkeyId: 'pk_1', name: "Ada's phone" },
@@ -505,15 +510,15 @@ const CASES: Record<string, Case> = {
     fr: "Zoë a ajouté une clé d'accès pour Ada",
   },
   'auth.passkey_removed': {
-    write: (tx) =>
-      auth.AuthPasskeyRemoved.log({ tx, affectedUser: ADA, metadata: { passkeyId: 'pk_1' } }),
+    write: (audit, tx) =>
+      audit.log.AuthPasskeyRemoved({ tx, affectedUser: ADA, metadata: { passkeyId: 'pk_1' } }),
     en: 'Zoë removed a passkey of Ada',
     de: 'Zoë hat einen Passkey von Ada entfernt',
     fr: "Zoë a supprimé une clé d'accès de Ada",
   },
   'auth.username_changed': {
-    write: (tx) =>
-      auth.AuthUsernameChanged.log({
+    write: (audit, tx) =>
+      audit.log.AuthUsernameChanged({
         tx,
         affectedUser: ADA,
         changes: diff({ username: 'ada' }, { username: 'ada_m' }),
@@ -523,8 +528,8 @@ const CASES: Record<string, Case> = {
     fr: "Zoë a modifié le nom d'utilisateur de Ada",
   },
   'auth.phone_number_changed': {
-    write: (tx) =>
-      auth.AuthPhoneNumberChanged.log({
+    write: (audit, tx) =>
+      audit.log.AuthPhoneNumberChanged({
         tx,
         affectedUser: ADA,
         changes: diff({ phoneNumber: '+15550100' }, { phoneNumber: '+15550199' }),
@@ -535,14 +540,14 @@ const CASES: Record<string, Case> = {
   },
   'member.invitation_rejected': {
     actor: { type: 'user', user: ADA },
-    write: (tx) => members.MemberInvitationRejected.log({ tx, target: { id: 'inv_1' } }),
+    write: (audit, tx) => audit.log.MemberInvitationRejected({ tx, target: { id: 'inv_1' } }),
     en: 'Ada declined an invitation',
     de: 'Ada hat eine Einladung abgelehnt',
     fr: 'Ada a refusé une invitation',
   },
   'member.invitation_canceled': {
-    write: (tx) =>
-      members.MemberInvitationCanceled.log({
+    write: (audit, tx) =>
+      audit.log.MemberInvitationCanceled({
         tx,
         target: { id: 'inv_2' },
         metadata: { email: 'new@example.com' },
@@ -552,8 +557,8 @@ const CASES: Record<string, Case> = {
     fr: "Zoë a annulé l'invitation de new@example.com",
   },
   'user.role_updated': {
-    write: (tx) =>
-      users.UserRoleUpdated.log({
+    write: (audit, tx) =>
+      audit.log.UserRoleUpdated({
         tx,
         affectedUser: ADA,
         changes: diff({ role: 'user' }, { role: 'admin' }),
@@ -563,8 +568,8 @@ const CASES: Record<string, Case> = {
     fr: 'Zoë a changé le rôle de Ada en admin',
   },
   'user.banned': {
-    write: (tx) =>
-      users.UserBanned.log({
+    write: (audit, tx) =>
+      audit.log.UserBanned({
         tx,
         affectedUser: ADA,
         metadata: { reason: 'Spam', expiresAt: '2027-01-01T00:00:00.000Z' },
@@ -574,20 +579,20 @@ const CASES: Record<string, Case> = {
     fr: 'Zoë a banni Ada',
   },
   'user.unbanned': {
-    write: (tx) => users.UserUnbanned.log({ tx, affectedUser: ADA }),
+    write: (audit, tx) => audit.log.UserUnbanned({ tx, affectedUser: ADA }),
     en: 'Zoë lifted the ban on Ada',
     de: 'Zoë hat die Sperre von Ada aufgehoben',
     fr: 'Zoë a levé le bannissement de Ada',
   },
   'team.created': {
-    write: (tx) => teams.TeamCreated.log({ tx, target: TEAM }),
+    write: (audit, tx) => audit.log.TeamCreated({ tx, target: TEAM }),
     en: 'Zoë created the team Support',
     de: 'Zoë hat das Team Support erstellt',
     fr: "Zoë a créé l'équipe Support",
   },
   'team.updated': {
-    write: (tx) =>
-      teams.TeamUpdated.log({
+    write: (audit, tx) =>
+      audit.log.TeamUpdated({
         tx,
         target: TEAM,
         changes: diff({ name: 'Help' }, { name: 'Support' }),
@@ -597,26 +602,26 @@ const CASES: Record<string, Case> = {
     fr: "Zoë a modifié l'équipe Support",
   },
   'team.deleted': {
-    write: (tx) => teams.TeamDeleted.log({ tx, target: TEAM }),
+    write: (audit, tx) => audit.log.TeamDeleted({ tx, target: TEAM }),
     en: 'Zoë deleted the team Support',
     de: 'Zoë hat das Team Support gelöscht',
     fr: "Zoë a supprimé l'équipe Support",
   },
   'team.member_added': {
-    write: (tx) => teams.TeamMemberAdded.log({ tx, target: TEAM, affectedUser: ADA }),
+    write: (audit, tx) => audit.log.TeamMemberAdded({ tx, target: TEAM, affectedUser: ADA }),
     en: 'Zoë added Ada to the team Support',
     de: 'Zoë hat Ada zum Team Support hinzugefügt',
     fr: "Zoë a ajouté Ada à l'équipe Support",
   },
   'team.member_removed': {
-    write: (tx) => teams.TeamMemberRemoved.log({ tx, target: TEAM, affectedUser: ADA }),
+    write: (audit, tx) => audit.log.TeamMemberRemoved({ tx, target: TEAM, affectedUser: ADA }),
     en: 'Zoë removed Ada from the team Support',
     de: 'Zoë hat Ada aus dem Team Support entfernt',
     fr: "Zoë a retiré Ada de l'équipe Support",
   },
   'role.created': {
-    write: (tx) =>
-      roles.RoleCreated.log({
+    write: (audit, tx) =>
+      audit.log.RoleCreated({
         tx,
         target: ROLE,
         metadata: { permission: { project: ['read'] } },
@@ -626,8 +631,8 @@ const CASES: Record<string, Case> = {
     fr: 'Zoë a créé le rôle auditor',
   },
   'role.updated': {
-    write: (tx) =>
-      roles.RoleUpdated.log({
+    write: (audit, tx) =>
+      audit.log.RoleUpdated({
         tx,
         target: ROLE,
         changes: diff(
@@ -640,27 +645,27 @@ const CASES: Record<string, Case> = {
     fr: 'Zoë a modifié le rôle auditor',
   },
   'role.deleted': {
-    write: (tx) => roles.RoleDeleted.log({ tx, target: ROLE }),
+    write: (audit, tx) => audit.log.RoleDeleted({ tx, target: ROLE }),
     en: 'Zoë deleted the role auditor',
     de: 'Zoë hat die Rolle auditor gelöscht',
     fr: 'Zoë a supprimé le rôle auditor',
   },
   'data.exported': {
-    write: () =>
-      data.DataExported.log({ metadata: { resource: 'invoices', format: 'csv', count: 12 } }),
+    write: (audit) =>
+      audit.log.DataExported({ metadata: { resource: 'invoices', format: 'csv', count: 12 } }),
     en: 'Zoë exported invoices as csv',
     de: 'Zoë hat invoices als csv exportiert',
     fr: 'Zoë a exporté invoices au format csv',
   },
   'data.imported': {
-    write: () => data.DataImported.log({ metadata: { resource: 'contacts', count: 40 } }),
+    write: (audit) => audit.log.DataImported({ metadata: { resource: 'contacts', count: 40 } }),
     en: 'Zoë imported contacts',
     de: 'Zoë hat contacts importiert',
     fr: 'Zoë a importé contacts',
   },
   'incident.acknowledged': {
-    write: () =>
-      incident.IncidentAcknowledged.log({
+    write: (audit) =>
+      audit.log.IncidentAcknowledged({
         target: { id: 'inc_1', name: 'INC-1' },
         metadata: { severity: 'sev2' },
       }),
@@ -669,8 +674,8 @@ const CASES: Record<string, Case> = {
     fr: "Zoë a pris en charge l'incident INC-1",
   },
   'incident.resolved': {
-    write: () =>
-      incident.IncidentResolved.log({
+    write: (audit) =>
+      audit.log.IncidentResolved({
         target: { id: 'inc_1', name: 'INC-1' },
         metadata: { note: 'Rolled back the deploy' },
       }),
@@ -754,7 +759,7 @@ function setup() {
 
   async function writeAll(): Promise<void> {
     for (const item of Object.values(CASES)) {
-      await as(item.actor ?? ZOE_ACTOR, () => database.transaction((tx) => item.write(tx)));
+      await as(item.actor ?? ZOE_ACTOR, () => database.transaction((tx) => item.write(audit, tx)));
     }
   }
 
@@ -771,9 +776,11 @@ function setup() {
 
 describe('the event catalog', () => {
   it('has a case for every event, and re-exports the built-in data events', () => {
-    expect(EVENTS.map((event) => event.action).sort()).toEqual(
-      [...Object.keys(CASES), 'data.erased', 'data.redacted'].sort(),
-    );
+    expect(
+      Object.values(EVENTS)
+        .map((event) => event.action)
+        .sort(),
+    ).toEqual([...Object.keys(CASES), 'data.erased', 'data.redacted'].sort());
     expect(data.DataErased).toBe(lifecycle.DataErased);
     expect(data.DataRedacted).toBe(lifecycle.DataRedacted);
     expect(() => defineEvent('data.erased', {})).toThrow(AuditConfigError);
@@ -841,6 +848,7 @@ describe('the event catalog', () => {
 
   it('never says "null" or "undefined" for a value left out, logged or denied', async () => {
     const t = setup();
+    const writer = writerOf(t.audit);
 
     for (const event of CATALOG) {
       const { options } = event;
@@ -854,8 +862,10 @@ describe('the event catalog', () => {
       const changes = after === undefined ? {} : { changes: { before: null, after } };
 
       await t.as(ZOE_ACTOR, async () => {
-        await t.database.transaction((tx) => event.log({ tx, ...input, ...changes } as never));
-        await event.deny({ ...input, reason: 'not_allowed' } as never);
+        await t.database.transaction((tx) =>
+          writer.log(event, { tx, ...input, ...changes } as never),
+        );
+        await writer.deny(event, { ...input, reason: 'not_allowed' } as never);
       });
     }
 
@@ -947,12 +957,12 @@ describe('the event catalog', () => {
 
     for (let index = 0; index < 8; index++) {
       await t.as(anonymous, () =>
-        auth.AuthLoginFailed.log({ metadata: { identifier: 'ada@example.com', reason: 'x' } }),
+        t.audit.log.AuthLoginFailed({ metadata: { identifier: 'ada@example.com', reason: 'x' } }),
       );
     }
 
     await t.as(anonymous, () =>
-      auth.AuthLoginFailed.log({ metadata: { identifier: 'bob@example.com', reason: 'x' } }),
+      t.audit.log.AuthLoginFailed({ metadata: { identifier: 'bob@example.com', reason: 'x' } }),
     );
 
     const page = await t.as(ZOE_ACTOR, () =>
@@ -974,13 +984,13 @@ describe('the event catalog', () => {
     // A role change that is not to admin, and scopes that shrink, alert on nothing.
     await t.as(ZOE_ACTOR, () =>
       t.database.transaction(async (tx) => {
-        await members.MemberRoleUpdated.log({
+        await t.audit.log.MemberRoleUpdated({
           tx,
           target: MEMBER,
           affectedUser: ADA,
           changes: diff({ role: 'admin' }, { role: 'viewer' }),
         });
-        await apiKeys.ApiKeyScopesUpdated.log({
+        await t.audit.log.ApiKeyScopesUpdated({
           tx,
           target: KEY,
           changes: diff({ scopes: ['read', 'write'] }, { scopes: ['read'] }),

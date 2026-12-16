@@ -41,7 +41,7 @@ declare function roleIn(tenantId: string, userId: string): Promise<'admin' | 'me
 // ---cut---
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated, MemberRemoved],
+  events: { MemberRoleUpdated, MemberRemoved },
   keys: { kek: process.env.AUDITEUR_KEK! },
   authorize: async ({ reader, tenantId }) => {
     const actor = reader?.actor;
@@ -69,7 +69,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 declare function roleIn(tenantId: string, userId: string): Promise<'admin' | 'member' | 'support' | null>;
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated, MemberRemoved],
+  events: { MemberRoleUpdated, MemberRemoved },
   keys: { kek: process.env.AUDITEUR_KEK! },
   authorize: async ({ reader, tenantId }) => {
     const actor = reader?.actor;
@@ -99,7 +99,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 declare function roleIn(tenantId: string, userId: string): Promise<'admin' | 'member' | 'support' | null>;
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated, MemberRemoved],
+  events: { MemberRoleUpdated, MemberRemoved },
   keys: { kek: process.env.AUDITEUR_KEK! },
   authorize: async ({ reader, tenantId }) => {
     const actor = reader?.actor;

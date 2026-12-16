@@ -24,7 +24,7 @@ import {
   testStream,
   updateStream,
 } from './delivery/index.ts';
-import { baseOf, bindEvent } from './events/index.ts';
+import { AuditConfigError } from './errors.ts';
 import { health, NO_RETENTION } from './health.ts';
 import {
   checkSigningOptions,
@@ -49,8 +49,9 @@ import {
   retentionReport,
   rewrapKeys,
 } from './lifecycle/index.ts';
+import { keepWriter, namedWriter } from './named-methods.ts';
 import { createWriter } from './pipeline/writer.ts';
-import { INTERNAL_EVENTS, normalizeFilter } from './query/index.ts';
+import { INTERNAL_EVENTS } from './query/index.ts';
 import { loggedBundle, query, readerFor } from './query/reader.ts';
 import {
   checkIntegrityOptions,
@@ -67,11 +68,12 @@ import type { DatabaseAdapter, KeyStore } from './adapter.ts';
 import type { Auditeur, AuditeurOptions, SealRun, Streams } from './auditeur-types.ts';
 import type { PackCheck } from './compliance/index.ts';
 import type { StreamDeps } from './delivery/index.ts';
-import type { AuditEvent, EventRunner } from './events/index.ts';
+import type { AuditContext, EventMap } from './events/index.ts';
 import type { CheckpointPolicy, Keyring } from './integrity/index.ts';
 import type { SealPass } from './integrity/seal.ts';
 import type { LifecycleDeps } from './lifecycle/index.ts';
-import type { QueryOptions, ReadDeps } from './query/index.ts';
+import type { EventWriter } from './pipeline/writer.ts';
+import type { ReadDeps } from './query/index.ts';
 import type { ReaderDeps } from './query/reader.ts';
 
 /** How many of a tenant's newest entries `coverage({ tenantId })` reads. */
@@ -84,25 +86,33 @@ const BUILT_IN_ACTIONS: ReadonlySet<string> = new Set(
   ),
 );
 
-export function auditeur<Tx>(options: AuditeurOptions<Tx>): Auditeur<Tx> {
+export function auditeur<Tx, E extends EventMap>(options: AuditeurOptions<Tx, E>): Auditeur<Tx, E> {
   return createInstance(options, false);
 }
 
-/**
- * Builds an instance. `replaceable` instances (from `createTestAudit`) take over their events,
- * so each test can use a fresh one.
- */
-export function createInstance<Tx>(
-  options: AuditeurOptions<Tx>,
-  replaceable: boolean,
-): Auditeur<Tx> {
+/** Builds an instance. A `quiet` one (from `createTestAudit`) never warns about retention. */
+export function createInstance<Tx, E extends EventMap>(
+  options: AuditeurOptions<Tx, E>,
+  quiet: boolean,
+): Auditeur<Tx, E> {
   const { database } = options;
-  const own = ownEvents(options.events);
+
+  if (
+    typeof options.events !== 'object' ||
+    options.events === null ||
+    Array.isArray(options.events)
+  ) {
+    throw new AuditConfigError(
+      'events is an object of events by the name you log them with: { MemberRoleUpdated }',
+    );
+  }
+
+  const own = ownEvents(Object.values(options.events));
 
   checkRetention(options.retention, own);
 
   // Said once, by the sealer, which every setup runs: not by every short-lived instance.
-  let retentionWarned = options.retention !== undefined || replaceable;
+  let retentionWarned = options.retention !== undefined || quiet;
 
   const events = registerEvents([
     ...own,
@@ -249,15 +259,27 @@ export function createInstance<Tx>(
     test: (ref) => testStream(streamDeps, ref),
   };
 
+  function bound(context: AuditContext) {
+    const writer = writes.bind(context);
+    const methods = {
+      ...namedWriter(writer, options.events),
+      ...readerFor(readerDeps, context, options.events),
+    };
+
+    keepWriter(methods, writer as EventWriter<unknown>);
+
+    return methods;
+  }
+
   const instance: Auditeur<Tx> = {
-    ...unbound,
-    ...readerFor(readerDeps, null),
+    ...namedWriter(unbound, options.events),
+    ...readerFor(readerDeps, null, options.events),
     database,
     context: {
       run: (context, fn) => runInContext(context, fn),
       get: () => currentStore()?.context,
     },
-    bind: (context) => ({ ...writes.bind(context), ...readerFor(readerDeps, context) }),
+    bind: bound,
     seal: (runOptions) => sealOnce({ ...runOptions, anchor: true }),
     startSealer: (sealerOptions = {}) => startSealer({ db, anchors, sealOnce }, sealerOptions),
     health: () =>
@@ -374,28 +396,7 @@ export function createInstance<Tx>(
     },
   };
 
-  const runner: EventRunner = {
-    log: (event, input) => unbound.log(event as AuditEvent, input as never),
-    deny: (event, input) => unbound.deny(event as AuditEvent, input as never),
-    stage: (event, input) => unbound.stage(event as AuditEvent, input as never),
-    query: (event, input) => {
-      const given = (input ?? {}) as QueryOptions;
+  keepWriter(instance, unbound as EventWriter<unknown>);
 
-      return query(
-        readerDeps,
-        { ...given, filter: { ...normalizeFilter(given.filter ?? {}), action: [event.action] } },
-        currentStore()?.context,
-      );
-    },
-  };
-
-  // An extended event's original is bound too: code that logs it, such as an integration,
-  // writes through the extension.
-  for (const event of own) {
-    bindEvent(event, runner, replaceable);
-
-    if (baseOf(event) !== event) bindEvent(baseOf(event), runner, replaceable);
-  }
-
-  return instance;
+  return instance as Auditeur<Tx, E>;
 }

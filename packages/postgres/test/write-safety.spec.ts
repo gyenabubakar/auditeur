@@ -81,7 +81,7 @@ const SYSTEM = { ...CONTEXT, actor: { type: 'system' as const, name: 'job' } };
 /** Creates the tenant's keys first, so the concurrent writes of a test meet only over the people's keys. */
 async function warmUp(db: Scratch, audit: Auditor): Promise<void> {
   await audit.context.run(CONTEXT, () =>
-    db.transaction((tx) => audit.log(RoleChanged, roleChange(tx))),
+    db.transaction((tx) => audit.log.RoleChanged(roleChange(tx))),
   );
 }
 
@@ -123,7 +123,7 @@ async function splitStorage(database: Database) {
       },
     },
     storage: { log: postgresAdapter(log.driver, log.options) },
-    events: [RoleChanged, Imported],
+    events: { RoleChanged, Imported },
     keys: { kek: KEK },
     signing: { current: { keyId: 'sig_1', privateKey: await generateSigningKey() } },
     retention: { tiers: { short: '30d' }, default: 'short' },
@@ -145,9 +145,9 @@ function writeTwo(db: Scratch, audit: Auditor, people: [string, string]): Promis
   const [first, second] = people;
 
   return db.transaction(async (tx) => {
-    await audit.log(RoleChanged, person(first, tx));
+    await audit.log.RoleChanged(person(first, tx));
     await sleep(500);
-    await audit.log(RoleChanged, person(second, tx));
+    await audit.log.RoleChanged(person(second, tx));
   });
 }
 
@@ -160,7 +160,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
 
         await within(
           audit.context.run(CONTEXT, () =>
-            db.transaction((tx) => audit.log(RoleChanged, roleChange(tx))),
+            db.transaction((tx) => audit.log.RoleChanged(roleChange(tx))),
           ),
           8_000,
         );
@@ -174,7 +174,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
           audit.context.run(CONTEXT, () =>
             Promise.all(
               [1, 2, 3].map((i) =>
-                db.transaction((tx) => audit.log(RoleChanged, roleChange(tx, `role_${i}`))),
+                db.transaction((tx) => audit.log.RoleChanged(roleChange(tx, `role_${i}`))),
               ),
             ),
           ),
@@ -191,7 +191,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
             [1, 2].map((i) =>
               db.transaction(async (tx) => {
                 await opened;
-                await audit.log(RoleChanged, roleChange(tx, `role_${i}`));
+                await audit.log.RoleChanged(roleChange(tx, `role_${i}`));
               }),
             ),
           ),
@@ -211,7 +211,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
 
         await within(
           audit.context.run(CONTEXT, () =>
-            db.transaction((tx) => audit.log(RoleChanged, roleChange(tx))),
+            db.transaction((tx) => audit.log.RoleChanged(roleChange(tx))),
           ),
           8_000,
         );
@@ -251,7 +251,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
 
         await warmUp(db, audit);
         await audit.context.run(SYSTEM, () =>
-          db.transaction((tx) => audit.log(RoleChanged, person('usr_known', tx))),
+          db.transaction((tx) => audit.log.RoleChanged(person('usr_known', tx))),
         );
 
         await within(
@@ -259,7 +259,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
             Promise.all([
               writeTwo(db, audit, ['usr_known', 'usr_shared']),
               sleep(400).then(() =>
-                db.transaction((tx) => audit.log(RoleChanged, person('usr_shared', tx))),
+                db.transaction((tx) => audit.log.RoleChanged(person('usr_shared', tx))),
               ),
             ]),
           ),
@@ -283,7 +283,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
             db.transaction(async (tx) => {
               await db.driver.inTransaction(tx).query(`set local lock_timeout = '200ms'`, []);
 
-              return audit.log(RoleChanged, roleChange(tx));
+              return audit.log.RoleChanged(roleChange(tx));
             }),
           )
           .catch((error: unknown) => error);
@@ -321,7 +321,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
 
       const writer = auditeur({
         database: real,
-        events: [Imported],
+        events: { Imported },
         keys: { kek: KEK },
         signing,
         retention,
@@ -330,7 +330,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
 
       await writer.context.run(CONTEXT, async () => {
         for (let i = 0; i < 5; i++) {
-          await writer.log(Imported, { occurredAt: old, affectedUser: { id: `usr_${i}` } });
+          await writer.log.Imported({ occurredAt: old, affectedUser: { id: `usr_${i}` } });
         }
 
         await writer.seal();
@@ -338,7 +338,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
 
       const options = {
         database: gated,
-        events: [Imported],
+        events: { Imported },
         keys: { kek: KEK },
         signing,
         retention,
@@ -367,10 +367,10 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
       const names = namesFor(log.schema);
 
       await audit.context.run(OPERATOR, async () => {
-        await app.transaction((tx) => audit.log(RoleChanged, roleChange(tx, 'one')));
+        await app.transaction((tx) => audit.log.RoleChanged(roleChange(tx, 'one')));
         await audit.forward();
         await audit.seal();
-        await app.transaction((tx) => audit.log(RoleChanged, roleChange(tx, 'two')));
+        await app.transaction((tx) => audit.log.RoleChanged(roleChange(tx, 'two')));
 
         const hold = await audit.hold({ filter: 'action:member.role_changed', reason: 'case 1' });
 
@@ -386,7 +386,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
       });
 
       await app.transaction((tx) =>
-        audit.context.run(CONTEXT, () => audit.log(RoleChanged, roleChange(tx, 'later'))),
+        audit.context.run(CONTEXT, () => audit.log.RoleChanged(roleChange(tx, 'later'))),
       );
       await audit.forward();
 
@@ -401,12 +401,12 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
       const { app, audit, outbox } = await splitStorage(database);
 
       await audit.context.run(OPERATOR, async () => {
-        await app.transaction((tx) => audit.log(RoleChanged, roleChange(tx, 'one')));
+        await app.transaction((tx) => audit.log.RoleChanged(roleChange(tx, 'one')));
         await audit.forward();
         await audit.seal();
 
         outbox.beforeDestroy = () =>
-          app.transaction((tx) => audit.log(RoleChanged, roleChange(tx, 'late')));
+          app.transaction((tx) => audit.log.RoleChanged(roleChange(tx, 'late')));
 
         const { entriesAffected } = await audit.erase({ subjectId: 'usr_ada' });
 
@@ -418,7 +418,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
       const { app, audit, outbox } = await splitStorage(database);
 
       await audit.context.run(OPERATOR, async () => {
-        await app.transaction((tx) => audit.log(RoleChanged, roleChange(tx, 'one')));
+        await app.transaction((tx) => audit.log.RoleChanged(roleChange(tx, 'one')));
         await audit.forward();
         await audit.seal();
 
@@ -426,7 +426,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
 
         outbox.beforeDestroy = () =>
           app.transaction((tx) =>
-            audit.log(Imported, {
+            audit.log.Imported({
               tx: tx as never,
               occurredAt: new Date().toISOString(),
               affectedUser: { id: 'usr_ada', email: 'ada@example.com', name: 'Ada' },
@@ -452,7 +452,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
       const signing = { current: { keyId: 'sig_1', privateKey: await generateSigningKey() } };
       const real = postgresAdapter(db.driver, db.options);
       const options = {
-        events: [Imported],
+        events: { Imported },
         keys: { kek: KEK },
         signing,
         retention: { tiers: { short: '30d' }, default: 'short' },
@@ -474,11 +474,11 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
       });
 
       await audit.context.run(OPERATOR, async () => {
-        await audit.log(Imported, imported(new Date(Date.now() - 90 * DAY)));
+        await audit.log.Imported(imported(new Date(Date.now() - 90 * DAY)));
         await audit.seal();
 
         const writing = writer.context.run(OPERATOR, () =>
-          writer.log(Imported, imported(new Date())),
+          writer.log.Imported(imported(new Date())),
         );
 
         await sleep(300);
@@ -503,15 +503,15 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
           const db = await fresh(database, { binding, poolSize: 1 });
           const audit = auditeur({
             database: postgresAdapter(db.driver, db.options),
-            events: [Imported],
+            events: { Imported },
             keys: { kek: KEK },
             sealing,
           });
 
           await within(
             audit.context.run(CONTEXT, async () => {
-              await audit.log(Imported, imported(new Date()));
-              await audit.log(Imported, imported(new Date()));
+              await audit.log.Imported(imported(new Date()));
+              await audit.log.Imported(imported(new Date()));
             }),
             8_000,
           );
@@ -527,7 +527,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
         await audit.context.run(SYSTEM, async () => {
           for (const user of ['usr_a', 'usr_b']) {
             await db.transaction((tx) =>
-              audit.log(RoleChanged, { ...person(user, tx), affectedUser: { id: user } }),
+              audit.log.RoleChanged({ ...person(user, tx), affectedUser: { id: user } }),
             );
           }
         });
@@ -549,12 +549,12 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
         const holding = gate();
 
         await audit.context.run(SYSTEM, () =>
-          db.transaction((tx) => audit.log(RoleChanged, person('usr_known', tx))),
+          db.transaction((tx) => audit.log.RoleChanged(person('usr_known', tx))),
         );
 
         const writing = audit.context.run(SYSTEM, () =>
           db.transaction(async (tx) => {
-            await audit.log(RoleChanged, person('usr_new', tx));
+            await audit.log.RoleChanged(person('usr_new', tx));
             await holding.opened;
           }),
         );
@@ -562,7 +562,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
         await sleep(300);
         await within(
           audit.context.run(SYSTEM, () =>
-            db.transaction((tx) => audit.log(RoleChanged, person('usr_known', tx))),
+            db.transaction((tx) => audit.log.RoleChanged(person('usr_known', tx))),
           ),
           3_000,
         );
@@ -576,9 +576,9 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
       const names = namesFor(log.schema);
 
       await audit.context.run(OPERATOR, async () => {
-        await app.transaction((tx) => audit.log(RoleChanged, roleChange(tx, 'one')));
+        await app.transaction((tx) => audit.log.RoleChanged(roleChange(tx, 'one')));
         await audit.forward();
-        await app.transaction((tx) => audit.log(RoleChanged, roleChange(tx, 'two')));
+        await app.transaction((tx) => audit.log.RoleChanged(roleChange(tx, 'two')));
 
         outbox.hidden = true;
         outbox.beforeDestroy = async () => {
@@ -599,7 +599,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
       const signing = { current: { keyId: 'sig_1', privateKey: await generateSigningKey() } };
       const audit = auditeur({
         database: postgresAdapter(db.driver, db.options),
-        events: [Imported],
+        events: { Imported },
         keys: { kek: KEK },
         signing,
         retention: { tiers: { short: '30d' }, default: 'short' },
@@ -607,11 +607,11 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
       const returning = gate();
 
       await audit.context.run(OPERATOR, async () => {
-        await audit.log(Imported, imported(new Date(Date.now() - 90 * DAY)));
+        await audit.log.Imported(imported(new Date(Date.now() - 90 * DAY)));
         await audit.seal();
 
         const writing = db.transaction(async (tx) => {
-          await audit.log(Imported, imported(new Date(), tx));
+          await audit.log.Imported(imported(new Date(), tx));
           await returning.opened;
         });
 
@@ -634,7 +634,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
       const db = await fresh(database);
       const audit = auditeur({
         database: postgresAdapter(db.driver, db.options),
-        events: [Imported],
+        events: { Imported },
         keys: { kek: KEK },
         signing: { current: { keyId: 'sig_1', privateKey: await generateSigningKey() } },
         retention: { tiers: { short: '30d' }, default: 'short' },
@@ -644,15 +644,15 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
       await audit.context.run(OPERATOR, async () => {
         const old = new Date(Date.now() - 90 * DAY);
 
-        await audit.log(Imported, imported(old));
-        await audit.log(Imported, imported(old, undefined, ZOE));
+        await audit.log.Imported(imported(old));
+        await audit.log.Imported(imported(old, undefined, ZOE));
         await audit.seal();
 
         // Sam's key first, then, once the cleanup has started, Zoe's.
         const writing = db.transaction(async (tx) => {
-          await audit.log(Imported, imported(new Date(), tx));
+          await audit.log.Imported(imported(new Date(), tx));
           await second.opened;
-          await audit.log(Imported, imported(new Date(), tx, ZOE));
+          await audit.log.Imported(imported(new Date(), tx, ZOE));
         });
 
         await sleep(300);
@@ -676,13 +676,13 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
 
       await audit.context.run(OPERATOR, async () => {
         await app.transaction((tx) =>
-          audit.log(Imported, imported(new Date(Date.now() - 90 * DAY), tx)),
+          audit.log.Imported(imported(new Date(Date.now() - 90 * DAY), tx)),
         );
         await audit.forward();
         await audit.seal();
 
         const writing = app.transaction(async (tx) => {
-          await audit.log(Imported, imported(new Date(), tx));
+          await audit.log.Imported(imported(new Date(), tx));
           await returning.opened;
         });
 

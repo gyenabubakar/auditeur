@@ -6,13 +6,13 @@ import {
   AGENT,
   agentAudit,
   BOB,
-  DocumentUpdated,
   entriesOf,
   inContext,
   metadataOf,
   TENANT,
   updateDocument,
 } from '~/integrations/_test/agents.ts';
+import { createTestAudit } from '~/testing/index.ts';
 import { agentActor, agentDenied, auditToolCall, currentToolCall, denyToolCall } from './index.ts';
 import { keptNames, trackToolCall } from './tool-call.ts';
 
@@ -39,7 +39,7 @@ describe('the agent in the context', () => {
   it('stores the user the agent acts for as the agent acting for that user', async () => {
     const audit = agentAudit();
 
-    await inContext(audit, updateDocument);
+    await inContext(audit, () => updateDocument(audit));
 
     const [entry] = await entriesOf(audit, 'document.updated');
 
@@ -56,7 +56,7 @@ describe('the agent in the context', () => {
     const audit = agentAudit();
 
     await inContext(audit, () =>
-      DocumentUpdated.log({
+      audit.log.DocumentUpdated({
         actor: { type: 'user', user: BOB },
         target: { id: 'doc_2' },
         changes: { before: null, after: { title: 'Bob wrote this' } },
@@ -72,7 +72,7 @@ describe('the agent in the context', () => {
     const audit = agentAudit();
 
     await inContext(audit, () =>
-      DocumentUpdated.log({
+      audit.log.DocumentUpdated({
         actor: { type: 'user', id: ADA.id },
         target: { id: 'doc_3' },
         changes: { before: null, after: { title: 'By id' } },
@@ -91,7 +91,9 @@ describe('the agent in the context', () => {
   it('does nothing without an agent in the context', async () => {
     const audit = agentAudit();
 
-    await audit.run({ tenantId: TENANT, actor: { type: 'user', user: ADA } }, updateDocument);
+    await audit.run({ tenantId: TENANT, actor: { type: 'user', user: ADA } }, () =>
+      updateDocument(audit),
+    );
 
     expect((await entriesOf(audit, 'document.updated'))[0]!.actor).toEqual({
       type: 'user',
@@ -107,7 +109,7 @@ describe('the agent in the context', () => {
       agent: AGENT,
     });
 
-    await bound.log(DocumentUpdated, {
+    await bound.log.DocumentUpdated({
       target: { id: 'doc_4' },
       changes: { before: null, after: { title: 'Bound' } },
     });
@@ -121,7 +123,7 @@ describe('the agent in the context', () => {
   it('is found with agent: by id, with agent_name: by name, and its person with actor:', async () => {
     const audit = agentAudit();
 
-    await inContext(audit, updateDocument);
+    await inContext(audit, () => updateDocument(audit));
 
     for (const filter of [
       `agent:${AGENT.id}`,
@@ -148,7 +150,7 @@ describe('the agent in the context', () => {
   it('puts the agent columns in a CSV export', async () => {
     const audit = agentAudit();
 
-    await inContext(audit, updateDocument);
+    await inContext(audit, () => updateDocument(audit));
 
     let csv = '';
 
@@ -175,13 +177,14 @@ describe('auditToolCall', () => {
 
     const result = await inContext(audit, () =>
       auditToolCall(
+        audit,
         {
           tool: 'update_document',
           arguments: { id: 'doc_1', title: 'Plan', token: 'sk-1' },
           keep: ['id'],
         },
         async () => {
-          await updateDocument();
+          await updateDocument(audit);
 
           return 'ok';
         },
@@ -226,7 +229,9 @@ describe('auditToolCall', () => {
   it('passes verify() with the call id and the agent columns checked against the body', async () => {
     const audit = agentAudit();
 
-    await inContext(audit, () => auditToolCall({ tool: 'update_document' }, updateDocument));
+    await inContext(audit, () =>
+      auditToolCall(audit, { tool: 'update_document' }, () => updateDocument(audit)),
+    );
     await audit.seal();
 
     expect(await audit.verify({ tenantId: TENANT })).toMatchObject({ ok: true, problems: [] });
@@ -246,9 +251,9 @@ describe('auditToolCall', () => {
     await inContext(audit, () =>
       Promise.all(
         ['a', 'b', 'c'].map((tool) =>
-          auditToolCall({ tool }, async () => {
+          auditToolCall(audit, { tool }, async () => {
             await new Promise((resolve) => setTimeout(resolve, Math.random() * 5));
-            await updateDocument(tool);
+            await updateDocument(audit, tool);
           }),
         ),
       ),
@@ -272,7 +277,7 @@ describe('auditToolCall', () => {
 
     await expect(
       inContext(audit, () =>
-        auditToolCall({ tool: 'save' }, async () => {
+        auditToolCall(audit, { tool: 'save' }, async () => {
           throw failure;
         }),
       ),
@@ -291,7 +296,7 @@ describe('auditToolCall', () => {
     const audit = agentAudit();
     for (const name of ['GraphInterrupt', 'TimeoutError', 'AbortError']) {
       await inContext(audit, () =>
-        auditToolCall({ tool: name }, async () => {
+        auditToolCall(audit, { tool: name }, async () => {
           throw Object.assign(new Error(name), { name });
         }),
       ).catch(() => undefined);
@@ -308,7 +313,7 @@ describe('auditToolCall', () => {
     const audit = agentAudit();
 
     const result = await inContext(audit, () =>
-      auditToolCall({ tool: 'send_invoice', arguments: { id: 'inv_1' } }, async () => {
+      auditToolCall(audit, { tool: 'send_invoice', arguments: { id: 'inv_1' } }, async () => {
         try {
           throw new Error('plan limit reached');
         } catch (error) {
@@ -335,11 +340,11 @@ describe('auditToolCall', () => {
     expect(currentToolCall()).toBeUndefined();
 
     await inContext(audit, () =>
-      auditToolCall({ tool: 'who' }, async () => {
+      auditToolCall(audit, { tool: 'who' }, async () => {
         const call = currentToolCall();
 
         expect(call).toEqual({ id: expect.any(String), tool: 'who' });
-        await updateDocument();
+        await updateDocument(audit);
       }),
     );
   });
@@ -348,8 +353,8 @@ describe('auditToolCall', () => {
     const audit = agentAudit();
 
     await inContext(audit, async () => {
-      await auditToolCall({ tool: 'list', readOnly: true }, async () => [1]);
-      await auditToolCall({ tool: 'list', readOnly: true }, async () => {
+      await auditToolCall(audit, { tool: 'list', readOnly: true }, async () => [1]);
+      await auditToolCall(audit, { tool: 'list', readOnly: true }, async () => {
         throw new Error('down');
       }).catch(() => undefined);
     });
@@ -367,7 +372,7 @@ describe('auditToolCall', () => {
 
     await inContext(audit, async () => {
       for (let index = 0; index < 14; index += 1) {
-        await auditToolCall({ tool: 'list', readOnly: true }, async () => index);
+        await auditToolCall(audit, { tool: 'list', readOnly: true }, async () => index);
       }
     });
 
@@ -379,6 +384,7 @@ describe('auditToolCall', () => {
 
     await inContext(audit, () =>
       auditToolCall(
+        audit,
         {
           tool: 'delete_file',
           approval: {
@@ -414,7 +420,7 @@ describe('auditToolCall', () => {
         inContext(
           audit,
           () =>
-            auditToolCall({ tool: 'x' }, async () => {
+            auditToolCall(audit, { tool: 'x' }, async () => {
               ran += 1;
             }),
           { ...AGENT, name },
@@ -441,7 +447,7 @@ describe('auditToolCall', () => {
         inContext(
           audit,
           () =>
-            auditToolCall({ tool: 'x' }, async () => {
+            auditToolCall(audit, { tool: 'x' }, async () => {
               ran += 1;
             }),
           agent,
@@ -457,7 +463,7 @@ describe('auditToolCall', () => {
 
     for (const reason of ['', '  ']) {
       await inContext(audit, () =>
-        auditToolCall({ tool: 'x' }, async () => {
+        auditToolCall(audit, { tool: 'x' }, async () => {
           denyToolCall(reason);
         }),
       );
@@ -474,8 +480,8 @@ describe('auditToolCall', () => {
     await inContext(audit, () =>
       trackToolCall(
         { tool: 'search' },
-        () => trackToolCall({ tool: 'search' }, async () => 1, { remote: true }),
-        { side: 'served' },
+        () => trackToolCall({ tool: 'search' }, async () => 1, { audit, remote: true }),
+        { audit, side: 'served' },
       ),
     );
 
@@ -489,9 +495,11 @@ describe('auditToolCall', () => {
     const audit = agentAudit();
 
     await inContext(audit, () =>
-      trackToolCall({ tool: 'search' }, () => auditToolCall({ tool: 'search' }, async () => 1), {
-        side: 'served',
-      }),
+      trackToolCall(
+        { tool: 'search' },
+        () => auditToolCall(audit, { tool: 'search' }, async () => 1),
+        { audit, side: 'served' },
+      ),
     );
 
     expect(await entriesOf(audit, 'agent.tool_called')).toHaveLength(1);
@@ -502,8 +510,8 @@ describe('auditToolCall', () => {
 
     await inContext(audit, () =>
       Promise.all([
-        auditToolCall({ tool: 'search' }, async () => 1),
-        auditToolCall({ tool: 'search' }, async () => 2),
+        auditToolCall(audit, { tool: 'search' }, async () => 1),
+        auditToolCall(audit, { tool: 'search' }, async () => 2),
       ]),
     );
 
@@ -517,7 +525,11 @@ describe('auditToolCall', () => {
     const big = 'x'.repeat(2_000_000);
 
     await inContext(audit, () =>
-      auditToolCall({ tool: big, toolCallId: big, arguments: { [big]: 1, '\ud800': 2 } }, () => 1),
+      auditToolCall(
+        audit,
+        { tool: big, toolCallId: big, arguments: { [big]: 1, '\ud800': 2 } },
+        () => 1,
+      ),
     );
 
     const [entry] = await entriesOf(audit, 'agent.tool_called');
@@ -535,6 +547,7 @@ describe('auditToolCall', () => {
     for (const tool of ['constructor', 'toString', '__proto__']) {
       await inContext(audit, () =>
         auditToolCall(
+          audit,
           { tool, arguments: { a: 1 }, keep: keptNames({ other: ['a'] }, tool) },
           () => 1,
         ),
@@ -558,6 +571,7 @@ describe('auditToolCall', () => {
     await expect(
       inContext(audit, () =>
         auditToolCall(
+          audit,
           {
             tool: 't',
             arguments: { good: 'yes', evil: { $evil: 1 }, lone: '\ud800', big: 10n },
@@ -589,9 +603,9 @@ describe('auditToolCall', () => {
     const audit = agentAudit();
 
     await inContext(audit, () =>
-      auditToolCall({ tool: 'a' }, () =>
-        auditToolCall({ tool: 'a' }, async () => {
-          await updateDocument();
+      auditToolCall(audit, { tool: 'a' }, () =>
+        auditToolCall(audit, { tool: 'a' }, async () => {
+          await updateDocument(audit);
         }),
       ),
     );
@@ -607,17 +621,41 @@ describe('auditToolCall', () => {
     const audit = agentAudit();
 
     await expect(
-      audit.run({ tenantId: TENANT }, () => auditToolCall({ tool: 'x' }, async () => 1)),
+      audit.run({ tenantId: TENANT }, () => auditToolCall(audit, { tool: 'x' }, async () => 1)),
     ).rejects.toThrow(AuditConfigError);
+  });
+
+  it('refuses something that is not an Auditeur instance', async () => {
+    await expect(auditToolCall({} as never, { tool: 'x' }, async () => 1)).rejects.toThrow(
+      AuditConfigError,
+    );
+    await expect(auditToolCall({} as never, { tool: 'x' }, async () => 1)).rejects.toThrow(
+      /Pass an Auditeur instance/,
+    );
+  });
+
+  it('logs a tool call through the app’s extension of agent.tool_called', async () => {
+    const ToolUsed = AgentToolCalled.extend({ label: { en: 'Agent used a tool' } });
+    const audit = createTestAudit({ events: { ToolUsed }, tenant: { default: TENANT } });
+
+    await inContext(audit, () => auditToolCall(audit, { tool: 'search' }, async () => 1));
+
+    const page = await inContext(audit, () => audit.read.ToolUsed());
+
+    expect(page.entries.map((entry) => entry.label)).toEqual(['Agent used a tool']);
   });
 
   it('hides argument values and the error message from a reader who may not see sensitive data', async () => {
     const audit = agentAudit();
 
     await inContext(audit, () =>
-      auditToolCall({ tool: 't', arguments: { q: 'secret words' }, keep: ['q'] }, async () => {
-        throw new Error('boom with details');
-      }),
+      auditToolCall(
+        audit,
+        { tool: 't', arguments: { q: 'secret words' }, keep: ['q'] },
+        async () => {
+          throw new Error('boom with details');
+        },
+      ),
     ).catch(() => undefined);
 
     const stored = audit.database.entries()[0]!;
@@ -642,7 +680,7 @@ describe('agentDenied', () => {
       }),
     });
 
-    await inContext(audit, () => agentDenied({ reason: 'no_plan', request }));
+    await inContext(audit, () => agentDenied(audit, { reason: 'no_plan', request }));
 
     const denied = await audit.expectDenied(AgentToolCalled, { reason: 'no_plan' });
 
@@ -655,7 +693,7 @@ describe('agentDenied', () => {
     const audit = agentAudit();
     const request = new Request('https://app.test/mcp', { method: 'POST', body: 'not json' });
 
-    await inContext(audit, () => agentDenied({ reason: 'plan_gate', request }));
+    await inContext(audit, () => agentDenied(audit, { reason: 'plan_gate', request }));
 
     const denied = await audit.expectDenied(AgentToolCalled, { reason: 'plan_gate' });
 
@@ -673,7 +711,7 @@ describe('agentDenied', () => {
     };
 
     await inContext(audit, () =>
-      agentDenied({ reason: 'approval_denied', tool: 'delete_file', approval }),
+      agentDenied(audit, { reason: 'approval_denied', tool: 'delete_file', approval }),
     );
 
     const denied = await audit.expectDenied(AgentToolCalled, { reason: 'approval_denied' });
@@ -687,7 +725,7 @@ describe('agentDenied', () => {
   it('takes the tool from the options', async () => {
     const audit = agentAudit();
 
-    await inContext(audit, () => agentDenied({ reason: 'scope', tool: 'delete_all' }));
+    await inContext(audit, () => agentDenied(audit, { reason: 'scope', tool: 'delete_all' }));
 
     expect(metadataOf(await audit.expectDenied(AgentToolCalled, { reason: 'scope' })).tool).toBe(
       'delete_all',

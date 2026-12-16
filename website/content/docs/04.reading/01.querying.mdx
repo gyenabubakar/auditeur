@@ -18,7 +18,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated, MemberRemoved],
+  events: { MemberRoleUpdated, MemberRemoved },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 ```
@@ -38,7 +38,7 @@ import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated, MemberRemoved],
+  events: { MemberRoleUpdated, MemberRemoved },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // ---cut---
@@ -275,7 +275,7 @@ import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated, MemberRemoved],
+  events: { MemberRoleUpdated, MemberRemoved },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 const asAda = audit.bind({
@@ -312,7 +312,7 @@ for you and streams the result.
 ## One event, typed
 
 `audit.query()` cannot know which event each entry is, so `changes` and `metadata` are loosely typed. Ask one
-event instead, and they get that event's types:
+event instead, with `audit.read.Event()`, and they get that event's types:
 
 ```ts twoslash title="role-changes.ts"
 import { auditeur } from 'auditeur';
@@ -322,14 +322,14 @@ import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated, MemberRemoved],
+  events: { MemberRoleUpdated, MemberRemoved },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // ---cut---
 const reader = { tenantId: 'tenant_acme', actor: { type: 'user', id: 'usr_ada' } } as const;
 
 const page = await audit.context.run(reader, () =>
-  MemberRoleUpdated.query({ filter: 'actor:usr_ada created:2026-03' }),
+  audit.read.MemberRoleUpdated({ filter: 'actor:usr_ada created:2026-03' }),
 );
 
 const role = page.entries[0]?.changes?.after?.role;
@@ -340,10 +340,10 @@ The types follow what a reader really gets. A field marked `pii()` or `sensitive
 string), because a masked or erased value comes back as `{ $redacted: … }`. So `isRedacted()` it before you use it
 as text, as shown under [who may read what](#who-may-read-what). A `secret()` field is its `MaskedSecret`, never the value.
 
-`Event.query()` takes the same options. It always replaces `action:` with its own action, so an `action:` in the
-filter has no effect. It reads through the instance the event is registered with, as the reader of the current
-context: there is no `bind()` for it, so call it inside `audit.context.run()`, as here, or inside a request that
-already runs in one.
+`audit.read.Event()` takes the same options as `query()`. It always replaces `action:` with its own action, so an `action:` in the
+filter has no effect. It reads as the reader of the current context, so call it inside `audit.context.run()`, as
+here, or inside a request that already runs in one. On a bound instance, `audit.bind(reader).read.Event()`, it reads
+as the bound reader. Only events in the instance's `events` have a method.
 
 ## Who may read what
 
@@ -377,7 +377,7 @@ declare function roleIn(tenantId: string, userId: string): Promise<'admin' | 'me
 // ---cut---
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated, MemberRemoved],
+  events: { MemberRoleUpdated, MemberRemoved },
   keys: { kek: process.env.AUDITEUR_KEK! },
   authorize: async ({ reader, tenantId, operation }) => {
     const actor = reader?.actor;

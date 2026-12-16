@@ -13,8 +13,8 @@ into an audit entry, so you do not have to work out the actor, the target, the t
 | Integration                                    | Import from                         | What it gives you                                                                                                                                                                                       |
 | ---------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [better-auth](/docs/integrations/better-auth/) | `auditeur/integrations/better-auth` | A better-auth plugin that writes sign-ins, password changes, sessions, two-factor, passkeys, API keys, SSO, admin and organization changes as catalog events, and shows each person their own activity. |
-| [Stripe](/docs/integrations/stripe/)           | `auditeur/integrations/stripe`      | `fromStripeEvent()`: a verified Stripe webhook event as `.log()` input.                                                                                                                                 |
-| [Polar](/docs/integrations/polar/)             | `auditeur/integrations/polar`       | `fromPolarEvent()`: a verified Polar webhook event as `.log()` input.                                                                                                                                   |
+| [Stripe](/docs/integrations/stripe/)           | `auditeur/integrations/stripe`      | `fromStripeEvent()`: a verified Stripe webhook event as `audit.log.Event()` input.                                                                                                                      |
+| [Polar](/docs/integrations/polar/)             | `auditeur/integrations/polar`       | `fromPolarEvent()`: a verified Polar webhook event as `audit.log.Event()` input.                                                                                                                        |
 
 AI agents and MCP have their own section: [AI agents & MCP](/docs/ai-agents/).
 
@@ -24,8 +24,8 @@ nothing from `stripe` or `@polar-sh/sdk` at run time: they read a few plain fiel
 ## The pattern they share
 
 Every integration does the same job: it turns something that happened outside your code into an audit entry. The
-webhook helpers return the input of `.log()` and never write on their own. You pick the event, you pick the
-[tenant](/docs/getting-started/how-it-works/#tenant), and you call `.log()`. The better-auth plugin writes its events
+webhook helpers return the input of `audit.log.Event()` and never write on their own. You pick the event, you pick the
+[tenant](/docs/getting-started/how-it-works/#tenant), and you call `audit.log.Event()`. The better-auth plugin writes its events
 itself, from the context.
 
 The events are either from the [catalog](/docs/getting-started/catalog/) (the better-auth plugin writes
@@ -34,8 +34,10 @@ Stripe and Polar helpers return input for events you define). For a webhook, it 
 
 ```ts twoslash title="pattern.ts"
 import { webhooks } from '@polar-sh/sdk/2026-10';
-import { defineEvent } from 'auditeur';
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
 import { fromPolarEvent } from 'auditeur/integrations/polar';
+import { drizzle } from 'drizzle-orm/postgres';
 import * as z from 'zod';
 
 const OrderPaid = defineEvent('billing.order_paid', {
@@ -45,10 +47,16 @@ const OrderPaid = defineEvent('billing.order_paid', {
   metadata: z.object({ eventType: z.string() }),
 });
 
+const audit = auditeur({
+  database: drizzleAdapter(drizzle(process.env.DATABASE_URL!)),
+  events: { OrderPaid },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+
 declare const event: webhooks.WebhookOrderPaidPayload; // verified in your webhook route
 
 // The helper fills in actor, target, occurredAt, idempotencyKey and metadata. You add the tenant.
-await OrderPaid.log({ tenantId: 'tenant_acme', ...fromPolarEvent(event) });
+await audit.log.OrderPaid({ tenantId: 'tenant_acme', ...fromPolarEvent(event) });
 ```
 
 Things the helpers have in common:

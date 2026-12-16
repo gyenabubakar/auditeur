@@ -445,15 +445,17 @@ describe('the auditeur() plugin: usernames and phone numbers', () => {
 
 describe('betterAuthEvents()', () => {
   it('adds the events of the passkey, API key, SSO, username and phone number plugins', () => {
-    const extra = betterAuthEvents([
-      { id: 'passkey' },
-      { id: 'api-key' },
-      { id: 'sso' },
-      { id: 'username' },
-      { id: 'phone-number' },
-    ])
+    const extra = Object.values(
+      betterAuthEvents([
+        { id: 'passkey' },
+        { id: 'api-key' },
+        { id: 'sso' },
+        { id: 'username' },
+        { id: 'phone-number' },
+      ]),
+    )
       .map((event) => event.action)
-      .slice(betterAuthEvents().length);
+      .slice(Object.keys(betterAuthEvents()).length);
 
     expect(extra).toEqual([
       'auth.passkey_added',

@@ -5,7 +5,7 @@ description: 'Log every tool call an AI agent makes to your MCP server, with cre
 icon: ph-hard-drives
 ---
 
-`auditMcpServer(server)` logs every `tools/call` your MCP server gets, with the agent from the context: one
+`auditMcpServer(audit, server)` logs every `tools/call` your MCP server gets, with the agent from the context: one
 `agent.tool_called` entry per call, and a call ID on every entry the tool writes. It works with the MCP SDK v1
 (`@modelcontextprotocol/sdk`) and v2 (`@modelcontextprotocol/server`), for `McpServer` and the low-level `Server`.
 
@@ -16,12 +16,12 @@ context, the call ID, denials) are in [AI agents & MCP](/docs/ai-agents/).
 
 ## Setup
 
-Register the agent events and your own event. `document.updated` is the event the tools write:
+Add the agent events and your own event to `events`. `document.updated` is the event the tools write:
 
 ```ts twoslash title="audit.ts"
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur, defineEvent } from 'auditeur';
-import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 import * as z from 'zod';
 
@@ -35,7 +35,7 @@ export const DocumentUpdated = defineEvent('document.updated', {
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  events: { ...agents, DocumentUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 ```
@@ -50,7 +50,7 @@ its own `catch`:
 // @filename: audit.ts
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur, defineEvent } from 'auditeur';
-import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 import * as z from 'zod';
 
@@ -64,20 +64,20 @@ export const DocumentUpdated = defineEvent('document.updated', {
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  events: { ...agents, DocumentUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: tools.ts
 // ---cut---
 import { denyToolCall } from 'auditeur/integrations/agents';
-import { DocumentUpdated } from './audit';
+import { audit } from './audit';
 
 class PlanLimitError extends Error {}
 
 export async function renameDocument(id: string, title: string) {
   if (title.length > 80) throw new PlanLimitError('Titles hold 80 characters on this plan');
 
-  await DocumentUpdated.log({
+  await audit.log.DocumentUpdated({
     target: { id },
     changes: { before: null, after: { title } },
   });
@@ -151,6 +151,9 @@ Next, the handler. `auditMcpServer()` goes first in the factory, before the tool
 is seen. `denied` is how the app says that a switched-off tool is a refusal, and not an unknown tool:
 
 ```ts twoslash title="handler.ts"
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
 // @filename: rename-tool.ts
 import type { McpServer } from '@modelcontextprotocol/server';
 export declare function registerRename(server: McpServer): void;
@@ -161,6 +164,7 @@ export declare function registerList(server: McpServer): void;
 // ---cut---
 import { McpServer, createMcpHandler } from '@modelcontextprotocol/server';
 import { auditMcpServer } from 'auditeur/integrations/mcp';
+import { audit } from './audit';
 import { registerList } from './list-tool';
 import { registerRename } from './rename-tool';
 
@@ -169,7 +173,7 @@ const switchedOff = new Set(['export_everything']);
 export const handler = createMcpHandler(() => {
   const server = new McpServer({ name: 'docs', version: '1.0.0' });
 
-  auditMcpServer(server, {
+  auditMcpServer(audit, server, {
     keep: { rename_document: ['id'] },
     denied: ({ tool, protocolError }) =>
       protocolError !== undefined && switchedOff.has(tool) ? 'tool_switched_off' : null,
@@ -214,20 +218,20 @@ export function contextOf(connection: Connection): AuditContext {
 ```
 
 Last, the route. The plan gate runs before any tool, so a refusal there has no tool call to deny. It is logged with
-`agentDenied()`, which reads the tool from a clone of the request:
+`agentDenied(audit, …)`, which reads the tool from a clone of the request:
 
 ```ts twoslash title="route.ts"
 // @filename: audit.ts
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur } from 'auditeur';
-import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 
 const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled, AgentToolRead],
+  events: { ...agents },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: connection.ts
@@ -257,7 +261,7 @@ export async function handleMcp(request: Request): Promise<Response> {
 
   return audit.context.run(contextOf(connection), async () => {
     if (!connection.planAllows) {
-      await agentDenied({ reason: 'plan_required', request });
+      await agentDenied(audit, { reason: 'plan_required', request });
 
       return new Response('Upgrade required', { status: 402 });
     }
@@ -285,15 +289,21 @@ For each call to `list_documents`, one `agent.tool_read` entry. The three refusa
 
 ## Options
 
-`auditMcpServer()` takes these options. All are optional:
+`auditMcpServer()` takes the instance, the server and these options. All options are optional:
 
 ```ts twoslash title="options.ts"
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
+// @filename: options.ts
+// ---cut---
 import { McpServer } from '@modelcontextprotocol/server';
 import { auditMcpServer } from 'auditeur/integrations/mcp';
+import { audit } from './audit';
 
 const server = new McpServer({ name: 'docs', version: '1.0.0' });
 
-auditMcpServer(server, {
+auditMcpServer(audit, server, {
   keep: { rename_document: ['id'] }, // argument names whose values are kept, for all tools or by tool
   readOnly: ['list_documents'], // true, a list, or (tool) => boolean. Default: the tool's readOnlyHint
   denied: (call) => (call.protocolError ? 'refused' : null), // a reason, or null
@@ -331,14 +341,14 @@ server and one transport for each request, and audits the server before register
 // @filename: audit.ts
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur } from 'auditeur';
-import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 
 const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled, AgentToolRead],
+  events: { ...agents },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: v1.ts
@@ -347,11 +357,12 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { auditMcpServer } from 'auditeur/integrations/mcp';
 import * as z from 'zod';
+import { audit } from './audit';
 
 export async function handleMcp(request: Request): Promise<Response> {
   const server = new McpServer({ name: 'docs', version: '1.0.0' });
 
-  auditMcpServer(server, { keep: ['id'] });
+  auditMcpServer(audit, server, { keep: ['id'] });
 
   server.registerTool(
     'get_document',
@@ -381,14 +392,14 @@ The context you set around a request reaches the tool on HTTP. On stdio it does 
 // @filename: audit.ts
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur } from 'auditeur';
-import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 
 const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled, AgentToolRead],
+  events: { ...agents },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: stdio.ts
@@ -396,13 +407,14 @@ export const audit = auditeur({
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { auditMcpServer } from 'auditeur/integrations/mcp';
+import { audit } from './audit';
 
 const lin = { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' };
 
 serveStdio(() => {
   const server = new McpServer({ name: 'docs', version: '1.0.0' });
 
-  auditMcpServer(server, {
+  auditMcpServer(audit, server, {
     context: () => ({
       tenantId: 'tenant_acme',
       actor: { type: 'user', user: lin },
@@ -422,12 +434,18 @@ option: see [Cloudflare Agents](/docs/ai-agents/cloudflare-agents/).
 In v2 you can also add the audit as an extension of the server, instead of calling `auditMcpServer()`:
 
 ```ts twoslash title="extension.ts"
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
+// @filename: extension.ts
+// ---cut---
 import { McpServer } from '@modelcontextprotocol/server';
 import { auditMcpExtension } from 'auditeur/integrations/mcp';
+import { audit } from './audit';
 
 export const server = new McpServer(
   { name: 'docs', version: '1.0.0' },
-  { extensions: [auditMcpExtension({ keep: ['id'] })] },
+  { extensions: [auditMcpExtension(audit, { keep: ['id'] })] },
 );
 ```
 

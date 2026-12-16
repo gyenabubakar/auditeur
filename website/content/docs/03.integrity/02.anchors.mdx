@@ -67,7 +67,7 @@ const pool = new Pool({ connectionString: process.env.SEALER_DATABASE_URL });
 // ---cut---
 const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberInvited, MemberRoleUpdated],
+  events: { MemberInvited, MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   signing: {
     current: { keyId: 'sig_2026_12', privateKey: process.env.AUDITEUR_SIGNING_KEY! },

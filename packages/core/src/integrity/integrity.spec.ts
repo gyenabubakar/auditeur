@@ -17,11 +17,11 @@ const TENANT = 'tenant_acme';
 const PRIVATE_KEY = await generateSigningKey();
 const SIGNING = { current: { keyId: 'sig_1', privateKey: PRIVATE_KEY } };
 
-function setup(extra: Partial<AuditeurOptions<MemoryTx>> = {}) {
+function setup(extra: Partial<Omit<AuditeurOptions<MemoryTx>, 'events'>> = {}) {
   let now = new Date('2026-03-01T00:00:00.000Z');
   const database = memoryAdapter({ clock: () => now });
   const audit = createInstance(
-    { database, events: [MemberRoleUpdated], keys: { kek: TEST_KEK }, ...extra },
+    { database, events: { MemberRoleUpdated }, keys: { kek: TEST_KEK }, ...extra },
     true,
   );
 
@@ -29,7 +29,7 @@ function setup(extra: Partial<AuditeurOptions<MemoryTx>> = {}) {
     await audit.context.run({ tenantId, actor: { type: 'system', name: 'test' } }, async () => {
       for (let index = 0; index < count; index++) {
         await database.transaction((tx) =>
-          MemberRoleUpdated.log({
+          audit.log.MemberRoleUpdated({
             tx,
             target: { id: 'mem_1', name: 'Ada' },
             affectedUser: { id: 'usr_ada', email: 'ada@example.com', name: 'Ada' },
@@ -189,7 +189,7 @@ describe('anchors', () => {
     stored.set(checkpoint.sequence, checkpoint);
 
     const sealer = createInstance(
-      { database: t.database, events: [], keys: { kek: TEST_KEK }, anchors: [writeOnce] },
+      { database: t.database, events: {}, keys: { kek: TEST_KEK }, anchors: [writeOnce] },
       true,
     );
 
@@ -356,7 +356,7 @@ describe('verify()', () => {
     const blind = createInstance(
       {
         database: signer.database,
-        events: [],
+        events: {},
         keys: { kek: TEST_KEK },
         anchors: [{ name: 'push-only', publish: async () => null }],
       },

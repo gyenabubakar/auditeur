@@ -32,8 +32,8 @@ need those actions in the audit log.
 ## Set it up
 
 The plugin writes events from the catalog (see [the catalog](/docs/getting-started/catalog/)). Your Auditeur
-instance must know every event it may write. `betterAuthEvents(plugins)` gives you that list, for the better-auth
-plugins you use. So keep one list of better-auth plugins, and give it to both:
+instance must know every event it may write. `betterAuthEvents(plugins)` gives you those events as an object, for the
+better-auth plugins you use. So keep one list of better-auth plugins, and give it to both:
 
 ```ts twoslash title="auth-plugins.ts"
 import { organization, twoFactor } from 'better-auth/plugins';
@@ -61,7 +61,7 @@ export const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [...betterAuthEvents(plugins)], // plus your own events
+  events: { ...betterAuthEvents(plugins) }, // plus your own events
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 ```
@@ -84,7 +84,7 @@ export const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [...betterAuthEvents(plugins)],
+  events: { ...betterAuthEvents(plugins) },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: auth.ts
@@ -157,8 +157,14 @@ and it only copies cookies.
 
 ### Errors when better-auth starts
 
-The plugin checks two things when better-auth starts. If one is wrong, the first request (or `await auth.$context`)
+The plugin checks three things when better-auth starts. If one is wrong, the first request (or `await auth.$context`)
 throws `AuditConfigError`:
+
+- **`audit` is not your Auditeur instance.** Pass the instance itself, not a copy made with `{ ...audit }`.
+
+  ```text
+  Pass an Auditeur instance: one from auditeur() or audit.bind()
+  ```
 
 - **A plugin with `after` hooks comes after this one.** A wrong order is never accepted quietly, because it would put
   false sign-ins in the log.
@@ -173,8 +179,8 @@ throws `AuditConfigError`:
 
   ```text
   The auditeur plugin writes auth.mfa_enabled, auth.mfa_disabled, auth.mfa_backup_codes_regenerated,
-  auth.login_blocked, which the Auditeur instance does not have. Pass betterAuthEvents(plugins), with the same
-  plugins you give better-auth, in auditeur({ events }).
+  auth.login_blocked, which the Auditeur instance does not have. Spread betterAuthEvents(plugins), with the same
+  plugins you give better-auth, into auditeur({ events }).
   ```
 
 ## What it writes
@@ -187,10 +193,13 @@ import { betterAuthEvents } from 'auditeur/integrations/better-auth';
 // ---cut---
 import { admin, organization, phoneNumber, twoFactor, username } from 'better-auth/plugins';
 
-betterAuthEvents([]).length; // 10: the core events
-betterAuthEvents([twoFactor(), admin()]).length; // 19: plus 4 for two-factor and 5 for admin
-betterAuthEvents([organization({ teams: { enabled: true } })]).length; // 25: plus 10 for organizations and 5 for teams
-betterAuthEvents([username(), phoneNumber()]).length; // 12: plus 1 for each
+const count = (plugins: Parameters<typeof betterAuthEvents>[0]) =>
+  Object.keys(betterAuthEvents(plugins)).length;
+
+count([]); // 10: the core events
+count([twoFactor(), admin()]); // 19: plus 4 for two-factor and 5 for admin
+count([organization({ teams: { enabled: true } })]); // 25: plus 10 for organizations and 5 for teams
+count([username(), phoneNumber()]); // 12: plus 1 for each
 ```
 
 The plugins in their own packages add theirs the same way: `passkey()` from `@better-auth/passkey` adds 3,
@@ -581,17 +590,16 @@ export const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AuthLoginSucceeded, AuthLoginFailed],
+  events: { AuthLoginSucceeded, AuthLoginFailed },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: auth.ts
 // ---cut---
-import { AuthLoginFailed, AuthLoginSucceeded } from 'auditeur/events/auth';
 import { loginFailedInput, loginSucceededInput } from 'auditeur/integrations/better-auth';
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { createAuthMiddleware, getIP } from 'better-auth/api';
-import { db } from './audit';
+import { audit, db } from './audit';
 
 export const auth = betterAuth({
   database: drizzleAdapter(db, { provider: 'pg' }),
@@ -602,10 +610,10 @@ export const auth = betterAuth({
       const tenantId = 'tenant_accounts';
 
       const failed = loginFailedInput(ctx, { ip });
-      if (failed) await AuthLoginFailed.log({ tenantId, ...failed });
+      if (failed) await audit.log.AuthLoginFailed({ tenantId, ...failed });
 
       const login = loginSucceededInput(ctx, { ip });
-      if (login) await AuthLoginSucceeded.log({ tenantId, ...login });
+      if (login) await audit.log.AuthLoginSucceeded({ tenantId, ...login });
     }),
   },
 });

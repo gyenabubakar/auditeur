@@ -70,7 +70,7 @@ describe('stream hosts', () => {
 
   function setup(streams: StreamsOptions = {}) {
     return createInstance(
-      { database: memoryAdapter(), events: [Pinged], keys: { kek: TEST_KEK }, streams },
+      { database: memoryAdapter(), events: { Pinged }, keys: { kek: TEST_KEK }, streams },
       true,
     );
   }
@@ -107,7 +107,7 @@ describe('stream hosts', () => {
     const before = createInstance(
       {
         database,
-        events: [Pinged],
+        events: { Pinged },
         keys: { kek: TEST_KEK },
         streams: { allowPrivateHosts: true },
       },
@@ -125,7 +125,7 @@ describe('stream hosts', () => {
     ).resolves.toEqual({ ok: true });
     expect(sent).toHaveBeenCalledOnce();
 
-    const after = createInstance({ database, events: [Pinged], keys: { kek: TEST_KEK } }, true);
+    const after = createInstance({ database, events: { Pinged }, keys: { kek: TEST_KEK } }, true);
 
     await expect(
       after.context.run(CONTEXT, () => after.streams.test({ streamId })),

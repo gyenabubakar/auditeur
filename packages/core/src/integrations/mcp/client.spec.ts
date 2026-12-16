@@ -60,7 +60,7 @@ describe('auditMcpClient on the MCP SDK v2 client', () => {
   it('logs a call, its error result, a protocol error, a timeout and an abort', async () => {
     const http = await startServer();
     const audit = agentAudit();
-    const client = auditMcpClient(new ClientV2({ name: 'agent', version: '1.0.0' }), {
+    const client = auditMcpClient(audit, new ClientV2({ name: 'agent', version: '1.0.0' }), {
       keep: { get_weather: ['location'] },
     });
 
@@ -112,7 +112,7 @@ describe('auditMcpClient and readOnlyHint', () => {
       return list(...args);
     }) as typeof raw.listTools;
 
-    const client = auditMcpClient(raw);
+    const client = auditMcpClient(audit, raw);
 
     await client.connect(new TransportV2(http.url));
     await inContext(audit, async () => {
@@ -120,7 +120,7 @@ describe('auditMcpClient and readOnlyHint', () => {
       await client.callTool({ name: 'get_weather', arguments: { location: 'Accra' } });
     });
 
-    const overriding = auditMcpClient(new ClientV2({ name: 'agent', version: '1.0.0' }), {
+    const overriding = auditMcpClient(audit, new ClientV2({ name: 'agent', version: '1.0.0' }), {
       readOnly: ['get_weather'],
     });
 
@@ -144,7 +144,7 @@ describe('auditMcpClient on the MCP SDK v1 client', () => {
   it('logs a call, a protocol error, a timeout (-32001) and an abort', async () => {
     const http = await startServer();
     const audit = agentAudit();
-    const client = auditMcpClient(new ClientV1({ name: 'agent', version: '1.0.0' }));
+    const client = auditMcpClient(audit, new ClientV1({ name: 'agent', version: '1.0.0' }));
 
     await client.connect(new TransportV1(http.url));
 
@@ -179,6 +179,7 @@ describe('auditMcpClient on the @ai-sdk/mcp client', () => {
     const http = await startServer();
     const audit = agentAudit();
     const client = auditMcpClient(
+      audit,
       await createMCPClient({ transport: { type: 'http', url: http.url.href } }),
     );
 
@@ -212,11 +213,12 @@ describe('auditMcpClient on the @ai-sdk/mcp client', () => {
     const http = await startServer();
     const audit = agentAudit();
     const client = auditMcpClient(
+      audit,
       await createMCPClient({ transport: { type: 'http', url: http.url.href } }),
     );
 
     await inContext(audit, () =>
-      auditToolCall({ tool: 'get_weather' }, () =>
+      auditToolCall(audit, { tool: 'get_weather' }, () =>
         client.callTool({ name: 'get_weather', arguments: { location: 'Accra' } }),
       ),
     );
@@ -244,7 +246,7 @@ describe('auditMcpClient with results the SDKs do not give here', () => {
 
     await inContext(audit, async () => {
       for (const result of results) {
-        await auditMcpClient(fake(result)).callTool({
+        await auditMcpClient(audit, fake(result)).callTool({
           name: params.name,
           arguments: params.arguments,
         });
@@ -258,13 +260,13 @@ describe('auditMcpClient with results the SDKs do not give here', () => {
 
   it('logs a call a served tool forwards to another server as its own call', async () => {
     const audit = agentAudit();
-    const upstream = auditMcpClient(fake({ content: [] }));
+    const upstream = auditMcpClient(audit, fake({ content: [] }));
 
     await inContext(audit, () =>
       trackToolCall(
         { tool: 'search' },
-        () => auditToolCall({ tool: 'search' }, () => upstream.callTool({ name: 'search' })),
-        { side: 'served' },
+        () => auditToolCall(audit, { tool: 'search' }, () => upstream.callTool({ name: 'search' })),
+        { audit, side: 'served' },
       ),
     );
 
@@ -276,8 +278,8 @@ describe('auditMcpClient with results the SDKs do not give here', () => {
 
   it('joins an outbound call to the same tool inside another one: one entry', async () => {
     const audit = agentAudit();
-    const inner = auditMcpClient(fake({ content: [] }));
-    const outer = auditMcpClient({
+    const inner = auditMcpClient(audit, fake({ content: [] }));
+    const outer = auditMcpClient(audit, {
       callTool: async (_params: unknown) => inner.callTool({ name: 'a' }),
     });
 
@@ -289,8 +291,9 @@ describe('auditMcpClient with results the SDKs do not give here', () => {
   describe('looking up read-only hints', () => {
     const readTool = { name: 'r', annotations: { readOnlyHint: true } };
 
-    async function reads(client: unknown, calls = 1) {
+    async function reads(raw: object, calls = 1) {
       const audit = agentAudit();
+      const client = auditMcpClient(audit, raw as never);
 
       await inContext(audit, async () => {
         for (let i = 0; i < calls; i += 1) {
@@ -313,7 +316,7 @@ describe('auditMcpClient with results the SDKs do not give here', () => {
       };
 
       const started = Date.now();
-      const entries = await reads(auditMcpClient(raw));
+      const entries = await reads(raw);
 
       expect(ran).toBe(true);
       expect(Date.now() - started).toBeLessThan(4000);
@@ -333,9 +336,7 @@ describe('auditMcpClient with results the SDKs do not give here', () => {
         },
       };
 
-      const client = auditMcpClient(raw);
-
-      await reads(client, 2);
+      await reads(raw, 2);
 
       expect(listed).toBe(1);
     });
@@ -352,14 +353,15 @@ describe('auditMcpClient with results the SDKs do not give here', () => {
         },
       };
 
-      const entries = await reads(auditMcpClient(raw));
+      const entries = await reads(raw);
 
       expect(entries.map((entry) => entry.action)).toEqual(['agent.tool_read']);
     });
 
     it('does not list without an agent in the context', async () => {
       let listed = 0;
-      const client = auditMcpClient({
+      const audit = agentAudit();
+      const client = auditMcpClient(audit, {
         callTool: async (_params: unknown) => ({}),
         listTools: async () => {
           listed += 1;
@@ -374,8 +376,9 @@ describe('auditMcpClient with results the SDKs do not give here', () => {
   });
 
   it('refuses to audit a client twice', () => {
-    const client = auditMcpClient(fake({}));
+    const audit = agentAudit();
+    const client = auditMcpClient(audit, fake({}));
 
-    expect(() => auditMcpClient(client)).toThrow(AuditConfigError);
+    expect(() => auditMcpClient(audit, client)).toThrow(AuditConfigError);
   });
 });

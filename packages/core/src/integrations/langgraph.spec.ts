@@ -52,8 +52,9 @@ describe('LangGraph tools wrapped with auditToolCall()', () => {
     const update = tool(
       (input: { title: string }, config) =>
         auditToolCall(
+          audit,
           { tool: 'update_document', toolCallId: config?.toolCall?.id, arguments: input },
-          async () => (await updateDocument(input.title)).id,
+          async () => (await updateDocument(audit, input.title)).id,
         ),
       {
         name: 'update_document',
@@ -85,10 +86,10 @@ describe('LangGraph tools wrapped with auditToolCall()', () => {
     const graph = graphOf([
       tool(
         (input: { path: string }) =>
-          auditToolCall({ tool: 'delete_file', arguments: input }, async () => {
+          auditToolCall(audit, { tool: 'delete_file', arguments: input }, async () => {
             const answer = interrupt({ question: `Delete ${input.path}?` }) as string;
 
-            await updateDocument(`${answer} ${input.path}`);
+            await updateDocument(audit, `${answer} ${input.path}`);
 
             return 'deleted';
           }),

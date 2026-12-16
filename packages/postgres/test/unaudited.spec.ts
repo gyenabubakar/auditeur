@@ -1,11 +1,12 @@
 import { AuditError, auditeur, generateKek } from 'auditeur';
 import { sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Auditeur } from 'auditeur';
 import type pg from 'pg';
 import { postgresAdapter } from '~/adapter/postgres-adapter.ts';
 import type { PostgresAdapter } from '~/adapter/postgres-adapter.ts';
 import { DATABASES, scratch } from './support/databases.ts';
-import { CONTEXT, EVENTS, roleChange, RoleChanged } from './support/events.ts';
+import { CONTEXT, EVENTS, roleChange } from './support/events.ts';
 import type { Binding, Database, Scratch } from './support/databases.ts';
 
 const open: Scratch[] = [];
@@ -19,7 +20,7 @@ afterEach(async () => {
 interface Setup {
   db: Scratch;
   database: PostgresAdapter<unknown>;
-  audit: ReturnType<typeof auditeur<unknown>>;
+  audit: Auditeur<unknown, typeof EVENTS>;
   /** Runs SQL in the app's transaction. */
   run(tx: unknown, text: string): Promise<unknown>;
   /** Runs `fn` in a savepoint of the app's transaction. */
@@ -95,7 +96,7 @@ describe.skipIf(DATABASES.length === 0)('unaudited changes', () => {
         await audit.context.run(CONTEXT, () =>
           db.transaction(async (tx) => {
             await run(tx, `update members set role = 'admin' where id = 'usr_ada'`);
-            await audit.log(RoleChanged, roleChange(tx));
+            await audit.log.RoleChanged(roleChange(tx));
           }),
         );
 
@@ -171,7 +172,7 @@ describe.skipIf(DATABASES.length === 0)('unaudited changes', () => {
             db.transaction(async (tx) => {
               await run(tx, `update members set role = 'admin'`);
               await savepoint(tx, async () => {
-                await audit.log(RoleChanged, roleChange(tx));
+                await audit.log.RoleChanged(roleChange(tx));
                 throw new Error('inner');
               }).catch(() => {});
             }),

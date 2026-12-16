@@ -17,7 +17,7 @@ function setup() {
   const audit = createInstance(
     {
       database,
-      events: [MemberRoleUpdated],
+      events: { MemberRoleUpdated },
       keys: { kek: TEST_KEK },
       signing: SIGNING,
       checkpoints: { every: 1 },
@@ -30,7 +30,7 @@ function setup() {
     return audit.context.run({ tenantId: 't1', actor: { type: 'system', name: 'x' } }, async () => {
       for (let index = 0; index < count; index++) {
         await database.transaction((tx) =>
-          MemberRoleUpdated.log({
+          audit.log.MemberRoleUpdated({
             tx,
             target: { id: 'm', name: 'A' },
             affectedUser: { id: 'u', email: 'a@e.com', name: 'A' },

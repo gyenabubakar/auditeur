@@ -31,7 +31,7 @@ const STATEMENTS = new Map<string, string>();
  * ```ts
  * const client = await pool.connect();
  * await client.query('begin');
- * await MemberRoleUpdated.log({ tx: client, ... });
+ * await audit.log.MemberRoleUpdated({ tx: client, ... });
  * await client.query('commit');
  * ```
  */

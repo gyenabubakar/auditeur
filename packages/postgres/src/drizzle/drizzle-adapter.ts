@@ -26,7 +26,7 @@ interface GuardedClient {
  *
  * ```ts
  * await db.transaction(async (tx) => {
- *   await MemberRoleUpdated.log({ tx, ... });
+ *   await audit.log.MemberRoleUpdated({ tx, ... });
  * });
  * ```
  */

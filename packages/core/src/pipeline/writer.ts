@@ -4,9 +4,24 @@ import { AuditAdapterError, AuditConfigError, AuditError, AuditValidationError }
 import { baseOf } from '~/events/index.ts';
 import { ulid } from '~/ulid.ts';
 import type { DatabaseAdapter, InsertResult, KeyStore, Recorded } from '~/adapter.ts';
-import type { AuditeurOptions, AuditWriter, SealingMode } from '~/auditeur-types.ts';
+import type {
+  AuditeurOptions,
+  AuditInstance,
+  BatchInput,
+  LinkedInput,
+  SealingMode,
+} from '~/auditeur-types.ts';
 import type { ContextStore } from '~/context.ts';
-import type { AuditContext, AuditEvent, EventHandle, StagedEntry } from '~/events/index.ts';
+import type {
+  AuditContext,
+  AuditEvent,
+  DenyInput,
+  EventDef,
+  EventHandle,
+  LogInput,
+  StagedEntry,
+  StageInput,
+} from '~/events/index.ts';
 import type { AuditEntry } from '~/types.ts';
 import { build } from './build.ts';
 import { heldBack } from './coalesce.ts';
@@ -22,9 +37,18 @@ export interface WriterDeps<Tx> {
   keyStore(): Promise<KeyStore<unknown>>;
 }
 
+/** The write methods by event: what `audit.log.Event()` and the integrations call. */
+export interface EventWriter<Tx> extends AuditInstance {
+  log<D extends EventDef>(event: AuditEvent<D>, input: LogInput<D, Tx>): Promise<AuditEntry>;
+  deny<D extends EventDef>(event: AuditEvent<D>, input: DenyInput<D>): Promise<AuditEntry>;
+  stage<D extends EventDef>(event: AuditEvent<D>, input: StageInput<D>): Promise<StagedEntry>;
+  logLinked(input: LinkedInput<Tx>): Promise<AuditEntry[]>;
+  logBatch(input: BatchInput<Tx>): Promise<AuditEntry[]>;
+}
+
 export interface Writer<Tx> {
   /** The write methods, with `context` bound in, or reading the current context when `null`. */
-  bind(context: AuditContext | null): AuditWriter<Tx>;
+  bind(context: AuditContext | null): EventWriter<Tx>;
   /** The entry that records a lifecycle change, built to be written in the change's transaction. */
   record(event: AuditEvent, input: Record<string, unknown>, tenantId: string): Promise<Recorded>;
 }
@@ -196,7 +220,7 @@ export function createWriter<Tx>(deps: WriterDeps<Tx>): Writer<Tx> {
     return (entry as Staged).prepared;
   }
 
-  function bind(bound: AuditContext | null): AuditWriter<Tx> {
+  function bind(bound: AuditContext | null): EventWriter<Tx> {
     function store(): ContextStore {
       const current = currentStore();
 

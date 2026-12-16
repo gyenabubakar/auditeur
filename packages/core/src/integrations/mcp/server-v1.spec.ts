@@ -22,7 +22,7 @@ import {
 import { serve } from '~/integrations/_test/http.ts';
 import { stdioPair } from '~/integrations/_test/stdio.ts';
 import { denyToolCall } from '~/integrations/agents/index.ts';
-import type { TestAudit } from '~/testing/index.ts';
+import type { AgentAudit } from '~/integrations/_test/agents.ts';
 import { auditMcpServer } from './index.ts';
 import type { AuditMcpServerOptions, McpCallSummary } from './index.ts';
 
@@ -31,13 +31,13 @@ import type { AuditMcpServerOptions, McpCallSummary } from './index.ts';
  * and transport for each request.
  */
 
-function registerTools(server: McpServer): void {
+function registerTools(server: McpServer, audit: AgentAudit): void {
   server.registerTool(
     'update_document',
     { description: 'Update a document', inputSchema: { title: z.string() } },
     async ({ title }) => {
       try {
-        return { content: [{ type: 'text', text: (await updateDocument(title)).id }] };
+        return { content: [{ type: 'text', text: (await updateDocument(audit, title)).id }] };
       } catch (error) {
         return { content: [{ type: 'text', text: String(error) }], isError: true };
       }
@@ -85,23 +85,23 @@ function refusedWhenSwitchedOff(call: McpCallSummary): string | null {
 
 interface RunOptions {
   options?: AuditMcpServerOptions;
-  setup?: (server: McpServer) => void;
+  setup?: (server: McpServer, audit: AgentAudit) => void;
   /** Audit the server before its tools are registered (default), or after. */
   auditFirst?: boolean;
 }
 
-async function run(audit: TestAudit, config: RunOptions = {}) {
+async function run(audit: AgentAudit, config: RunOptions = {}) {
   const options = config.options ?? {};
   const setup = config.setup ?? registerTools;
   const auditFirst = config.auditFirst ?? true;
   const http = await serve(async (request) => {
     const server = new McpServer({ name: 'app', version: '1.0.0' });
 
-    if (auditFirst) auditMcpServer(server, options);
+    if (auditFirst) auditMcpServer(audit, server, options);
 
-    setup(server);
+    setup(server, audit);
 
-    if (!auditFirst) auditMcpServer(server, options);
+    if (!auditFirst) auditMcpServer(audit, server, options);
 
     const transport = new WebStandardStreamableHTTPServerTransport({
       // Stateless: no session id, the SDK's own wording for it is `undefined`.
@@ -245,17 +245,17 @@ describe('auditMcpServer on the MCP SDK v1, over HTTP', () => {
         function wire() {
           server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [] }));
           server.setRequestHandler(CallToolRequestSchema, async () => {
-            await updateDocument('low');
+            await updateDocument(audit, 'low');
 
             return { content: [{ type: 'text', text: 'ok' }] };
           });
         }
 
-        if (auditFirst) auditMcpServer(server);
+        if (auditFirst) auditMcpServer(audit, server);
 
         wire();
 
-        if (!auditFirst) auditMcpServer(server);
+        if (!auditFirst) auditMcpServer(audit, server);
 
         const transport = new WebStandardStreamableHTTPServerTransport({
           sessionIdGenerator: undefined as never,
@@ -286,12 +286,12 @@ describe('auditMcpServer on the MCP SDK v1, over HTTP', () => {
 });
 
 describe('auditMcpServer on the MCP SDK v1, over stdio', () => {
-  async function start(audit: TestAudit, options: AuditMcpServerOptions) {
+  async function start(audit: AgentAudit, options: AuditMcpServerOptions) {
     const pair = stdioPair();
     const server = new McpServer({ name: 'app', version: '1.0.0' });
 
-    auditMcpServer(server, options);
-    registerTools(server);
+    auditMcpServer(audit, server, options);
+    registerTools(server, audit);
 
     await inContext(audit, () => server.connect(new StdioServerTransport(pair.stdin, pair.stdout)));
 

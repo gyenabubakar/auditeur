@@ -62,7 +62,7 @@ hard question. This is what Auditeur adds:
 
 What Auditeur does not do, so you know from the start:
 
-- It does not find changes by itself. Your code calls `.log()` at each change that matters. In development,
+- It does not find changes by itself. Your code calls `audit.log.Event()` at each change that matters. In development,
   Auditeur can [warn about a change to an audited table](/docs/postgres/unaudited-changes/) with no entry.
 - It works with Postgres 15 to 18, through Drizzle or node-postgres. Other databases and ORMs are not supported yet.
 - It makes the log **tamper-evident**, not tamper-proof. Someone with enough access can still change rows; Auditeur
@@ -76,6 +76,7 @@ What Auditeur does not do, so you know from the start:
 2. [Install and log your first entry](/docs/getting-started/setup/): from an empty app to a [sealed](/docs/getting-started/how-it-works/#sealing-and-the-sealer) entry.
 3. [The event catalog](/docs/getting-started/catalog/): the ready-made events, and how to define your own.
 4. [What belongs in the audit log](/docs/getting-started/what-to-log/): how to decide what to log.
+5. [Testing](/docs/getting-started/testing/): check in your tests that your code writes the right entries.
 
 After that, go where your app needs you:
 

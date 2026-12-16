@@ -1,0 +1,97 @@
+---
+title: 'Testing'
+description: 'Check in your tests that your app writes the audit entries it should, with an in-memory Auditeur instance and no database.'
+---
+
+A test can check that your code writes the right audit entries: a role change logs `member.role_updated`, a refused
+change logs a denial, a read-only page logs nothing. `createTestAudit()` from `auditeur/testing` gives you an instance
+for that. It keeps entries in memory, with a fixed clock and a fixed key, and accepts any `tx` your code passes.
+
+## A test instance
+
+Give it the same events as your real instance. Keep them in their own module, so both can import them:
+
+```ts twoslash title="events.ts"
+import { MemberRoleUpdated } from 'auditeur/events/members';
+
+export const events = { MemberRoleUpdated };
+```
+
+```ts twoslash title="test-audit.ts"
+// @filename: events.ts
+import { MemberRoleUpdated } from 'auditeur/events/members';
+export const events = { MemberRoleUpdated };
+// @filename: test-audit.ts
+// ---cut---
+import { createTestAudit } from 'auditeur/testing';
+import { events } from './events';
+
+export const testAudit = createTestAudit({ events });
+```
+
+`testAudit` has every method of your real `audit`, plus a few for tests:
+
+- `run(context, fn)` runs `fn` with a context, as `audit.context.run()` does.
+- `expectLogged(Event, match)` finds the first allowed entry of that event that matches, or throws.
+- `expectDenied(Event, match)` does the same for a denial. `match.reason` checks its reason.
+- `expectNothingLogged()` throws if anything was written.
+- `entries()` returns every entry written so far, decrypted, oldest first.
+
+A match is part of an entry. A string in it can be a regular expression.
+
+## Code that imports your instance
+
+Your app code imports `audit` from its own module. In a test, mock that module so it exports the test instance
+instead. With Vitest:
+
+```ts title="members.test.ts"
+import { expect, it, vi } from 'vitest';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { changeRole } from './members';
+import { testAudit } from './test-audit';
+
+vi.mock('./audit', async () => ({ audit: (await import('./test-audit')).testAudit }));
+
+const ada = { tenantId: 'tenant_acme', actor: { type: 'user', id: 'usr_ada' } } as const;
+
+it('logs a role change', async () => {
+  await testAudit.run(ada, () => changeRole({ memberId: 'mem_lin', role: 'admin' }));
+
+  const entry = await testAudit.expectLogged(MemberRoleUpdated, {
+    target: { id: 'mem_lin' },
+    changes: { after: { role: 'admin' } },
+  });
+
+  expect(entry.actor).toMatchObject({ type: 'user' });
+});
+```
+
+`vi.mock()` runs before the imports, so its factory imports `test-audit.ts` itself. Jest's `jest.mock()` works the
+same way.
+
+The mock replaces only Auditeur. `changeRole()` still opens its transaction with your database client, so give the
+test a database as you do for your other tests, or mock that client too. The test instance accepts whatever `tx` it
+gets and writes the entry at once.
+
+Entries add up across the tests of a file, since the module is mocked once per file. Match on something each test
+writes, such as the target's ID, or call `expectNothingLogged()` only in a file of its own.
+
+## Code that takes the instance
+
+A function that takes the instance as an argument, such as a job or a tool, needs no mock. Type that argument as
+`AuditWriter<Tx, typeof events>`, the write methods, and a test instance fits it whatever your adapter's `Tx`:
+
+```ts twoslash title="cleanup.test.ts"
+import { createTestAudit } from 'auditeur/testing';
+import { MemberRemoved } from 'auditeur/events/members';
+
+const testAudit = createTestAudit({ events: { MemberRemoved } });
+
+await testAudit.run({ tenantId: 'tenant_acme', actor: { type: 'system', name: 'cleanup' } }, () =>
+  testAudit.log.MemberRemoved({ tx: null, target: { id: 'mem_old' }, affectedUser: { id: 'usr_old' } }),
+);
+
+await testAudit.expectLogged(MemberRemoved, { target: { id: 'mem_old' } });
+```
+
+The agent helpers take the instance the same way: `auditTools(testAudit, tools)`.

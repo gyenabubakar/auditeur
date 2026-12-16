@@ -29,7 +29,7 @@ export interface StripeLogInput {
 }
 
 /**
- * The `.log()` input for a verified Stripe webhook event, for an event defined with
+ * The `audit.log.Event()` input for a verified Stripe webhook event, for an event defined with
  * `source: 'external'` and a target. Stripe is the actor, the event's object is the target,
  * and `occurredAt` is Stripe's `created` time. The idempotency key is the event id, so an
  * event Stripe sends twice is written once. Nothing else from the object is copied: it can

@@ -53,10 +53,3 @@ async function roleOf(actor: ActorInput | undefined): Promise<Role | null> {
 
   return member?.role ?? null;
 }
-
-// Types `tx` in `Event.log()` as this app's Drizzle transaction.
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}

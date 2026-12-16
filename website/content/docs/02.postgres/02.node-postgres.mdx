@@ -24,19 +24,13 @@ const database = pgAdapter(pool);
 
 export const audit = auditeur({
   database,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
-
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
 ```
 
-The `Register` block types `tx` in every `log()` call as a `pg` client (`ClientBase`). Without it, `tx` is typed
-`unknown` and TypeScript accepts anything.
+`tx` in every `audit.log.Event()` call is typed as a `pg` client (`ClientBase`). The instance gets that from the
+adapter, so there is nothing else to set up.
 
 `AUDITEUR_KEK` is the key-encryption key: 32 random bytes that protect every data key
 ([KEK and data keys](/docs/getting-started/how-it-works/#kek-and-data-keys)). Keep it in your secret store, never in
@@ -55,7 +49,7 @@ the database.
 ## A complete transaction
 
 node-postgres has no transaction helper: you send `begin` and `commit` yourself, on one client you took from the pool.
-Every query of the transaction, and the `log()` call, must use that client.
+Every query of the transaction, and the `audit.log.Event()` call, must use that client.
 
 Ada Moreau (`usr_ada`) makes Lin Park (`usr_lin`) an admin of Acme:
 
@@ -68,14 +62,9 @@ export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const database = pgAdapter(pool);
 export const audit = auditeur({
   database,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
 // ---cut---
 // Lin's row, as your app loaded it.
 declare const member: { id: string; name: string; email: string; role: string };
@@ -86,7 +75,7 @@ try {
   await client.query('begin');
   await client.query('update members set role = $1 where id = $2', ['admin', member.id]);
 
-  await MemberRoleUpdated.log({
+  await audit.log.MemberRoleUpdated({
     tx: client,
     // Usually set once per request with audit.context.run().
     tenantId: 'tenant_acme',
@@ -108,9 +97,9 @@ try {
 Each part has a job:
 
 - **`try` / `begin`**: everything after `begin` is one transaction on this client.
-- **`log({ tx: client })`**: the entry is written on the same client, so it is part of the same transaction.
+- **`audit.log.MemberRoleUpdated({ tx: client })`**: the entry is written on the same client, so it is part of the same transaction.
 - **`commit`**: the role change and the entry become visible together.
-- **`catch` / `rollback`**: if the update or `log()` throws, both are undone. Rethrow, so the caller knows.
+- **`catch` / `rollback`**: if the update or the log call throws, both are undone. Rethrow, so the caller knows.
 - **`finally` / `release()`**: give the client back to the pool in every case. A client that is never released is a
   connection lost until the process restarts.
 
@@ -127,14 +116,9 @@ export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const database = pgAdapter(pool);
 export const audit = auditeur({
   database,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
 declare const member: { id: string; name: string; email: string; role: string };
 // ---cut---
 const client = await pool.connect();
@@ -144,7 +128,7 @@ try {
   // Wrong: this runs on another connection and commits at once, whatever happens next.
   await pool.query('update members set role = $1 where id = $2', ['admin', member.id]);
 
-  await MemberRoleUpdated.log({
+  await audit.log.MemberRoleUpdated({
     tx: client,
     target: { id: member.id, name: member.name },
     affectedUser: { id: member.id, email: member.email, name: member.name },
@@ -157,16 +141,16 @@ try {
 }
 ```
 
-TypeScript cannot catch this: both calls are valid. If `log()` fails here, the role change is already committed with
+TypeScript cannot catch this: both calls are valid. If the log call fails here, the role change is already committed with
 no entry. The [unaudited-change check](/docs/postgres/unaudited-changes/) catches it in development and tests.
 
 At run time, a `tx` with no `query()` method is refused with `AuditAdapterError`.
 
 ### Denials commit on their own
 
-`Event.deny()` has no `tx`. It, and Auditeur's own work such as [sealing](/docs/getting-started/how-it-works/#sealing-and-the-sealer), take a client of their own from the pool. So
+`audit.deny.Event()` has no `tx`. It, and Auditeur's own work such as [sealing](/docs/getting-started/how-it-works/#sealing-and-the-sealer), take a client of their own from the pool. So
 a denial is kept even when your transaction rolls back after it. Writes with `tx` take no second client, so a pool with `max: 1` works for them. A denial inside a
-transaction does need a second client: with a pool of one, call `deny()` after the transaction ends. See
+transaction does need a second client: with a pool of one, call `audit.deny.Event()` after the transaction ends. See
 [connections and locks](/docs/postgres/write-path/#connections-and-locks).
 
 ```ts twoslash title="src/members.ts"
@@ -178,16 +162,11 @@ export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const database = pgAdapter(pool);
 export const audit = auditeur({
   database,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
 // ---cut---
-await MemberRoleUpdated.deny({
+await audit.deny.MemberRoleUpdated({
   tenantId: 'tenant_acme',
   actor: { type: 'user', id: 'usr_lin' },
   target: { id: 'usr_sam', name: 'Sam Okafor' },

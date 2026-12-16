@@ -41,7 +41,7 @@ function ms(value: number): string {
 function instance(sealing: 'deferred' | 'inline') {
   return auditeur({
     database: pgAdapter(pool, { schema }),
-    events: [RoleChanged],
+    events: { RoleChanged },
     keys: { kek },
     sealing,
   });
@@ -75,7 +75,7 @@ function changeRole(audit: ReturnType<typeof instance>, tenantId: string, i: num
           'admin',
           i % 100,
         ]);
-        await audit.log(RoleChanged, {
+        await audit.log.RoleChanged({
           tx: client,
           target: { id: `mem_${i % 100}`, name: 'Member' },
           affectedUser: {
@@ -139,7 +139,7 @@ async function writeLatencyDrizzle(): Promise<void> {
   const db = drizzle({ connection: { url, max: 4 } });
   const audit = auditeur({
     database: drizzleAdapter(db, { schema }),
-    events: [RoleChanged],
+    events: { RoleChanged },
     keys: { kek },
   });
   const plain: number[] = [];
@@ -169,7 +169,7 @@ async function writeLatencyDrizzle(): Promise<void> {
           origin: { ip: '203.0.113.7', userAgent: 'bench' },
         },
         () =>
-          audit.log(RoleChanged, {
+          audit.log.RoleChanged({
             tx,
             target: { id: `mem_${i % 100}`, name: 'Member' },
             affectedUser: {

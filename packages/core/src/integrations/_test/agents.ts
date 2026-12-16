@@ -26,26 +26,26 @@ export const AGENT: AgentContext = {
 };
 
 /** What an app's own function logs while a tool runs: the person is the actor. */
-export const DocumentUpdated = defineEvent('document.updated', {
+const DocumentUpdated = defineEvent('document.updated', {
   standalone: true,
   target: 'document',
   changes: z.object({ title: z.string() }),
 });
 
-const AGENT_EVENTS = [
+const AGENT_EVENTS = {
   AgentToolCalled,
   AgentToolRead,
   AgentConnected,
   AgentDisconnected,
   AgentScopesUpdated,
   AgentToolsUpdated,
-];
+  DocumentUpdated,
+};
 
-export function agentAudit(): TestAudit {
-  return createTestAudit({
-    events: [...AGENT_EVENTS, DocumentUpdated],
-    tenant: { default: TENANT },
-  });
+export type AgentAudit = TestAudit<typeof AGENT_EVENTS>;
+
+export function agentAudit(): AgentAudit {
+  return createTestAudit({ events: AGENT_EVENTS, tenant: { default: TENANT } });
 }
 
 export function inContext<R>(audit: TestAudit, fn: () => R, agent: AgentContext = AGENT): R {
@@ -56,8 +56,8 @@ export function inContext<R>(audit: TestAudit, fn: () => R, agent: AgentContext 
 }
 
 /** The app's nested write, as a Sociales procedure does it: the person is the actor. */
-export function updateDocument(title = 'Plan'): Promise<AuditEntry> {
-  return DocumentUpdated.log({
+export function updateDocument(audit: AgentAudit, title = 'Plan'): Promise<AuditEntry> {
+  return audit.log.DocumentUpdated({
     target: { id: 'doc_1', name: 'Roadmap' },
     changes: { before: null, after: { title } },
   });

@@ -119,7 +119,7 @@ Then each process connects with its own login:
 
 | Process                                                            | Login           | Holds                                       |
 | ------------------------------------------------------------------ | --------------- | ------------------------------------------- |
-| Web app (`log()`, `deny()`, `query()`)                             | `app_user`      | `DATABASE_URL` and the KEK                  |
+| Web app (`audit.log`, `audit.deny`, `audit.query`)                 | `app_user`      | `DATABASE_URL` and the KEK                  |
 | Sealer (`npx auditeur seal --watch` or `startSealer()`)            | `sealer_user`   | `DATABASE_URL` and the signing key          |
 | Privacy requests (`erase()`, `redact()`, `hold()`, `rewrapKeys()`) | `privacy_ops`   | `DATABASE_URL` and the KEK                  |
 | Retention job (`purge()`)                                          | `retention_job` | `DATABASE_URL`, the KEK and the signing key |

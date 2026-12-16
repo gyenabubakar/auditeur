@@ -17,7 +17,7 @@ declare const client: PoolClient;
 
 const audit = auditeur({
   database: drizzleAdapter,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: '' },
 });
 const input = {
@@ -27,8 +27,8 @@ const input = {
 };
 
 void drizzle.transaction(async (tx) => {
-  await audit.log(MemberRoleUpdated, { ...input, tx });
+  await audit.log.MemberRoleUpdated({ ...input, tx });
 });
 
 // @ts-expect-error a pg client is not a Drizzle transaction
-void audit.log(MemberRoleUpdated, { ...input, tx: client });
+void audit.log.MemberRoleUpdated({ ...input, tx: client });

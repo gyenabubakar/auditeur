@@ -102,7 +102,7 @@ See [checking against an anchor](/docs/integrity/verify/#what-a-bundle-proves-an
 
 ## What Auditeur cannot prove
 
-- **That everything was logged.** A code path that changes data and never calls `log()` leaves no trace. How
+- **That everything was logged.** A code path that changes data and never calls `audit.log.Event()` leaves no trace. How
   complete the log is depends on your code. To find such paths in development, see
   [Unaudited changes](/docs/postgres/unaudited-changes/).
 - **That an entry was true when it was written.** The log proves entries were not changed after they were written.

@@ -119,7 +119,7 @@ const pool = new Pool({ connectionString: process.env.SEALER_DATABASE_URL });
 
 const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberInvited, MemberRoleUpdated],
+  events: { MemberInvited, MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   signing: {
     current: { keyId: 'sig_2026_12', privateKey: process.env.AUDITEUR_SIGNING_KEY! },
@@ -143,7 +143,7 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberInvited, MemberRoleUpdated],
+  events: { MemberInvited, MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   signing: {
     // The JWK's x, or the whole JWK.
@@ -196,7 +196,7 @@ const pool = new Pool({ connectionString: process.env.SEALER_DATABASE_URL });
 // ---cut---
 const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberInvited, MemberRoleUpdated],
+  events: { MemberInvited, MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   signing: {
     current: { keyId: 'sig_2026_12', privateKey: process.env.AUDITEUR_SIGNING_KEY! },
@@ -275,7 +275,7 @@ import { MemberInvited, MemberRoleUpdated } from 'auditeur/events/members';
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberInvited, MemberRoleUpdated],
+  events: { MemberInvited, MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   signing: {
     publicKeys: { sig_2026_12: 'E4d0lnfTOFbyCxD8ghCYuqVHmIThG2H82cZ89rk0qU8' },

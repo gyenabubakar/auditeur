@@ -4,6 +4,7 @@ import type { BetterAuthOptions, BetterAuthPlugin } from 'better-auth';
 import { createInstance } from '~/auditeur.ts';
 import { auditeur, betterAuthEvents } from '~/integrations/better-auth/index.ts';
 import { memoryAdapter } from '~/memory/adapter.ts';
+import { keepWriter, writerOf } from '~/named-methods.ts';
 import { TEST_KEK } from '~/testing/index.ts';
 import type { TenantRequest } from '~/integrations/better-auth/index.ts';
 import type { Authorize } from '~/query/index.ts';
@@ -46,19 +47,21 @@ export function setup(options: SetupOptions = {}) {
   const tenants: TenantRequest[] = [];
 
   let failing = false;
-  // Keeps every entry the plugin writes, as `log()` returns it.
-  const audit = {
-    ...instance,
-    log: (async (event, input) => {
+  const writer = writerOf(instance);
+  const audit = { ...instance };
+
+  keepWriter(audit, {
+    ...writer,
+    async log(event, input) {
       if (failing) throw new Error('The audit database is down');
 
-      const entry = await instance.log(event, input);
+      const entry = await writer.log(event, input);
 
       written.push(entry);
 
       return entry;
-    }) as typeof instance.log,
-  };
+    },
+  });
 
   const plugin = auditeur({
     audit,

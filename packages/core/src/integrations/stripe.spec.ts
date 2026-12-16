@@ -71,18 +71,21 @@ describe('fromStripeEvent', () => {
   });
 
   it('is accepted by log(), and an event Stripe sends twice is written once', async () => {
-    createInstance(
+    const audit = createInstance(
       {
         database: memoryAdapter(),
-        events: [InvoicePaid, SubscriptionUpdated],
+        events: { InvoicePaid, SubscriptionUpdated },
         keys: { kek: TEST_KEK },
       },
       true,
     );
 
-    const paid = await InvoicePaid.log({ tenantId: TENANT, ...fromStripeEvent(invoicePaid) });
-    const again = await InvoicePaid.log({ tenantId: TENANT, ...fromStripeEvent(invoicePaid) });
-    const updated = await SubscriptionUpdated.log({
+    const paid = await audit.log.InvoicePaid({ tenantId: TENANT, ...fromStripeEvent(invoicePaid) });
+    const again = await audit.log.InvoicePaid({
+      tenantId: TENANT,
+      ...fromStripeEvent(invoicePaid),
+    });
+    const updated = await audit.log.SubscriptionUpdated({
       tenantId: TENANT,
       ...fromStripeEvent(subscriptionUpdated),
     });

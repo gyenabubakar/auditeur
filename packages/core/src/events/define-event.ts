@@ -4,7 +4,7 @@ import type { JsonObject } from '~/canonicalize.ts';
 import type { AuditEntryView, ChangesView, Description } from '~/query/view.ts';
 import type { AnySchema, SchemaInput, SchemaOutput } from '~/schema.ts';
 import type { Changes, EventSource } from '~/types.ts';
-import { boundInstance, setBase } from './registry.ts';
+import { setBase } from './registry.ts';
 import type { AffectedUserMode, CoalesceOptions } from './inputs.ts';
 import type { PrivacyMarker, SecretMarker } from './markers.ts';
 import type { PrivacyPath } from './paths.ts';
@@ -124,8 +124,7 @@ const PRESENT_TENSE = new Set([
 
 /**
  * One of auditeur's own events (`audit_log.*`, `data.erased`, `data.redacted`), which apps
- * cannot define. Only an instance writes them, through its own write path, so `Event.log()` is
- * refused.
+ * cannot define or extend. Only an instance writes them, through its own write path.
  */
 export function defineInternalEvent(
   action: string,
@@ -135,19 +134,13 @@ export function defineInternalEvent(
     label?: Partial<Record<string, string>>;
   },
 ): AuditEvent {
-  function refuse(): never {
-    throw new AuditConfigError(`${action} is written by auditeur itself`);
-  }
-
   return {
     action,
     options: runtimeOptions(action, options as Parameters<typeof runtimeOptions>[1]),
-    log: async () => refuse(),
-    deny: async () => refuse(),
-    stage: async () => refuse(),
-    query: async () => refuse(),
-    extend: () => refuse(),
-  } as AuditEvent;
+    extend: () => {
+      throw new AuditConfigError(`${action} is written by auditeur itself`);
+    },
+  };
 }
 
 /** Defines an audit event once, with its schemas and privacy markers. */
@@ -201,10 +194,6 @@ function handleOf(action: string, options: EventOptionsRuntime): AuditEvent {
   const event: AuditEvent = {
     action,
     options,
-    log: async (input) => boundInstance(event).log(event, input),
-    deny: async (input) => boundInstance(event).deny(event, input),
-    stage: async (input) => boundInstance(event).stage(event, input),
-    query: async (input) => boundInstance(event).query(event, input) as never,
     extend: (more) => extendEvent(event, more as ExtendOptions),
   };
 

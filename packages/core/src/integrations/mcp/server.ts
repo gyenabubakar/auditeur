@@ -1,6 +1,7 @@
 import { noteThrown, runInContext, thrownInCall } from '~/context.ts';
 import { AuditConfigError } from '~/errors.ts';
 import { keptNames, trackToolCall, verdictOfError } from '~/integrations/agents/tool-call.ts';
+import type { AuditInstance } from '~/auditeur-types.ts';
 import type { AuditContext } from '~/events/inputs.ts';
 import type { ReadsMode, ToolCall, Verdict } from '~/integrations/agents/tool-call.ts';
 import { protocolErrorOf, verdictOfMcpError, verdictOfResult } from './judge.ts';
@@ -72,6 +73,7 @@ const NOTING = new WeakSet<Handler>();
  * they show as `tool_error`. v2 answers them with a protocol error, shown as `protocol_error`.
  */
 export function auditMcpServer<S extends McpServerLike>(
+  audit: AuditInstance,
   server: S,
   options: AuditMcpServerOptions = {},
 ): S {
@@ -82,7 +84,7 @@ export function auditMcpServer<S extends McpServerLike>(
 
   AUDITED.add(low);
 
-  const wrapHandler = callWrapper(registering, options);
+  const wrapHandler = callWrapper(audit, registering, options);
 
   if (typeof low.use === 'function') {
     low.use('tools/call', ((
@@ -108,13 +110,16 @@ export function auditMcpServer<S extends McpServerLike>(
 
 /**
  * The same as `auditMcpServer()`, as a v2 `ServerExtension`:
- * `new McpServer(info, { extensions: [auditMcpExtension()] })`.
+ * `new McpServer(info, { extensions: [auditMcpExtension(audit)] })`.
  */
-export function auditMcpExtension(options: AuditMcpServerOptions = {}): McpExtension {
+export function auditMcpExtension(
+  audit: AuditInstance,
+  options: AuditMcpServerOptions = {},
+): McpExtension {
   return {
     id: 'dev.auditeur/audit',
     setup(ctx) {
-      auditMcpServer(ctx.mcp, options);
+      auditMcpServer(audit, ctx.mcp, options);
     },
   };
 }
@@ -138,7 +143,11 @@ interface CallRequest {
   params?: CallParams;
 }
 
-function callWrapper(registering: Registering, options: AuditMcpServerOptions) {
+function callWrapper(
+  audit: AuditInstance,
+  registering: Registering,
+  options: AuditMcpServerOptions,
+) {
   return function audited(
     request: CallRequest,
     extra: unknown,
@@ -154,6 +163,7 @@ function callWrapper(registering: Registering, options: AuditMcpServerOptions) {
 
     function track() {
       return trackToolCall(call, async () => next(), {
+        audit,
         ...(options.reads === undefined ? {} : { reads: options.reads }),
         judge: (done) => judge(done, tool, options),
         side: 'served',

@@ -14,18 +14,19 @@ option checks. The pack requires events from these catalog modules:
 
 ```ts twoslash title="events.ts"
 import * as authEvents from 'auditeur/events/auth';
-import * as dataEvents from 'auditeur/events/data';
+import { DataExported, DataImported } from 'auditeur/events/data';
 import * as incidentEvents from 'auditeur/events/incident';
 import * as memberEvents from 'auditeur/events/members';
 import * as workspaceEvents from 'auditeur/events/workspace';
 
-export const events = [
-  ...Object.values(authEvents),
-  ...Object.values(memberEvents),
-  ...Object.values(workspaceEvents),
-  ...Object.values(dataEvents),
-  ...Object.values(incidentEvents),
-];
+export const events = {
+  ...authEvents,
+  ...memberEvents,
+  ...workspaceEvents,
+  ...incidentEvents,
+  DataExported,
+  DataImported,
+};
 ```
 
 The instance passes them to `auditeur()` with the pack:
@@ -33,18 +34,19 @@ The instance passes them to `auditeur()` with the pack:
 ```ts twoslash title="audit.ts"
 // @filename: events.ts
 import * as authEvents from 'auditeur/events/auth';
-import * as dataEvents from 'auditeur/events/data';
+import { DataExported, DataImported } from 'auditeur/events/data';
 import * as incidentEvents from 'auditeur/events/incident';
 import * as memberEvents from 'auditeur/events/members';
 import * as workspaceEvents from 'auditeur/events/workspace';
 
-export const events = [
-  ...Object.values(authEvents),
-  ...Object.values(memberEvents),
-  ...Object.values(workspaceEvents),
-  ...Object.values(dataEvents),
-  ...Object.values(incidentEvents),
-];
+export const events = {
+  ...authEvents,
+  ...memberEvents,
+  ...workspaceEvents,
+  ...incidentEvents,
+  DataExported,
+  DataImported,
+};
 // @filename: audit.ts
 // ---cut---
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
@@ -80,7 +82,7 @@ import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur, defaultAlerts } from 'auditeur';
 import { webhook } from 'auditeur/destinations';
 import * as authEvents from 'auditeur/events/auth';
-import * as dataEvents from 'auditeur/events/data';
+import { DataExported, DataImported } from 'auditeur/events/data';
 import * as incidentEvents from 'auditeur/events/incident';
 import * as memberEvents from 'auditeur/events/members';
 import * as workspaceEvents from 'auditeur/events/workspace';
@@ -91,13 +93,14 @@ const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [
-    ...Object.values(authEvents),
-    ...Object.values(memberEvents),
-    ...Object.values(workspaceEvents),
-    ...Object.values(dataEvents),
-    ...Object.values(incidentEvents),
-  ],
+  events: {
+    ...authEvents,
+    ...memberEvents,
+    ...workspaceEvents,
+    ...incidentEvents,
+    DataExported,
+    DataImported,
+  },
   keys: { kek: process.env.AUDITEUR_KEK! },
   alerts: defaultAlerts({
     destination: webhook({
@@ -196,7 +199,7 @@ import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur, defaultAlerts } from 'auditeur';
 import { webhook } from 'auditeur/destinations';
 import * as authEvents from 'auditeur/events/auth';
-import * as dataEvents from 'auditeur/events/data';
+import { DataExported, DataImported } from 'auditeur/events/data';
 import * as incidentEvents from 'auditeur/events/incident';
 import * as memberEvents from 'auditeur/events/members';
 import * as workspaceEvents from 'auditeur/events/workspace';
@@ -207,13 +210,14 @@ const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [
-    ...Object.values(authEvents),
-    ...Object.values(memberEvents),
-    ...Object.values(workspaceEvents),
-    ...Object.values(dataEvents),
-    ...Object.values(incidentEvents),
-  ],
+  events: {
+    ...authEvents,
+    ...memberEvents,
+    ...workspaceEvents,
+    ...incidentEvents,
+    DataExported,
+    DataImported,
+  },
   keys: { kek: process.env.AUDITEUR_KEK! },
   alerts: defaultAlerts({
     destination: webhook({

@@ -25,8 +25,14 @@ const base = {
   changes: diff({ role: 'viewer' as const }, { role: 'admin' as const }),
 };
 
+const audit = auditeur({
+  database: memoryAdapter(),
+  events: { MemberRoleUpdated, LoginFailed, InvoicePaid, MonitorPaused, ApiKeyCreated },
+  keys: { kek: '' },
+});
+
 // The happy path, and its result.
-expectTypeOf(MemberRoleUpdated.log(base)).toEqualTypeOf<Promise<AuditEntry>>();
+expectTypeOf(audit.log.MemberRoleUpdated(base)).toEqualTypeOf<Promise<AuditEntry>>();
 
 // A repeated idempotency key returns the stored entry, where erased values read as `Redacted`.
 declare const entry: AuditEntry;
@@ -40,24 +46,24 @@ void entry.affectedUser?.email?.toLowerCase();
 
 // A typo in a changes field.
 // @ts-expect-error `rol` is not a field of the changes schema
-void MemberRoleUpdated.log({ ...base, changes: { before: null, after: { rol: 'admin' } } });
+void audit.log.MemberRoleUpdated({ ...base, changes: { before: null, after: { rol: 'admin' } } });
 
 // A value outside the schema's type.
 // @ts-expect-error 'owner' is not a role
-void MemberRoleUpdated.log({ ...base, changes: { before: null, after: { role: 'owner' } } });
+void audit.log.MemberRoleUpdated({ ...base, changes: { before: null, after: { role: 'owner' } } });
 
 // A missing transaction.
 const { tx: _tx, ...withoutTx } = base;
 // @ts-expect-error log() needs tx
-void MemberRoleUpdated.log(withoutTx);
+void audit.log.MemberRoleUpdated(withoutTx);
 
 // A standalone event does not need tx.
-void LoginFailed.log({ metadata: { username: 'mallory' } });
+void audit.log.LoginFailed({ metadata: { username: 'mallory' } });
 
 // deny() never takes a transaction: a denial commits on its own.
 // @ts-expect-error tx is not accepted by deny()
-void MemberRoleUpdated.deny({ ...withoutTx, tx, reason: 'no' });
-void MemberRoleUpdated.deny({
+void audit.deny.MemberRoleUpdated({ ...withoutTx, tx, reason: 'no' });
+void audit.deny.MemberRoleUpdated({
   target: { id: 'mem_1' },
   affectedUser: { id: 'usr_ada' },
   reason: 'no',
@@ -65,15 +71,15 @@ void MemberRoleUpdated.deny({
 
 // occurredAt is only for external events.
 // @ts-expect-error internal events take their time from the database
-void MemberRoleUpdated.log({ ...base, occurredAt: new Date() });
+void audit.log.MemberRoleUpdated({ ...base, occurredAt: new Date() });
 // @ts-expect-error external events must say when the thing happened
-void InvoicePaid.log({ metadata: { invoiceId: 'in_1' } });
-void InvoicePaid.log({ occurredAt: '2026-01-31T09:15:00Z', metadata: { invoiceId: 'in_1' } });
+void audit.log.InvoicePaid({ metadata: { invoiceId: 'in_1' } });
+void audit.log.InvoicePaid({ occurredAt: '2026-01-31T09:15:00Z', metadata: { invoiceId: 'in_1' } });
 
 // affectedUser follows the event's mode.
 const { affectedUser: _affected, ...withoutAffected } = base;
 // @ts-expect-error this event needs an affectedUser
-void MemberRoleUpdated.log(withoutAffected);
+void audit.log.MemberRoleUpdated(withoutAffected);
 const withAffected = {
   tx,
   target: { id: 'm' },
@@ -82,11 +88,11 @@ const withAffected = {
 };
 
 // @ts-expect-error this event has no affectedUser
-void MonitorPaused.log(withAffected);
+void audit.log.MonitorPaused(withAffected);
 
 // Metadata is typed by the schema: zod, valibot and arktype alike.
 // @ts-expect-error reason must be a string (arktype)
-void MonitorPaused.log({ tx, target: { id: 'm' }, metadata: { reason: 1 } });
+void audit.log.MonitorPaused({ tx, target: { id: 'm' }, metadata: { reason: 1 } });
 const badScopes = {
   tx,
   target: { id: 'k' },
@@ -95,7 +101,7 @@ const badScopes = {
 };
 
 // @ts-expect-error scopes must be strings (valibot)
-void ApiKeyCreated.log(badScopes);
+void audit.log.ApiKeyCreated(badScopes);
 
 // Privacy paths are checked against the schemas.
 defineEvent('notifier.created', {
@@ -120,15 +126,16 @@ defineEvent('notifier.paused', {
 });
 
 // The instance types tx from its adapter.
-const audit = auditeur({
-  database: memoryAdapter(),
-  events: [MemberRoleUpdated],
-  keys: { kek: '' },
-});
-
-void audit.log(MemberRoleUpdated, base);
 // @ts-expect-error a plain object is not a MemoryTx
-void audit.log(MemberRoleUpdated, { ...base, tx: {} });
+void audit.log.MemberRoleUpdated({ ...base, tx: {} });
+
+// An event is logged by the name it has in `events`, and an instance has no other methods.
+// @ts-expect-error DataExported is not in this instance's events
+void audit.log.DataExported({});
+// @ts-expect-error events are an object, not an array
+auditeur({ database: memoryAdapter(), events: [MemberRoleUpdated], keys: { kek: '' } });
+// @ts-expect-error an event handle has no log()
+void MemberRoleUpdated.log(base);
 
 // describe() never sees a secret() field: using one does not compile.
 defineEvent('webhook.updated', {
@@ -149,14 +156,14 @@ defineEvent('webhook.updated', {
   },
 });
 
-// Event.query() types the changes of that event.
-const page = await MemberRoleUpdated.query({ filter: 'outcome:allowed' });
+// audit.read.Event() types the changes of that event.
+const page = await audit.read.MemberRoleUpdated({ filter: 'outcome:allowed' });
 
 expectTypeOf(page.entries[0]!.changes!.after!.role).toEqualTypeOf<
   'viewer' | 'editor' | 'admin' | undefined
 >();
 
-// Event.query() shows pii() and sensitive() fields as maybe Redacted, and secret() as masked.
+// audit.read.Event() shows pii() and sensitive() fields as maybe Redacted, and secret() as masked.
 const Reviewed = defineEvent('report.reviewed', {
   changes: z.object({ url: z.string(), title: z.string() }),
   metadata: z.object({
@@ -174,7 +181,12 @@ const Reviewed = defineEvent('report.reviewed', {
     'metadata.token': secret(),
   },
 });
-const reviewed = (await Reviewed.query()).entries[0]!;
+const reviewedAudit = auditeur({
+  database: memoryAdapter(),
+  events: { Reviewed },
+  keys: { kek: '' },
+});
+const reviewed = (await reviewedAudit.read.Reviewed()).entries[0]!;
 
 expectTypeOf(reviewed.metadata.reason).toEqualTypeOf<string | Redacted>();
 expectTypeOf(reviewed.metadata.note).toEqualTypeOf<string | Redacted | undefined>();
@@ -194,7 +206,12 @@ const Tagged = defineEvent('report.tagged', {
   }),
   privacy: { 'metadata.tags.owner': sensitive() },
 });
-const tagged = (await Tagged.query()).entries[0]!;
+const taggedAudit = auditeur({
+  database: memoryAdapter(),
+  events: { Tagged },
+  keys: { kek: '' },
+});
+const tagged = (await taggedAudit.read.Tagged()).entries[0]!;
 
 expectTypeOf(tagged.metadata.tags['owner']!).toEqualTypeOf<string | Redacted>();
 expectTypeOf(tagged.metadata.plain['owner']!).toEqualTypeOf<string>();

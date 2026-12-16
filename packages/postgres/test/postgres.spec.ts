@@ -15,7 +15,7 @@ import { namesFor, TABLES } from '~/sql/names.ts';
 import { rolesSql, SCHEMA_VERSION } from '~/sql/schema.ts';
 import type { PostgresDriver } from '~/executor.ts';
 import { DATABASES, scratch } from './support/databases.ts';
-import { CONTEXT, EVENTS, ExportDenied, roleChange, RoleChanged } from './support/events.ts';
+import { CONTEXT, EVENTS, roleChange } from './support/events.ts';
 import type { Database, Scratch, ScratchOptions } from './support/databases.ts';
 
 const open: Scratch[] = [];
@@ -48,7 +48,7 @@ async function writeRoleChanges(db: Scratch, count: number, sealing?: 'inline'):
 
   await audit.context.run(CONTEXT, async () => {
     for (let i = 0; i < count; i++) {
-      await db.transaction((tx) => audit.log(RoleChanged, roleChange(tx, `role_${i}`)));
+      await db.transaction((tx) => audit.log.RoleChanged(roleChange(tx, `role_${i}`)));
     }
   });
 }
@@ -206,7 +206,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
         "auditeur_events has no auditeur_insert_only trigger: apply Auditeur's triggers (auditeur generate)",
       ]);
       await expect(
-        audit.context.run(CONTEXT, () => audit.deny(ExportDenied, { reason: 'no' })),
+        audit.context.run(CONTEXT, () => audit.deny.ExportDenied({ reason: 'no' })),
       ).rejects.toThrow(AuditConfigError);
 
       await db.admin.query(
@@ -221,7 +221,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
 
       await db.admin.query(`alter table ${n.events} drop column note`);
       await db.admin.query(`alter table ${n.events} add column note text not null default ''`);
-      await audit.context.run(CONTEXT, () => audit.deny(ExportDenied, { reason: 'no' }));
+      await audit.context.run(CONTEXT, () => audit.deny.ExportDenied({ reason: 'no' }));
 
       await db.admin.query(
         `update ${n.meta} set value = '${SCHEMA_VERSION + 1}' where key = 'schema_version'`,
@@ -252,8 +252,8 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
 
       const [first, replay] = await audit.context.run(CONTEXT, () =>
         db.transaction(async (tx) => [
-          await audit.log(RoleChanged, event(tx)),
-          await audit.log(RoleChanged, event(tx)),
+          await audit.log.RoleChanged(event(tx)),
+          await audit.log.RoleChanged(event(tx)),
         ]),
       );
 
@@ -287,10 +287,10 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
       expect(placed[1].rows[0]).toEqual({ events: expect.any(String), keys: null, intake: null });
 
       await audit.context.run(CONTEXT, async () => {
-        await app.transaction((tx) => audit.log(RoleChanged, roleChange(tx, 'kept')));
+        await app.transaction((tx) => audit.log.RoleChanged(roleChange(tx, 'kept')));
         await expect(
           app.transaction(async (tx) => {
-            await audit.log(RoleChanged, roleChange(tx, 'rolled_back'));
+            await audit.log.RoleChanged(roleChange(tx, 'rolled_back'));
             throw new Error('roll back');
           }),
         ).rejects.toThrow('roll back');
@@ -347,7 +347,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
       });
 
       await audit.context.run(CONTEXT, () =>
-        app.transaction((tx) => audit.log(RoleChanged, roleChange(tx, 'while_down'))),
+        app.transaction((tx) => audit.log.RoleChanged(roleChange(tx, 'while_down'))),
       );
       await expect(audit.forward()).rejects.toThrow(/ECONNREFUSED/);
 
@@ -383,7 +383,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
       await expect(
         audit.context.run(CONTEXT, () =>
           app.transaction(async (tx) => {
-            await audit.log(RoleChanged, roleChange(tx));
+            await audit.log.RoleChanged(roleChange(tx));
             throw new Error('roll back');
           }),
         ),
@@ -410,7 +410,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
 
       function write(audit: ReturnType<typeof only>, db: Scratch) {
         return audit.context.run(CONTEXT, () =>
-          db.transaction((tx) => audit.log(RoleChanged, roleChange(tx))),
+          db.transaction((tx) => audit.log.RoleChanged(roleChange(tx))),
         );
       }
 
@@ -458,8 +458,8 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
       const writer = await as('auditeur_writer');
 
       await writer.context.run(CONTEXT, async () => {
-        await app.transaction((tx) => writer.log(RoleChanged, roleChange(tx, 'one')));
-        await app.transaction((tx) => writer.log(RoleChanged, roleChange(tx, 'two')));
+        await app.transaction((tx) => writer.log.RoleChanged(roleChange(tx, 'one')));
+        await app.transaction((tx) => writer.log.RoleChanged(roleChange(tx, 'two')));
       });
       await writer.forward();
       await postgresAdapter(log.driver, log.options).seal(CONTEXT.tenantId, { limit: 10 });
@@ -624,7 +624,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
       const signing = { current: { keyId: 'sig_1', privateKey: await generateSigningKey() } };
       const sealerAudit = auditeur({
         database: postgresAdapter(asSealer.driver, db.options),
-        events: [],
+        events: {},
         keys: { kek: KEK },
         signing,
         checkpoints: { every: 1 },
@@ -634,7 +634,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
 
       const writerAudit = auditeur({
         database: postgresAdapter(asWriter.driver, db.options),
-        events: [],
+        events: {},
         keys: { kek: KEK },
         signing: { publicKeys: { sig_1: (await sealerAudit.publicKeys()).keys[0]!.x } },
       });

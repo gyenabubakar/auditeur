@@ -35,14 +35,17 @@ const SettingsUpdated = defineEvent('workspace.settings_updated', {
   changes: v.partial(v.object({ plan: v.string(), seats: v.number() })),
 });
 
-export const FIXTURE_EVENTS = [
+export const FIXTURE_EVENTS = {
   RoleChanged,
   MemberRemoved,
   KeyRevoked,
   ReportExported,
   LoginFailed,
   SettingsUpdated,
-];
+};
+
+// The fixture's events are standalone, so it never passes a `tx`: any instance's writer fits.
+type FixtureWriter = AuditWriter<never, typeof FIXTURE_EVENTS>;
 
 export const FIXTURE_TENANT = 'tenant_fixture';
 export const OTHER_TENANT = 'tenant_other';
@@ -70,7 +73,7 @@ interface Row {
   actor: ActorInput;
   country: string | null;
   requestId: string;
-  write(audit: AuditWriter<unknown>, occurredAt: string): Promise<unknown>;
+  write(audit: FixtureWriter, occurredAt: string): Promise<unknown>;
   at: string;
 }
 
@@ -91,7 +94,7 @@ const ROWS: Row[] = [
     country: 'GH',
     requestId: 'r1',
     write: (audit, at) =>
-      audit.log(RoleChanged, { ...member(BOB), ...role('viewer', 'editor'), occurredAt: at }),
+      audit.log.RoleChanged({ ...member(BOB), ...role('viewer', 'editor'), occurredAt: at }),
   },
   // 2
   {
@@ -100,7 +103,7 @@ const ROWS: Row[] = [
     country: 'GH',
     requestId: 'r2',
     write: (audit, at) =>
-      audit.log(RoleChanged, { ...member(TOM), ...role('viewer', 'admin'), occurredAt: at }),
+      audit.log.RoleChanged({ ...member(TOM), ...role('viewer', 'admin'), occurredAt: at }),
   },
   // 3
   {
@@ -109,7 +112,7 @@ const ROWS: Row[] = [
     country: 'US',
     requestId: 'r3',
     write: (audit, at) =>
-      audit.log(RoleChanged, { ...member(TOM), ...role('admin', 'viewer'), occurredAt: at }),
+      audit.log.RoleChanged({ ...member(TOM), ...role('admin', 'viewer'), occurredAt: at }),
   },
   // 4: denied
   {
@@ -118,7 +121,7 @@ const ROWS: Row[] = [
     country: 'US',
     requestId: 'r4',
     write: (audit, at) =>
-      audit.deny(RoleChanged, { ...member(ADA), reason: 'not an admin', occurredAt: at }),
+      audit.deny.RoleChanged({ ...member(ADA), reason: 'not an admin', occurredAt: at }),
   },
   // 5
   {
@@ -127,7 +130,7 @@ const ROWS: Row[] = [
     country: 'GH',
     requestId: 'r5',
     write: (audit, at) =>
-      audit.log(KeyRevoked, { target: { id: 'key_old', name: 'old key' }, occurredAt: at }),
+      audit.log.KeyRevoked({ target: { id: 'key_old', name: 'old key' }, occurredAt: at }),
   },
   // 6
   {
@@ -136,7 +139,7 @@ const ROWS: Row[] = [
     country: null,
     requestId: 'r6',
     write: (audit, at) =>
-      audit.log(SettingsUpdated, {
+      audit.log.SettingsUpdated({
         target: { id: 'ws_acme', name: 'Acme' },
         changes: {
           fields: ['plan', 'seats'],
@@ -153,7 +156,7 @@ const ROWS: Row[] = [
     country: 'GH',
     requestId: 'r7',
     write: (audit, at) =>
-      audit.log(ReportExported, { target: { id: 'report_q1', name: 'Q1' }, occurredAt: at }),
+      audit.log.ReportExported({ target: { id: 'report_q1', name: 'Q1' }, occurredAt: at }),
   },
   // 8
   {
@@ -162,7 +165,7 @@ const ROWS: Row[] = [
     country: 'US',
     requestId: 'r8',
     write: (audit, at) =>
-      audit.log(SettingsUpdated, {
+      audit.log.SettingsUpdated({
         target: { id: 'ws_acme', name: 'Acme' },
         changes: { fields: ['seats'], before: { seats: 10 }, after: { seats: 12 } },
         occurredAt: at,
@@ -176,7 +179,7 @@ const ROWS: Row[] = [
       country: 'DE',
       requestId: index < 2 ? 'r9' : 'r10',
       write: (audit, time) =>
-        audit.deny(LoginFailed, { affectedUser: TOM, reason: 'bad password', occurredAt: time }),
+        audit.deny.LoginFailed({ affectedUser: TOM, reason: 'bad password', occurredAt: time }),
     }),
   ),
   // 12
@@ -185,7 +188,7 @@ const ROWS: Row[] = [
     actor: AS_ADA,
     country: 'GH',
     requestId: 'r11',
-    write: (audit, at) => audit.log(MemberRemoved, { ...member(TOM), occurredAt: at }),
+    write: (audit, at) => audit.log.MemberRemoved({ ...member(TOM), occurredAt: at }),
   },
   // 13: the last millisecond of March
   {
@@ -194,7 +197,7 @@ const ROWS: Row[] = [
     country: 'GH',
     requestId: 'r12',
     write: (audit, at) =>
-      audit.log(ReportExported, { target: { id: 'report_march', name: 'March' }, occurredAt: at }),
+      audit.log.ReportExported({ target: { id: 'report_march', name: 'March' }, occurredAt: at }),
   },
   // 14: denied
   {
@@ -203,7 +206,7 @@ const ROWS: Row[] = [
     country: 'US',
     requestId: 'r13',
     write: (audit, at) =>
-      audit.deny(ReportExported, {
+      audit.deny.ReportExported({
         target: { id: 'report_april', name: 'April' },
         reason: 'no export permission',
         occurredAt: at,
@@ -216,7 +219,7 @@ const ROWS: Row[] = [
     country: 'GH',
     requestId: 'r14',
     write: (audit, at) =>
-      audit.log(KeyRevoked, { target: { id: 'key_ci', name: 'CI deploy key' }, occurredAt: at }),
+      audit.log.KeyRevoked({ target: { id: 'key_ci', name: 'CI deploy key' }, occurredAt: at }),
   },
   // 16
   {
@@ -225,7 +228,7 @@ const ROWS: Row[] = [
     country: 'GH',
     requestId: 'r15',
     write: (audit, at) =>
-      audit.log(SettingsUpdated, {
+      audit.log.SettingsUpdated({
         target: { id: 'ws_acme', name: 'Acme' },
         changes: { fields: ['plan'], before: { plan: 'team' }, after: { plan: 'business' } },
         occurredAt: at,
@@ -239,13 +242,13 @@ const ROWS: Row[] = [
     country: 'GH',
     requestId: 'r1',
     write: (audit, at) =>
-      audit.log(RoleChanged, { ...member(BOB), ...role('viewer', 'admin'), occurredAt: at }),
+      audit.log.RoleChanged({ ...member(BOB), ...role('viewer', 'admin'), occurredAt: at }),
   },
 ];
 
 /** The part of an instance the fixture writes through. */
 interface Binder {
-  bind(context: object): AuditWriter<unknown>;
+  bind(context: object): FixtureWriter;
 }
 
 /** A question an auditor asks, as a filter, and its answer on the fixture tenant. */

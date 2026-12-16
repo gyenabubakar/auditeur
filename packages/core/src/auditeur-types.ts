@@ -32,13 +32,14 @@ import type {
 } from './delivery/index.ts';
 import type {
   AuditContext,
-  AuditEvent,
+  DefOf,
   DenyInput,
-  EventDef,
   EventHandle,
+  EventMap,
   LogInput,
   StagedEntry,
   StageInput,
+  TypedView,
 } from './events/index.ts';
 import type {
   Anchor,
@@ -94,10 +95,13 @@ export interface DevOptions {
   onMissing?: 'warn' | 'throw';
 }
 
-export interface AuditeurOptions<Tx> extends Resolvers {
+export interface AuditeurOptions<Tx, E extends EventMap = EventMap> extends Resolvers {
   database: DatabaseAdapter<Tx>;
-  /** Every event this instance writes (ADR 002). */
-  events: readonly EventHandle[];
+  /**
+   * Every event this instance writes, by the name you call it with: `{ MemberRoleUpdated }`
+   * gives `audit.log.MemberRoleUpdated()` (ADR 002).
+   */
+  events: E;
   /** The KEK, for a key store in `database`, or a key store of your own. */
   keys: KekOptions | KeyStore<Tx>;
   tenant?: TenantOptions;
@@ -278,11 +282,40 @@ export interface BatchInput<Tx> {
   entries: StagedEntry[];
 }
 
+/** `audit.log.Event(input)`: one method per event in `events`. */
+export type LogMethods<E extends EventMap, Tx> = {
+  readonly [K in keyof E]: (input: LogInput<DefOf<E[K]>, Tx>) => Promise<AuditEntry>;
+};
+
+/** `audit.deny.Event(input)`: one method per event in `events`. */
+export type DenyMethods<E extends EventMap> = {
+  readonly [K in keyof E]: (input: DenyInput<DefOf<E[K]>>) => Promise<AuditEntry>;
+};
+
+/** `audit.stage.Event(input)`: one method per event in `events`. */
+export type StageMethods<E extends EventMap> = {
+  readonly [K in keyof E]: (input: StageInput<DefOf<E[K]>>) => Promise<StagedEntry>;
+};
+
+/** `audit.read.Event(options)`: one event's entries, with `changes` and `metadata` typed. */
+export type ReadMethods<E extends EventMap> = {
+  readonly [K in keyof E]: (options?: QueryOptions) => Promise<QueryPage<TypedView<DefOf<E[K]>>>>;
+};
+
+/** An instance, or what `audit.bind()` returns: what the integrations take. */
+export interface AuditInstance {
+  /** Whether this instance writes the event: it was in `events`, or is built in. */
+  has(event: EventHandle): boolean;
+}
+
 /** The write methods, with a context bound in. */
-export interface AuditWriter<Tx> {
-  log<D extends EventDef>(event: AuditEvent<D>, input: LogInput<D, Tx>): Promise<AuditEntry>;
-  deny<D extends EventDef>(event: AuditEvent<D>, input: DenyInput<D>): Promise<AuditEntry>;
-  stage<D extends EventDef>(event: AuditEvent<D>, input: StageInput<D>): Promise<StagedEntry>;
+export interface AuditWriter<Tx, E extends EventMap = EventMap> extends AuditInstance {
+  /** Writes an entry in `tx`, the transaction of the change it records. */
+  readonly log: LogMethods<E, Tx>;
+  /** Writes a denial, in its own transaction: the business transaction usually rolls back. */
+  readonly deny: DenyMethods<E>;
+  /** Checks an entry without writing it, for `logLinked()` and `logBatch()`. */
+  readonly stage: StageMethods<E>;
   /**
    * Writes a cause and its effects in one insert. Each effect's `causedBy` is the cause's id.
    * If the cause has an `idempotencyKey` that was already written (a retry), the effects are
@@ -291,8 +324,6 @@ export interface AuditWriter<Tx> {
   logLinked(input: LinkedInput<Tx>): Promise<AuditEntry[]>;
   /** Writes entries in one insert, all or none, with a shared `batchId`. */
   logBatch(input: BatchInput<Tx>): Promise<AuditEntry[]>;
-  /** Whether this instance writes the event: it was in `events`, or is built in. */
-  has(event: EventHandle): boolean;
 }
 
 /**
@@ -300,12 +331,14 @@ export interface AuditWriter<Tx> {
  * entry) from the context when it is called, so an export streamed after a request handler
  * returns is still read as that request's actor.
  */
-export interface AuditReader {
+export interface AuditReader<E extends EventMap = EventMap> {
   /**
    * One page of a tenant's entries that match a filter, decrypted as `authorize` allows.
    * Logged as `audit_log.viewed`: once per reader and filter per 10 minutes.
    */
   query(options?: QueryOptions): Promise<QueryPage>;
+  /** `query()` for one event's entries, with `changes` and `metadata` typed. */
+  readonly read: ReadMethods<E>;
   /** The matching entries as CSV or NDJSON, streamed. Logged as `audit_log.exported`. */
   export(options: ExportOptions): AsyncIterable<string>;
   /**
@@ -316,7 +349,8 @@ export interface AuditReader {
   exportStream(options: ExportOptions): Promise<ReadableStream<Uint8Array>>;
 }
 
-export interface Auditeur<Tx> extends AuditWriter<Tx>, AuditReader {
+export interface Auditeur<Tx, E extends EventMap = EventMap>
+  extends AuditWriter<Tx, E>, AuditReader<E> {
   readonly database: DatabaseAdapter<Tx>;
   readonly context: {
     /** Runs `fn` with this context; calls inside it inherit the tenant, actor and so on. */
@@ -327,7 +361,7 @@ export interface Auditeur<Tx> extends AuditWriter<Tx>, AuditReader {
    * The write and read methods with a fixed context, for code where async context does not
    * carry over, such as a stream read after the handler returned.
    */
-  bind(context: AuditContext): AuditWriter<Tx> & AuditReader;
+  bind(context: AuditContext): AuditWriter<Tx, E> & AuditReader<E>;
   /** Seals unsealed entries once. Call it from a cron job when nothing can run in the background. */
   seal(options?: SealRunOptions): Promise<SealRun>;
   /** Seals in a loop, for long-running servers. */

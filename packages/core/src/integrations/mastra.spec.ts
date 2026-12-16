@@ -16,6 +16,7 @@ import {
   updateDocument,
 } from './_test/agents.ts';
 import { auditToolCall } from './agents/index.ts';
+import type { AgentAudit } from './_test/agents.ts';
 import type { Approval } from './agents/index.ts';
 
 /*
@@ -58,7 +59,11 @@ function scripted(...steps: { id: string; tool: string; input: unknown }[]): nev
   }) as never;
 }
 
-function deleteTool(approval?: () => Approval | undefined, requireApproval = false) {
+function deleteTool(
+  audit: AgentAudit,
+  approval?: () => Approval | undefined,
+  requireApproval = false,
+) {
   return createTool({
     id: 'delete_file',
     description: 'Delete a file',
@@ -66,6 +71,7 @@ function deleteTool(approval?: () => Approval | undefined, requireApproval = fal
     requireApproval,
     execute: async ({ path }, ctx) =>
       auditToolCall(
+        audit,
         {
           tool: 'delete_file',
           ...(ctx.agent?.toolCallId === undefined ? {} : { toolCallId: ctx.agent.toolCallId }),
@@ -73,7 +79,7 @@ function deleteTool(approval?: () => Approval | undefined, requireApproval = fal
           ...(approval?.() === undefined ? {} : { approval: approval()! }),
         },
         async () => {
-          await updateDocument(`deleted ${path}`);
+          await updateDocument(audit, `deleted ${path}`);
 
           return { deleted: path };
         },
@@ -89,7 +95,7 @@ describe('Mastra tools wrapped with auditToolCall()', () => {
       name: 'helper',
       instructions: 'help',
       model: scripted({ id: 'm1', tool: 'delete_file', input: { path: 'a.txt' } }),
-      tools: { delete_file: deleteTool() },
+      tools: { delete_file: deleteTool(audit) },
     });
 
     await inContext(audit, () => agent.generate('delete a.txt', { maxSteps: 3 }));
@@ -122,7 +128,7 @@ describe('Mastra tools wrapped with auditToolCall()', () => {
       name: 'helper',
       instructions: 'help',
       model: scripted({ id: 'm2', tool: 'delete_file', input: { path: 'b.txt' } }),
-      tools: { delete_file: deleteTool(() => (approved ? approval : undefined), true) },
+      tools: { delete_file: deleteTool(audit, () => (approved ? approval : undefined), true) },
     });
 
     // A suspended run is kept in storage, which an agent gets from its Mastra instance.

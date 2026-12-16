@@ -17,7 +17,7 @@
       note: 'Only this transaction can see the new row so far.',
     },
     {
-      title: 'audit.log() writes the entry to the outbox',
+      title: 'audit.log.Event() writes the entry to the outbox',
       note: 'auditeur_intake is in the app database, so the same transaction covers it.',
     },
     {

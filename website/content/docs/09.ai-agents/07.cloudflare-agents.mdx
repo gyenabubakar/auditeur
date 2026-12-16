@@ -57,15 +57,19 @@ export type Props = {
   connectionId: string;
   user: { id: string; email: string; name: string };
 };
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
 // @filename: docs-mcp.ts
 // ---cut---
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { McpAgent } from 'agents/mcp';
 import { auditMcpServer } from 'auditeur/integrations/mcp';
+import { audit } from './audit';
 import type { Env, Props } from './props';
 
 export class DocsMcp extends McpAgent<Env, unknown, Props> {
-  server = auditMcpServer(new McpServer({ name: 'docs', version: '1.0.0' }), {
+  server = auditMcpServer(audit, new McpServer({ name: 'docs', version: '1.0.0' }), {
     context: () => {
       const { workspaceId, connectionId, user } = this.props!;
 
@@ -106,7 +110,7 @@ const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolRead],
+  events: { AgentToolRead },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: scheduled.ts

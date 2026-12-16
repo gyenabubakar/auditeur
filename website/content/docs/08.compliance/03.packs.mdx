@@ -14,18 +14,19 @@ are never loaded. First, register the events the packs require. Both packs here 
 
 ```ts twoslash title="events.ts"
 import * as authEvents from 'auditeur/events/auth';
-import * as dataEvents from 'auditeur/events/data';
+import { DataExported, DataImported } from 'auditeur/events/data';
 import * as incidentEvents from 'auditeur/events/incident';
 import * as memberEvents from 'auditeur/events/members';
 import * as workspaceEvents from 'auditeur/events/workspace';
 
-export const events = [
-  ...Object.values(authEvents),
-  ...Object.values(memberEvents),
-  ...Object.values(workspaceEvents),
-  ...Object.values(dataEvents),
-  ...Object.values(incidentEvents),
-];
+export const events = {
+  ...authEvents,
+  ...memberEvents,
+  ...workspaceEvents,
+  ...incidentEvents,
+  DataExported,
+  DataImported,
+};
 ```
 
 Then pass the events and the packs to `auditeur()`:
@@ -33,18 +34,19 @@ Then pass the events and the packs to `auditeur()`:
 ```ts twoslash title="audit.ts"
 // @filename: events.ts
 import * as authEvents from 'auditeur/events/auth';
-import * as dataEvents from 'auditeur/events/data';
+import { DataExported, DataImported } from 'auditeur/events/data';
 import * as incidentEvents from 'auditeur/events/incident';
 import * as memberEvents from 'auditeur/events/members';
 import * as workspaceEvents from 'auditeur/events/workspace';
 
-export const events = [
-  ...Object.values(authEvents),
-  ...Object.values(memberEvents),
-  ...Object.values(workspaceEvents),
-  ...Object.values(dataEvents),
-  ...Object.values(incidentEvents),
-];
+export const events = {
+  ...authEvents,
+  ...memberEvents,
+  ...workspaceEvents,
+  ...incidentEvents,
+  DataExported,
+  DataImported,
+};
 // @filename: audit.ts
 // ---cut---
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';

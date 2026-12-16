@@ -7,10 +7,12 @@ import type { ClientBase } from 'pg';
 
 export const TENANTS = ['tenant_a', 'tenant_b', 'tenant_c'];
 
-export const ItemChanged = defineEvent('item.changed', {
+const ItemChanged = defineEvent('item.changed', {
   target: 'item',
   affectedUser: 'optional',
 });
+
+const EVENTS = { ItemChanged };
 
 export interface Env {
   url: string;
@@ -30,7 +32,7 @@ export function env(): Env {
 
 export interface App {
   pool: pg.Pool;
-  audit: Auditeur<ClientBase>;
+  audit: Auditeur<ClientBase, typeof EVENTS>;
 }
 
 export function app(settings: Env, sealing: 'deferred' | 'inline'): App {
@@ -43,7 +45,7 @@ export function app(settings: Env, sealing: 'deferred' | 'inline'): App {
     pool,
     audit: auditeur({
       database: pgAdapter(pool, { schema: settings.schema }),
-      events: [ItemChanged],
+      events: EVENTS,
       keys: { kek: settings.kek },
       sealing,
     }),

@@ -36,7 +36,7 @@ async function setup(database: Database) {
 
   const audit = auditeur({
     database: postgresAdapter(db.driver, db.options),
-    events: betterAuthEvents(),
+    events: { ...betterAuthEvents() },
     keys: { kek: generateKek() },
   });
   // better-auth's own Kysely over pg, with real transactions.

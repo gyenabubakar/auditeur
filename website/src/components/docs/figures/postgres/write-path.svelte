@@ -2,7 +2,7 @@
   import Steps from '$components/docs/figures/steps.svelte';
 
   /*
-   * One MemberRoleUpdated.log() on Postgres, step by step (packages/postgres/src/sql/queries/write.sql, keys.sql,
+   * One audit.log.MemberRoleUpdated() on Postgres, step by step (packages/postgres/src/sql/queries/write.sql, keys.sql,
    * seal.sql). No idempotency key is passed, so auditeur_idempotency is not written.
    */
   type Table = 'members' | 'keys' | 'events' | 'refs' | 'subjects' | 'idempotency' | 'pending' | 'seals';

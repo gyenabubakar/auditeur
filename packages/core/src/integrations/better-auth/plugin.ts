@@ -1,6 +1,7 @@
 import type { BetterAuthPlugin } from 'better-auth';
 import { AuditConfigError } from '~/errors.ts';
-import type { AuditWriter } from '~/auditeur-types.ts';
+import { writerOf } from '~/named-methods.ts';
+import type { AuditInstance } from '~/auditeur-types.ts';
 import { activityEndpoint } from './activity.ts';
 import { adminHooks, adminUpdate } from './admin.ts';
 import { apiKeyHooks } from './api-key.ts';
@@ -128,15 +129,19 @@ function checkOrder(plugins: readonly BetterAuthPlugin[]): void {
   }
 }
 
-/** Fails at start, not at the first sign-in, when an event the plugin writes is missing. */
-function checkEvents(audit: AuditWriter<unknown>, plugins: readonly PluginLike[]): void {
-  const missing = betterAuthEvents(plugins)
-    .filter((event) => !audit.has(event))
+/**
+ * Fails at start, not at the first sign-in, when `audit` is not an instance or an event the
+ * plugin writes is missing.
+ */
+function checkEvents(audit: AuditInstance, plugins: readonly PluginLike[]): void {
+  const instance = writerOf(audit);
+  const missing = Object.values(betterAuthEvents(plugins))
+    .filter((event) => !instance.has(event))
     .map((event) => event.action);
 
   if (missing.length > 0) {
     throw new AuditConfigError(
-      `The auditeur plugin writes ${missing.join(', ')}, which the Auditeur instance does not have. Pass betterAuthEvents(plugins), with the same plugins you give better-auth, in auditeur({ events }).`,
+      `The auditeur plugin writes ${missing.join(', ')}, which the Auditeur instance does not have. Spread betterAuthEvents(plugins), with the same plugins you give better-auth, into auditeur({ events }).`,
     );
   }
 }

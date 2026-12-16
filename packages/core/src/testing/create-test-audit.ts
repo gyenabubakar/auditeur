@@ -5,9 +5,10 @@ import { toBase64Url } from '~/encoding.ts';
 import { AuditError } from '~/errors.ts';
 import { memoryAdapter } from '~/memory/adapter.ts';
 import { memoryKeyStore } from '~/memory/key-store.ts';
+import { keepWriter, writerOf } from '~/named-methods.ts';
 import type { KeyStore } from '~/adapter.ts';
 import type { Auditeur, AuditeurOptions } from '~/auditeur-types.ts';
-import type { AuditContext, EventHandle } from '~/events/index.ts';
+import type { AuditContext, EventHandle, EventMap } from '~/events/index.ts';
 import type { MemoryAdapter } from '~/memory/adapter.ts';
 import type { MemoryTx } from '~/memory/tx.ts';
 import type { AuditEntry } from '~/types.ts';
@@ -18,7 +19,10 @@ export const TEST_KEK = toBase64Url(new Uint8Array(32).fill(7));
 /** The fixed database clock of test instances. */
 export const TEST_NOW = new Date('2026-01-01T00:00:00.000Z');
 
-export interface TestAuditOptions extends Omit<AuditeurOptions<MemoryTx>, 'database' | 'keys'> {
+export interface TestAuditOptions<E extends EventMap = EventMap> extends Omit<
+  AuditeurOptions<MemoryTx, E>,
+  'database' | 'keys'
+> {
   /** The database clock. Defaults to `TEST_NOW`. */
   clock?: () => Date;
 }
@@ -38,7 +42,11 @@ export interface DenialMatch extends Omit<EntryMatch, 'denialReason'> {
   reason?: string | RegExp;
 }
 
-export interface TestAudit extends Auditeur<MemoryTx> {
+/**
+ * A test instance. It accepts any `tx`, so it can be passed where code takes the write methods
+ * of an instance of any adapter: `AuditWriter<Tx, typeof events>`.
+ */
+export interface TestAudit<E extends EventMap = EventMap> extends Auditeur<unknown, E> {
   readonly database: MemoryAdapter;
   /** Runs `fn` with a context, as `audit.context.run` does. */
   run<R>(context: AuditContext, fn: () => R): R;
@@ -53,15 +61,19 @@ export interface TestAudit extends Auditeur<MemoryTx> {
 }
 
 /**
- * An instance for tests: a memory database with a fixed clock and a fixed key. It takes over
- * its events, so `Event.log()` in the code under test writes here. Any `tx` the code passes
- * is accepted, and the entry is written at once.
+ * An instance for tests: a memory database with a fixed clock and a fixed key. Any `tx` the code
+ * passes is accepted, and the entry is written at once. Code under test that imports your
+ * instance writes here when the test mocks that module to export this one instead.
  */
-export function createTestAudit(options: TestAuditOptions): TestAudit {
+export function createTestAudit<E extends EventMap>(options: TestAuditOptions<E>): TestAudit<E> {
   const database = memoryAdapter({ clock: options.clock ?? (() => TEST_NOW), acceptAnyTx: true });
   const keyStore: Promise<KeyStore<unknown>> = importKek(TEST_KEK).then(memoryKeyStore);
   const lazyKeys = lazyKeyStore(keyStore);
-  const audit = createInstance({ ...options, database, keys: lazyKeys }, true);
+  // The memory adapter accepts any `tx`, so the instance takes the `tx` of any adapter's code.
+  const audit = createInstance({ ...options, database, keys: lazyKeys }, true) as Auditeur<
+    unknown,
+    E
+  >;
 
   async function entries(): Promise<AuditEntry[]> {
     const store = await keyStore;
@@ -92,7 +104,7 @@ export function createTestAudit(options: TestAuditOptions): TestAudit {
     return found;
   }
 
-  return {
+  const test: TestAudit<E> = {
     ...audit,
     database,
     run: (context, fn) => audit.context.run(context, fn),
@@ -113,6 +125,10 @@ export function createTestAudit(options: TestAuditOptions): TestAudit {
       }
     },
   };
+
+  keepWriter(test, writerOf(audit));
+
+  return test;
 }
 
 /** A key store that waits for the real one, so createTestAudit can stay synchronous. */

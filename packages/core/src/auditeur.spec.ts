@@ -1,16 +1,7 @@
 import * as v from 'valibot';
 import { describe, expect, it, vi } from 'vitest';
 import * as z from 'zod';
-import {
-  ALL_EVENTS,
-  ApiKeyCreated,
-  InvoicePaid,
-  LoginFailed,
-  MemberRoleUpdated,
-  MonitorPaused,
-  NotifierUpdated,
-  SupportNoteAdded,
-} from './_test/events.ts';
+import { ALL_EVENTS, MemberRoleUpdated, MonitorPaused } from './_test/events.ts';
 import { auditeur, createInstance } from './auditeur.ts';
 import { canonicalize } from './canonicalize.ts';
 import { emailIndex, generateKek, importKek } from './crypto.ts';
@@ -25,20 +16,26 @@ import {
 import { defineEvent, pii, secret, sensitive } from './events/index.ts';
 import { memoryAdapter } from './memory/adapter.ts';
 import { memoryKeyStore } from './memory/key-store.ts';
+import { writerOf } from './named-methods.ts';
 import { sha256Hex } from './seal-hash.ts';
 import type { NewEntry } from './adapter.ts';
 import type { AuditeurOptions } from './auditeur-types.ts';
+import type { EventMap } from './events/index.ts';
 import type { MemoryTx } from './memory/tx.ts';
 import type { AuditEntry } from './types.ts';
 
 const TENANT = 'tenant_acme';
 const ZOE = { id: 'usr_zoe', email: 'zoe@example.com', name: 'Zoë' };
 
-async function setup(extra: Partial<AuditeurOptions<MemoryTx>> = {}) {
+async function setup<E extends EventMap = typeof ALL_EVENTS>(
+  extra: Partial<AuditeurOptions<MemoryTx, E>> = {},
+) {
   const kek = generateKek();
   const database = memoryAdapter();
   const keyStore = memoryKeyStore(await importKek(kek));
-  const audit = createInstance({ database, events: ALL_EVENTS, keys: keyStore, ...extra }, true);
+  const events = ALL_EVENTS as unknown as E;
+
+  const audit = createInstance({ database, events, keys: keyStore, ...extra }, true);
   const context = { tenantId: TENANT, actor: { type: 'user' as const, user: ZOE } };
 
   async function stored() {
@@ -51,6 +48,8 @@ async function setup(extra: Partial<AuditeurOptions<MemoryTx>> = {}) {
 
   return { audit, database, keyStore, context, stored, decoded };
 }
+
+type Setup = Awaited<ReturnType<typeof setup<typeof ALL_EVENTS>>>;
 
 function roleChange(tx: MemoryTx) {
   return {
@@ -66,7 +65,7 @@ describe('writing in the app transaction', () => {
   it('commits with the transaction', async () => {
     const t = await setup();
     const entry = await t.audit.context.run(t.context, () =>
-      t.database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx))),
+      t.database.transaction((tx) => t.audit.log.MemberRoleUpdated(roleChange(tx))),
     );
 
     expect(entry).toMatchObject({
@@ -91,7 +90,7 @@ describe('writing in the app transaction', () => {
     await expect(
       t.audit.context.run(t.context, () =>
         t.database.transaction(async (tx) => {
-          await MemberRoleUpdated.log(roleChange(tx));
+          await t.audit.log.MemberRoleUpdated(roleChange(tx));
           throw new Error('the business write failed');
         }),
       ),
@@ -105,7 +104,7 @@ describe('writing in the app transaction', () => {
     const input = { ...roleChange(null as never), tx: undefined };
 
     await expect(
-      t.audit.context.run(t.context, () => MemberRoleUpdated.log(input as never)),
+      t.audit.context.run(t.context, () => t.audit.log.MemberRoleUpdated(input as never)),
     ).rejects.toThrow(/needs tx/);
   });
 
@@ -115,7 +114,7 @@ describe('writing in the app transaction', () => {
     await t.audit.context
       .run(t.context, () =>
         t.database.transaction(async () => {
-          await MemberRoleUpdated.deny({
+          await t.audit.deny.MemberRoleUpdated({
             target: { id: 'mem_1' },
             affectedUser: { id: 'usr_ada' },
             reason: 'scope members:write not granted',
@@ -140,7 +139,7 @@ describe('what is stored', () => {
     const t = await setup();
 
     await t.audit.context.run(t.context, () =>
-      t.database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx))),
+      t.database.transaction((tx) => t.audit.log.MemberRoleUpdated(roleChange(tx))),
     );
 
     const [row] = await t.stored();
@@ -178,7 +177,7 @@ describe('what is stored', () => {
     const context = { ...t.context, origin: { ip: '203.0.113.9', userAgent: 'Firefox' } };
 
     await t.audit.context.run(context, () =>
-      t.database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx))),
+      t.database.transaction((tx) => t.audit.log.MemberRoleUpdated(roleChange(tx))),
     );
 
     const [row] = await t.stored();
@@ -201,11 +200,11 @@ describe('what is stored', () => {
 
     await t.audit.context.run(t.context, () =>
       t.database.transaction(async (tx) => {
-        await MemberRoleUpdated.log({
+        await t.audit.log.MemberRoleUpdated({
           ...roleChange(tx),
           target: { id: 'usr_grace', name: 'Grace Hopper' },
         });
-        await MonitorPaused.log({
+        await t.audit.log.MonitorPaused({
           tx,
           target: { id: 'mon_1', name: 'API uptime' },
           metadata: { reason: 'x' },
@@ -236,7 +235,7 @@ describe('what is stored', () => {
 
     const entry = await t.audit.context.run(t.context, () =>
       t.database.transaction((tx) =>
-        MemberRoleUpdated.log({ ...roleChange(tx), target: { id: 'usr_grace' } }),
+        t.audit.log.MemberRoleUpdated({ ...roleChange(tx), target: { id: 'usr_grace' } }),
       ),
     );
 
@@ -256,7 +255,7 @@ describe('what is stored', () => {
     const t = await setup();
 
     await t.audit.context.run(t.context, () =>
-      t.database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx))),
+      t.database.transaction((tx) => t.audit.log.MemberRoleUpdated(roleChange(tx))),
     );
 
     const [row] = await t.stored();
@@ -279,7 +278,7 @@ describe('what is stored', () => {
 
     await t.audit.context.run(t.context, () =>
       t.database.transaction(async (tx) => {
-        await NotifierUpdated.log({
+        await t.audit.log.NotifierUpdated({
           tx,
           target: { id: 'ntf_1' },
           changes: {
@@ -287,7 +286,7 @@ describe('what is stored', () => {
             after: { url: 'https://hooks.slack.com/T0/B0/new', severityFilter: 'all' },
           },
         });
-        await ApiKeyCreated.log({
+        await t.audit.log.ApiKeyCreated({
           tx,
           target: { id: 'key_1' },
           changes: { before: null, after: { name: 'CI', scopes: ['read'] } },
@@ -319,7 +318,7 @@ describe('what is stored', () => {
 
     await t.audit.context.run(t.context, () =>
       t.database.transaction((tx) =>
-        SupportNoteAdded.log({
+        t.audit.log.SupportNoteAdded({
           tx,
           target: { id: 'mem_1' },
           affectedUser: { id: 'usr_ada' },
@@ -348,7 +347,7 @@ describe('what is stored', () => {
 
     await t.audit.context.run(
       { tenantId: TENANT, actor: { type: 'anonymous' }, origin: { ip: '198.51.100.7' } },
-      () => LoginFailed.log({ metadata: { username: 'mallory' } }),
+      () => t.audit.log.LoginFailed({ metadata: { username: 'mallory' } }),
     );
 
     const [row] = await t.stored();
@@ -366,7 +365,7 @@ describe('what is stored', () => {
       { ...t.context, requestId: 'req_1', origin: { ip: '203.0.113.9' } },
       () =>
         t.database.transaction((tx) =>
-          MemberRoleUpdated.log({ ...roleChange(tx), idempotencyKey: 'k1' }),
+          t.audit.log.MemberRoleUpdated({ ...roleChange(tx), idempotencyKey: 'k1' }),
         ),
     );
 
@@ -401,8 +400,8 @@ describe('context and snapshots', () => {
 
     const entries = await t.audit.context.run(context, () =>
       t.database.transaction(async (tx) => [
-        await MemberRoleUpdated.log(roleChange(tx)),
-        await MemberRoleUpdated.log(roleChange(tx)),
+        await t.audit.log.MemberRoleUpdated(roleChange(tx)),
+        await t.audit.log.MemberRoleUpdated(roleChange(tx)),
       ]),
     );
 
@@ -413,7 +412,7 @@ describe('context and snapshots', () => {
     expect(resolveUser).toHaveBeenCalledTimes(1);
 
     await t.audit.context.run(context, () =>
-      t.database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx))),
+      t.database.transaction((tx) => t.audit.log.MemberRoleUpdated(roleChange(tx))),
     );
 
     expect(resolveUser).toHaveBeenCalledTimes(2);
@@ -425,7 +424,7 @@ describe('context and snapshots', () => {
     const entry = await t.audit.context.run(t.context, () =>
       t.audit.context.run({ requestId: 'req_inner' }, () =>
         t.database.transaction((tx) =>
-          MemberRoleUpdated.log({ ...roleChange(tx), tenantId: 'tenant_other' }),
+          t.audit.log.MemberRoleUpdated({ ...roleChange(tx), tenantId: 'tenant_other' }),
         ),
       ),
     );
@@ -441,9 +440,7 @@ describe('context and snapshots', () => {
     const t = await setup();
     const bound = t.audit.bind(t.context);
 
-    const entry = await t.database.transaction((tx) =>
-      bound.log(MemberRoleUpdated, roleChange(tx)),
-    );
+    const entry = await t.database.transaction((tx) => bound.log.MemberRoleUpdated(roleChange(tx)));
 
     expect(entry.actor).toEqual({ type: 'user', user: ZOE });
   });
@@ -453,7 +450,7 @@ describe('context and snapshots', () => {
 
     await expect(
       t.audit.context.run({ actor: t.context.actor }, () =>
-        t.database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx))),
+        t.database.transaction((tx) => t.audit.log.MemberRoleUpdated(roleChange(tx))),
       ),
     ).rejects.toThrow(AuditTenantError);
   });
@@ -461,7 +458,7 @@ describe('context and snapshots', () => {
   it('uses the default tenant', async () => {
     const t = await setup({ tenant: { default: TENANT } });
     const entry = await t.audit.context.run({ actor: t.context.actor }, () =>
-      t.database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx))),
+      t.database.transaction((tx) => t.audit.log.MemberRoleUpdated(roleChange(tx))),
     );
 
     expect(entry.tenantId).toBe(TENANT);
@@ -479,7 +476,11 @@ describe('context and snapshots', () => {
     for (const actor of actors) {
       const entry = await t.audit.context.run({ tenantId: TENANT, actor }, () =>
         t.database.transaction((tx) =>
-          MonitorPaused.log({ tx, target: { id: 'mon_1' }, metadata: { reason: 'deploy' } }),
+          t.audit.log.MonitorPaused({
+            tx,
+            target: { id: 'mon_1' },
+            metadata: { reason: 'deploy' },
+          }),
         ),
       );
 
@@ -508,14 +509,13 @@ describe('context and snapshots', () => {
 });
 
 describe('validation', () => {
-  async function attempt(
-    input: Record<string, unknown>,
-    event = MemberRoleUpdated,
-  ): Promise<unknown> {
+  async function attempt(input: Record<string, unknown>): Promise<unknown> {
     const t = await setup();
 
     return t.audit.context.run(t.context, () =>
-      t.database.transaction((tx) => event.log({ ...roleChange(tx), ...input } as never)),
+      t.database.transaction((tx) =>
+        t.audit.log.MemberRoleUpdated({ ...roleChange(tx), ...input } as never),
+      ),
     );
   }
 
@@ -589,7 +589,7 @@ describe('validation', () => {
 
     await t.audit.context.run(t.context, () =>
       t.database.transaction((tx) =>
-        MemberRoleUpdated.log({
+        t.audit.log.MemberRoleUpdated({
           ...roleChange(tx),
           changes: { before: row, after: { ...row, role: 'admin' as const } },
         }),
@@ -620,7 +620,7 @@ describe('validation', () => {
 
     const entry = await t.audit.context.run(t.context, () =>
       t.database.transaction((tx) =>
-        MemberRoleUpdated.log({ ...roleChange(tx), changes: diff(row, next) }),
+        t.audit.log.MemberRoleUpdated({ ...roleChange(tx), changes: diff(row, next) }),
       ),
     );
 
@@ -640,10 +640,12 @@ describe('validation', () => {
         'metadata.note': pii(() => '\ud800'),
       },
     });
-    const t = await setup({ events: [Cut] });
+    const t = await setup({ events: { Cut } });
 
     await expect(
-      t.audit.context.run(t.context, () => Cut.log({ metadata: { url: '😂 hook', note: 'n' } })),
+      t.audit.context.run(t.context, () =>
+        t.audit.log.Cut({ metadata: { url: '😂 hook', note: 'n' } }),
+      ),
     ).rejects.toThrow(AuditValidationError);
   });
 
@@ -652,11 +654,11 @@ describe('validation', () => {
       standalone: true,
       changes: z.strictObject({ seats: z.number() }).refine((value) => value.seats > 0),
     });
-    const t = await setup({ events: [Strict] });
+    const t = await setup({ events: { Strict } });
 
     async function setSeats(after: Record<string, unknown>): Promise<unknown> {
       return t.audit.context.run(t.context, () =>
-        Strict.log({ changes: { before: null, after: after as { seats: number } } }),
+        t.audit.log.Strict({ changes: { before: null, after: after as { seats: number } } }),
       );
     }
 
@@ -672,16 +674,16 @@ describe('validation', () => {
       standalone: true,
       changes: v.object({ name: v.string(), slug: v.string() }),
     });
-    const t = await setup({ events: [Renamed] });
+    const t = await setup({ events: { Renamed } });
 
     await expect(
       t.audit.context.run(t.context, () =>
-        Renamed.log({ changes: { before: { name: 'A' }, after: { name: 'B' } } }),
+        t.audit.log.Renamed({ changes: { before: { name: 'A' }, after: { name: 'B' } } }),
       ),
     ).rejects.toThrow(/cannot list the fields/);
     await expect(
       t.audit.context.run(t.context, () =>
-        Renamed.log({
+        t.audit.log.Renamed({
           changes: { before: { name: 'A', slug: 'a' }, after: { name: 'B', slug: 'a' } },
         }),
       ),
@@ -694,9 +696,9 @@ describe('validation', () => {
       metadata: v.object({ token: v.pipe(v.string(), v.regex(/^sk_live_[a-z]{10}$/)) }),
       privacy: { 'metadata.token': secret() },
     });
-    const t = await setup({ events: [Rotated] });
+    const t = await setup({ events: { Rotated } });
     const error = (await t.audit.context
-      .run(t.context, () => Rotated.log({ metadata: { token: 'sk_live_REALSECRET123' } }))
+      .run(t.context, () => t.audit.log.Rotated({ metadata: { token: 'sk_live_REALSECRET123' } }))
       .catch((caught: unknown) => caught)) as AuditValidationError;
 
     expect(error).toBeInstanceOf(AuditValidationError);
@@ -711,7 +713,9 @@ describe('validation', () => {
 
     await expect(
       t.audit.context.run(t.context, () =>
-        t.database.transaction((tx) => NotifierUpdated.log({ tx, target: { id: 'n' }, changes })),
+        t.database.transaction((tx) =>
+          t.audit.log.NotifierUpdated({ tx, target: { id: 'n' }, changes }),
+        ),
       ),
     ).resolves.toMatchObject({ changes: { fields: ['url'] } });
   });
@@ -722,7 +726,11 @@ describe('validation', () => {
     await expect(
       t.audit.context.run(t.context, () =>
         t.database.transaction((tx) =>
-          MonitorPaused.log({ tx, target: { id: 'mon_1' }, metadata: { reason: 1 as never } }),
+          t.audit.log.MonitorPaused({
+            tx,
+            target: { id: 'mon_1' },
+            metadata: { reason: 1 as never },
+          }),
         ),
       ),
     ).rejects.toThrow(/metadata is not valid/);
@@ -731,7 +739,10 @@ describe('validation', () => {
   it('requires occurredAt for external events and keeps it', async () => {
     const t = await setup();
     const entry = await t.audit.context.run(t.context, () =>
-      InvoicePaid.log({ occurredAt: '2026-01-31T09:15:00Z', metadata: { invoiceId: 'in_1' } }),
+      t.audit.log.InvoicePaid({
+        occurredAt: '2026-01-31T09:15:00Z',
+        metadata: { invoiceId: 'in_1' },
+      }),
     );
 
     expect(entry.occurredAt).toBe('2026-01-31T09:15:00.000Z');
@@ -750,7 +761,7 @@ describe('validation', () => {
 
     await expect(
       t.audit.context.run(t.context, () =>
-        InvoicePaid.log({ occurredAt, metadata: { invoiceId: 'in_1' } }),
+        t.audit.log.InvoicePaid({ occurredAt, metadata: { invoiceId: 'in_1' } }),
       ),
     ).rejects.toThrow(/RFC 3339/);
   });
@@ -760,7 +771,7 @@ describe('validation', () => {
 
     await expect(
       t.audit.context.run({ tenantId: TENANT, actor: { type: 'anonymous' } }, () =>
-        MemberRoleUpdated.deny({
+        t.audit.deny.MemberRoleUpdated({
           target: { id: 'm' },
           affectedUser: { id: 'u' },
           reason: 'x\ud800',
@@ -777,7 +788,7 @@ describe('idempotency, linked and batch writes', () => {
     function log() {
       return t.audit.context.run(t.context, () =>
         t.database.transaction((tx) =>
-          MemberRoleUpdated.log({ ...roleChange(tx), idempotencyKey: 'once' }),
+          t.audit.log.MemberRoleUpdated({ ...roleChange(tx), idempotencyKey: 'once' }),
         ),
       );
     }
@@ -792,11 +803,11 @@ describe('idempotency, linked and batch writes', () => {
   it('links effects to their cause in one insert', async () => {
     const t = await setup();
     const entries = await t.audit.context.run(t.context, async () => {
-      const cause = await t.audit.stage(MonitorPaused, {
+      const cause = await t.audit.stage.MonitorPaused({
         target: { id: 'mon_1' },
         metadata: { reason: 'incident' },
       });
-      const effect = await t.audit.stage(MonitorPaused, {
+      const effect = await t.audit.stage.MonitorPaused({
         target: { id: 'mon_2' },
         metadata: { reason: 'incident' },
       });
@@ -815,12 +826,12 @@ describe('idempotency, linked and batch writes', () => {
     for (let attempt = 0; attempt < 2; attempt++) {
       runs.push(
         await t.audit.context.run(t.context, async () => {
-          const cause = await t.audit.stage(MonitorPaused, {
+          const cause = await t.audit.stage.MonitorPaused({
             target: { id: 'mon_1' },
             metadata: { reason: 'incident' },
             idempotencyKey: 'job-1',
           });
-          const effect = await t.audit.stage(MonitorPaused, {
+          const effect = await t.audit.stage.MonitorPaused({
             target: { id: 'mon_2' },
             metadata: { reason: 'incident' },
           });
@@ -842,7 +853,7 @@ describe('idempotency, linked and batch writes', () => {
     const t = await setup();
 
     const entries = await t.audit.context.run(t.context, async () => {
-      const staged = await t.audit.stage(SupportNoteAdded, {
+      const staged = await t.audit.stage.SupportNoteAdded({
         target: { id: 'mem_1' },
         affectedUser: { id: 'usr_ada' },
         metadata: { note: 'hello', contactEmail: 'ada@private.example' },
@@ -870,7 +881,7 @@ describe('idempotency, linked and batch writes', () => {
     const entries = await t.audit.context.run(t.context, async () => {
       const staged = await Promise.all(
         ['mon_1', 'mon_2', 'mon_3'].map((id) =>
-          t.audit.stage(MonitorPaused, { target: { id }, metadata: { reason: 'maintenance' } }),
+          t.audit.stage.MonitorPaused({ target: { id }, metadata: { reason: 'maintenance' } }),
         ),
       );
 
@@ -887,15 +898,15 @@ describe('idempotency, linked and batch writes', () => {
     const limited = { ...database, capabilities: { ...database.capabilities, maxBatch: 1 } };
     const audit = auditeur({
       database: limited,
-      events: [MonitorPaused],
+      events: { MonitorPaused },
       keys: { kek: generateKek() },
     });
 
     await expect(
       audit.context.run({ tenantId: TENANT, actor: { type: 'system', name: 'job' } }, async () => {
         const entries = [
-          await audit.stage(MonitorPaused, { target: { id: 'a' }, metadata: { reason: 'x' } }),
-          await audit.stage(MonitorPaused, { target: { id: 'b' }, metadata: { reason: 'x' } }),
+          await audit.stage.MonitorPaused({ target: { id: 'a' }, metadata: { reason: 'x' } }),
+          await audit.stage.MonitorPaused({ target: { id: 'b' }, metadata: { reason: 'x' } }),
         ];
 
         return database.transaction((tx) => audit.logBatch({ tx, entries }));
@@ -911,7 +922,7 @@ describe('idempotency, linked and batch writes', () => {
         ...database,
         insert: () => Promise.reject(Object.assign(new Error('boom'), failure)),
       },
-      events: [MemberRoleUpdated],
+      events: { MemberRoleUpdated },
       keys: { kek: generateKek() },
     });
     const codes: unknown[] = [];
@@ -919,7 +930,7 @@ describe('idempotency, linked and batch writes', () => {
     for (failure of [{ code: '40001' }, { cause: { code: '40P01' } }]) {
       const error = (await audit.context
         .run({ tenantId: TENANT, actor: { type: 'system', name: 'job' } }, () =>
-          database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx) as never)),
+          database.transaction((tx) => audit.log.MemberRoleUpdated(roleChange(tx) as never)),
         )
         .catch((caught: unknown) => caught)) as AuditAdapterError;
 
@@ -932,26 +943,102 @@ describe('idempotency, linked and batch writes', () => {
 });
 
 describe('registration', () => {
-  it('makes Event.log() throw when two instances registered the event', async () => {
+  it('lets two instances have the same event, each writing to its own database', async () => {
     const Shared = defineEvent('workspace.renamed', { standalone: true });
-    const options = { database: memoryAdapter(), events: [Shared], keys: { kek: generateKek() } };
-    const first = auditeur(options);
+    const firstDatabase = memoryAdapter();
+    const secondDatabase = memoryAdapter();
 
-    auditeur({ ...options, database: memoryAdapter() });
+    const first = auditeur({
+      database: firstDatabase,
+      events: { Shared },
+      keys: { kek: generateKek() },
+    });
+    const second = auditeur({
+      database: secondDatabase,
+      events: { Shared },
+      keys: { kek: generateKek() },
+    });
+    const context = { tenantId: TENANT, actor: { type: 'system' as const, name: 'job' } };
 
-    await expect(
-      first.context.run({ tenantId: TENANT, actor: { type: 'system', name: 'job' } }, () =>
-        Shared.log({}),
-      ),
-    ).rejects.toThrow(/more than one instance/);
+    await first.context.run(context, () => first.log.Shared({}));
+    await second.context.run(context, () => second.log.Shared({}));
+    await second.context.run(context, () => second.log.Shared({}));
+
+    expect(await firstDatabase.scan(TENANT, { limit: 10 })).toHaveLength(1);
+    expect(await secondDatabase.scan(TENANT, { limit: 10 })).toHaveLength(2);
   });
 
-  it('refuses an event that is not registered', async () => {
-    const Unregistered = defineEvent('workspace.deleted', { standalone: true });
-    const audit = auditeur({ database: memoryAdapter(), events: [], keys: { kek: generateKek() } });
+  it('refuses events given as an array', () => {
+    const options = { database: memoryAdapter(), keys: { kek: generateKek() } };
 
-    await expect(Unregistered.log({})).rejects.toThrow(AuditConfigError);
-    await expect(audit.log(Unregistered, {})).rejects.toThrow(AuditConfigError);
+    expect(() => auditeur({ ...options, events: [MonitorPaused] as never })).toThrow(
+      AuditConfigError,
+    );
+    expect(() => auditeur({ ...options, events: [MonitorPaused] as never })).toThrow(
+      /events is an object of events by the name you log them with/,
+    );
+  });
+
+  it('refuses to write an event that is not in the instance', async () => {
+    const Unregistered = defineEvent('workspace.deleted', { standalone: true });
+    const audit = auditeur({ database: memoryAdapter(), events: {}, keys: { kek: generateKek() } });
+
+    await expect(
+      audit.context.run({ tenantId: TENANT, actor: { type: 'system', name: 'job' } }, () =>
+        writerOf(audit).log(Unregistered, {}),
+      ),
+    ).rejects.toThrow(AuditConfigError);
+    expect(audit.has(Unregistered)).toBe(false);
+  });
+
+  it('has a method for each event name, and none for an event that is not in the instance', () => {
+    const audit = auditeur({
+      database: memoryAdapter(),
+      events: { MonitorPaused },
+      keys: { kek: generateKek() },
+    });
+
+    expect(Object.keys(audit.log)).toEqual(['MonitorPaused']);
+    expect(Object.keys(audit.deny)).toEqual(['MonitorPaused']);
+    expect(Object.keys(audit.stage)).toEqual(['MonitorPaused']);
+    expect(Object.keys(audit.read)).toEqual(['MonitorPaused']);
+    expect(Object.keys(audit.bind({ tenantId: TENANT }).log)).toEqual(['MonitorPaused']);
+  });
+
+  it('reads one event with audit.read.Event(), and everything with audit.query()', async () => {
+    const t = await setup();
+
+    await t.audit.context.run(t.context, async () => {
+      await t.database.transaction((tx) => t.audit.log.MemberRoleUpdated(roleChange(tx)));
+      await t.audit.log.LoginFailed({ metadata: { username: 'mallory' } });
+    });
+
+    const one = await t.audit.context.run(t.context, () => t.audit.read.MemberRoleUpdated());
+    const all = await t.audit.context.run(t.context, () => t.audit.query({ limit: 10 }));
+    const overridden = await t.audit.context.run(t.context, () =>
+      t.audit.read.MemberRoleUpdated({ filter: 'action:auth.login_failed' }),
+    );
+
+    expect(one.entries.map((entry) => entry.action)).toEqual(['member.role_updated']);
+    expect(overridden.entries.map((entry) => entry.action)).toEqual(['member.role_updated']);
+    expect(all.entries.map((entry) => entry.action)).toEqual(
+      expect.arrayContaining(['auth.login_failed', 'member.role_updated']),
+    );
+  });
+
+  it('reads as the bound actor with audit.bind(context).read.Event()', async () => {
+    const t = await setup();
+    const bound = t.audit.bind(t.context);
+
+    await t.database.transaction((tx) => bound.log.MemberRoleUpdated(roleChange(tx)));
+
+    const page = await bound.read.MemberRoleUpdated();
+
+    expect(page.entries.map((entry) => entry.action)).toEqual(['member.role_updated']);
+
+    const [viewed] = (await t.decoded()).filter((entry) => entry.action === 'audit_log.viewed');
+
+    expect(viewed!.actor).toEqual({ type: 'user', user: ZOE });
   });
 
   it('checks action names', () => {
@@ -961,10 +1048,10 @@ describe('registration', () => {
 });
 
 describe('sealing and health', () => {
-  async function writeRoleChanges(t: Awaited<ReturnType<typeof setup>>, tenants: string[]) {
+  async function writeRoleChanges(t: Setup, tenants: string[]) {
     for (const tenantId of tenants) {
       await t.audit.context.run({ ...t.context, tenantId }, () =>
-        t.database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx))),
+        t.database.transaction((tx) => t.audit.log.MemberRoleUpdated(roleChange(tx))),
       );
     }
   }
@@ -1030,7 +1117,7 @@ describe('sealing and health', () => {
     };
 
     const audit = createInstance(
-      { database: flaky, events: [MonitorPaused], keys: t.keyStore },
+      { database: flaky, events: { MonitorPaused }, keys: t.keyStore },
       true,
     );
 
@@ -1038,7 +1125,7 @@ describe('sealing and health', () => {
 
     await audit.context.run(t.context, () =>
       t.database.transaction((tx) =>
-        MonitorPaused.log({ tx, target: { id: 'mon_1' }, metadata: { reason: 'deploy' } }),
+        audit.log.MonitorPaused({ tx, target: { id: 'mon_1' }, metadata: { reason: 'deploy' } }),
       ),
     );
     await vi.waitFor(async () => expect((await t.audit.health()).pending).toBe(0));
@@ -1058,7 +1145,7 @@ describe('sealing and health', () => {
       },
     };
 
-    const audit = createInstance({ database: broken, events: [], keys: t.keyStore }, true);
+    const audit = createInstance({ database: broken, events: {}, keys: t.keyStore }, true);
 
     // tenant_a waits longest, so it comes first in every run.
     await writeRoleChanges(t, ['tenant_a', 'tenant_b']);
@@ -1090,13 +1177,13 @@ describe('sealing and health', () => {
 
     expect(() =>
       createInstance(
-        { database: deferredOnly, events: [], keys: t.keyStore, sealing: 'inline' },
+        { database: deferredOnly, events: {}, keys: t.keyStore, sealing: 'inline' },
         true,
       ),
     ).toThrow(AuditConfigError);
     expect(() =>
       createInstance(
-        { database: t.database, events: [], keys: t.keyStore, sealing: 'later' as never },
+        { database: t.database, events: {}, keys: t.keyStore, sealing: 'later' as never },
         true,
       ),
     ).toThrow(AuditConfigError);
@@ -1119,7 +1206,7 @@ describe('rotating the KEK', () => {
       return createInstance(
         {
           database,
-          events: [Noted],
+          events: { Noted },
           keys,
           authorize: () => ({ allow: true, sensitive: 'decrypt' }),
         },
@@ -1137,7 +1224,7 @@ describe('rotating the KEK', () => {
     const before = make({ kek: old, kekId: 'k1' });
 
     await database.transaction((tx) =>
-      before.context.run(tenant, () => Noted.log({ tx, metadata: { note: 'hi' } })),
+      before.context.run(tenant, () => before.log.Noted({ tx, metadata: { note: 'hi' } })),
     );
 
     const rotating = make({ kek: fresh, kekId: 'k2', readWith: [{ kek: old, kekId: 'k1' }] });
@@ -1154,7 +1241,7 @@ describe('rotating the KEK', () => {
 
     expect(page.entries[0]!.metadata).toEqual({ note: 'hi' });
     await database.transaction((tx) =>
-      after.context.run(tenant, () => Noted.log({ tx, metadata: { note: 'again' } })),
+      after.context.run(tenant, () => after.log.Noted({ tx, metadata: { note: 'again' } })),
     );
     // Without the new KEK, the old instance cannot read keys any more.
     await expect(
@@ -1176,7 +1263,7 @@ describe('the subject directory', () => {
     };
 
     await t.audit.context.run(t.context, () =>
-      t.database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx))),
+      t.database.transaction((tx) => t.audit.log.MemberRoleUpdated(roleChange(tx))),
     );
 
     const directory = rows[0]![0]!.directory;
@@ -1203,7 +1290,7 @@ describe('the subject directory', () => {
     };
 
     await t.audit.context.run({ tenantId: TENANT, actor: { type: 'system', name: 'job' } }, () =>
-      LoginFailed.deny({ reason: 'bad password', metadata: { username: 'zoe' } }),
+      t.audit.deny.LoginFailed({ reason: 'bad password', metadata: { username: 'zoe' } }),
     );
 
     expect(rows[0]![0]!.directory).toEqual([]);
@@ -1217,11 +1304,9 @@ describe('deadlocks in the memory adapter', () => {
     idempotencyKey?: string;
   }
 
-  type Setup = Awaited<ReturnType<typeof setup>>;
-
   function log(t: Setup, tx: MemoryTx, step: Step) {
     return t.audit.context.run({ ...t.context, tenantId: step.tenantId ?? TENANT }, () =>
-      MemberRoleUpdated.log({
+      t.audit.log.MemberRoleUpdated({
         ...roleChange(tx),
         affectedUser: { id: step.user ?? 'usr_ada', email: 'ada@example.com', name: 'Ada' },
         ...(step.idempotencyKey === undefined ? {} : { idempotencyKey: step.idempotencyKey }),

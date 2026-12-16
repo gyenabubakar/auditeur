@@ -105,28 +105,28 @@ describe('fromPolarEvent', () => {
   });
 
   it('is accepted by log(), and an event Polar sends twice is written once', async () => {
-    createInstance(
+    const audit = createInstance(
       {
         database: memoryAdapter(),
-        events: [OrderPaid, SubscriptionCanceled],
+        events: { OrderPaid, SubscriptionCanceled },
         keys: { kek: TEST_KEK },
       },
       true,
     );
 
-    const paid = await OrderPaid.log({
+    const paid = await audit.log.OrderPaid({
       tenantId: TENANT,
       ...fromPolarEvent(ORDER_PAID, { id: WEBHOOK_ID }),
     });
-    const again = await OrderPaid.log({
+    const again = await audit.log.OrderPaid({
       tenantId: TENANT,
       ...fromPolarEvent(ORDER_PAID, { id: WEBHOOK_ID }),
     });
-    const canceled = await SubscriptionCanceled.log({
+    const canceled = await audit.log.SubscriptionCanceled({
       tenantId: TENANT,
       ...fromPolarEvent(SUBSCRIPTION_CANCELED),
     });
-    const canceledAgain = await SubscriptionCanceled.log({
+    const canceledAgain = await audit.log.SubscriptionCanceled({
       tenantId: TENANT,
       ...fromPolarEvent(SUBSCRIPTION_CANCELED),
     });

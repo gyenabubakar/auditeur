@@ -40,12 +40,12 @@ async function fixture<Tx>(
   const keys = await keyStore();
   const audit = createInstance({ database: h.adapter, events: FIXTURE_EVENTS, keys }, true);
 
-  await writeFixture(audit as never);
+  await writeFixture(audit);
 
   const deps: ReadDeps = {
     db: h.adapter as ReadDeps['db'],
     keyStore: async () => keys,
-    events: new Map(FIXTURE_EVENTS.map((event) => [event.action, event])),
+    events: new Map(Object.values(FIXTURE_EVENTS).map((event) => [event.action, event])),
     authorize: undefined,
     defaultTenant: undefined,
   };
@@ -112,7 +112,7 @@ export function describeQueries<Tx>(
       }
 
       expect((await h.adapter.actionsSince(before)).sort()).toEqual(
-        [...new Set(FIXTURE_EVENTS.map((event) => event.action))].sort(),
+        [...new Set(Object.values(FIXTURE_EVENTS).map((event) => event.action))].sort(),
       );
       expect(await h.adapter.actionsSince('2999-01-01T00:00:00.000Z')).toEqual([]);
 
@@ -152,7 +152,7 @@ export function describeQueries<Tx>(
     withHarness(async (h) => {
       const keys = await keyStoreOf(h.adapter);
       const audit = createInstance(
-        { database: h.adapter, events: [AgentToolCalled, AgentNote], keys },
+        { database: h.adapter, events: { AgentToolCalled, AgentNote }, keys },
         true,
       );
       const agent = {
@@ -168,9 +168,9 @@ export function describeQueries<Tx>(
         { tenantId: FIXTURE_TENANT, actor: { type: 'user', user: agent.onBehalfOf }, agent },
         async () => {
           for (const tool of ['first', 'second']) {
-            await auditToolCall({ tool }, async () => {
+            await auditToolCall(audit, { tool }, async () => {
               calls.push(currentToolCall()!.id);
-              await AgentNote.log({});
+              await audit.log.AgentNote({});
             });
           }
         },
@@ -180,7 +180,7 @@ export function describeQueries<Tx>(
           tenantId: FIXTURE_TENANT,
           actor: { type: 'user', user: { id: 'usr_bob', email: null, name: 'Bob' } },
         },
-        () => AgentNote.log({}),
+        () => audit.log.AgentNote({}),
       );
 
       const expected: [string, number][] = [

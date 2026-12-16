@@ -171,7 +171,7 @@ export function checkIntegrityOptions(policy: CheckpointPolicy, anchors: readonl
 
 /**
  * The app's events, without one that is extended in the same list, so an app can pass
- * `[...betterAuthEvents(plugins), MyRoleUpdated]`.
+ * `{ ...betterAuthEvents(plugins), MyRoleUpdated }`.
  */
 export function ownEvents<E extends EventHandle>(list: readonly E[]): E[] {
   const extended = new Set(list.map(baseOf).filter((base, index) => base !== list[index]));

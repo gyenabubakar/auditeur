@@ -12,7 +12,7 @@ export const MemberRoleUpdated = defineEvent('member.role_updated', {
   tier: 'critical',
 });
 
-export const NotifierUpdated = defineEvent('notifier.updated', {
+const NotifierUpdated = defineEvent('notifier.updated', {
   target: 'notifier',
   changes: z.object({ url: z.string().url(), severityFilter: z.string() }),
   privacy: { 'changes.url': secret({ mask: 'fingerprint' }) },
@@ -56,7 +56,7 @@ export const InvoicePaid = defineEvent('billing.invoice_paid', {
   metadata: z.object({ invoiceId: z.string() }),
 });
 
-export const ALL_EVENTS = [
+export const ALL_EVENTS = {
   MemberRoleUpdated,
   NotifierUpdated,
   SupportNoteAdded,
@@ -64,4 +64,4 @@ export const ALL_EVENTS = [
   MonitorPaused,
   LoginFailed,
   InvoicePaid,
-];
+};

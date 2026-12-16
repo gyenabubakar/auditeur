@@ -17,6 +17,7 @@ import { AuditConfigError, AuditPermissionError, AuditValidationError } from '~/
 import { defineEvent } from '~/events/index.ts';
 import { LIFECYCLE_EVENTS } from '~/lifecycle/events.ts';
 import { memoryAdapter } from '~/memory/adapter.ts';
+import { writerOf } from '~/named-methods.ts';
 import { gdpr } from '~/packs/gdpr.ts';
 import { hipaa } from '~/packs/hipaa.ts';
 import { iso27001 } from '~/packs/iso27001.ts';
@@ -47,35 +48,43 @@ const ALERTS = defaultAlerts({ destination: { type: 'x', send: async () => undef
 const CONTEXT = { tenantId: FIXTURE_TENANT, actor: { type: 'system' as const, name: 'auditor' } };
 
 /** An event for every action the packs name that the fixture does not define. */
-function eventsFor(packs: readonly CompliancePack[]): EventHandle[] {
-  const defined = new Set<string>(FIXTURE_EVENTS.map((event) => event.action));
+function eventsFor(packs: readonly CompliancePack[]): Record<string, EventHandle> {
+  const defined = new Set<string>(Object.values(FIXTURE_EVENTS).map((event) => event.action));
   const actions = new Set(
     packs.flatMap((pack) => pack.controls.flatMap((control) => control.events)),
   );
 
-  return [...actions]
+  const missing = [...actions]
     .filter((action) => !defined.has(action) && !action.startsWith('audit_log.'))
-    .filter((action) => action !== 'data.erased' && action !== 'data.redacted')
-    .map((action) => defineEvent(action, { standalone: true }) as unknown as EventHandle);
+    .filter((action) => action !== 'data.erased' && action !== 'data.redacted');
+
+  return Object.fromEntries(
+    missing.map((action) => [
+      action,
+      defineEvent(action, { standalone: true }) as unknown as EventHandle,
+    ]),
+  );
 }
 
 const STUBS = eventsFor(PACKS);
 
-function instance(extra: Partial<AuditeurOptions<unknown>> = {}) {
+type Extra = Partial<Omit<AuditeurOptions<unknown>, 'events'>>;
+
+function instance(extra: Extra = {}) {
   return createInstance(
     {
       database: memoryAdapter(),
-      events: [...FIXTURE_EVENTS, ...STUBS],
+      events: { ...FIXTURE_EVENTS, ...STUBS },
       keys: { kek: TEST_KEK },
       alerts: ALERTS,
       packs: PACKS,
       ...extra,
-    } as AuditeurOptions<unknown>,
+    },
     true,
   );
 }
 
-async function withFixture(extra: Partial<AuditeurOptions<unknown>> = {}) {
+async function withFixture(extra: Extra = {}) {
   const audit = instance(extra);
 
   await writeFixture(audit);
@@ -306,7 +315,7 @@ describe('pack checks at startup', () => {
         },
       ],
     });
-    function make(events: EventHandle[]) {
+    function make(events: Record<string, EventHandle>) {
       return () =>
         createInstance(
           { database: memoryAdapter(), events, keys: { kek: TEST_KEK }, packs: [pack] },
@@ -314,24 +323,28 @@ describe('pack checks at startup', () => {
         );
     }
 
-    expect(make([Other as unknown as EventHandle])).toThrow(/P\.1.*has no registered event/s);
-    expect(make([agents.AgentConnected as unknown as EventHandle])).not.toThrow();
+    expect(make({ Other: Other as unknown as EventHandle })).toThrow(
+      /P\.1.*has no registered event/s,
+    );
+    expect(make({ AgentConnected: agents.AgentConnected as unknown as EventHandle })).not.toThrow();
   });
 
   it('starts with every built-in pack when the whole catalog is registered', () => {
-    const events = [
-      agents,
-      apiKeys,
-      auth,
-      data,
-      impersonation,
-      incident,
-      members,
-      roles,
-      teams,
-      users,
-      workspace,
-    ].flatMap((module) => Object.values(module) as unknown as EventHandle[]);
+    const events = Object.fromEntries(
+      [
+        agents,
+        apiKeys,
+        auth,
+        data,
+        impersonation,
+        incident,
+        members,
+        roles,
+        teams,
+        users,
+        workspace,
+      ].flatMap((module) => Object.entries(module) as unknown as [string, EventHandle][]),
+    );
 
     expect(() =>
       createInstance(
@@ -349,12 +362,14 @@ describe('pack checks at startup', () => {
 
   it('starts with every built-in pack when only the events they require are registered', () => {
     const required = new Set(PACKS.flatMap((pack) => pack.controls.flatMap((c) => c.events)));
-    const events = CATALOG_MODULES.flatMap(
-      (module) => Object.values(module) as unknown as EventHandle[],
-    ).filter((event) => required.has(event.action));
+    const events = Object.fromEntries(
+      CATALOG_MODULES.flatMap(
+        (module) => Object.entries(module) as unknown as [string, EventHandle][],
+      ).filter(([, event]) => required.has(event.action)),
+    );
 
-    expect(events.some((event) => event.action.startsWith('agent.'))).toBe(false);
-    expect(events.length).toBeGreaterThan(0);
+    expect(Object.values(events).some((event) => event.action.startsWith('agent.'))).toBe(false);
+    expect(Object.keys(events).length).toBeGreaterThan(0);
     expect(() =>
       createInstance(
         {
@@ -394,7 +409,7 @@ describe('pack checks at startup', () => {
       return createInstance(
         {
           database: memoryAdapter(),
-          events: [...FIXTURE_EVENTS],
+          events: FIXTURE_EVENTS,
           keys: { kek: TEST_KEK },
           packs: [pack(optional)],
         },
@@ -445,7 +460,7 @@ describe('pack checks at startup', () => {
 
     function make() {
       return createInstance(
-        { database: memoryAdapter(), events: [], keys: { kek: TEST_KEK }, packs: [bad, bad] },
+        { database: memoryAdapter(), events: {}, keys: { kek: TEST_KEK }, packs: [bad, bad] },
         true,
       );
     }
@@ -495,7 +510,7 @@ describe('coverage', () => {
     return createInstance(
       {
         database: memoryAdapter(),
-        events: [Pinged, Noted],
+        events: { Pinged, Noted },
         keys: { kek: TEST_KEK },
         packs: [pack],
       },
@@ -515,7 +530,7 @@ describe('coverage', () => {
         'probe.pinged is defined but has no entries in 90 days (probe P.1 expects it). Is a call site missing? If it is rare, list it in rare.',
     });
 
-    await audit.context.run(CONTEXT, () => Pinged.log({}));
+    await audit.context.run(CONTEXT, () => audit.log.Pinged({}));
 
     const after = await audit.coverage();
 
@@ -535,12 +550,12 @@ describe('coverage', () => {
       metadata: ANY_METADATA,
     });
     const audit = createInstance(
-      { database: memoryAdapter(), events: [Contacted], keys: { kek: TEST_KEK } },
+      { database: memoryAdapter(), events: { Contacted }, keys: { kek: TEST_KEK } },
       true,
     );
 
     await audit.context.run(CONTEXT, () =>
-      Contacted.log({ metadata: { contact: 'ada@example.com' } } as never),
+      audit.log.Contacted({ metadata: { contact: 'ada@example.com' } } as never),
     );
 
     const report = await audit.coverage({ tenantId: FIXTURE_TENANT });
@@ -555,8 +570,8 @@ describe('coverage', () => {
   it('passes every built-in pack on a setup that writes all their events', async () => {
     const audit = await withFixture();
 
-    for (const event of STUBS) {
-      await audit.context.run(CONTEXT, () => audit.log(event as never, {} as never));
+    for (const event of Object.values(STUBS)) {
+      await audit.context.run(CONTEXT, () => writerOf(audit).log(event as never, {} as never));
     }
 
     const report = await audit.coverage();
@@ -582,14 +597,14 @@ describe('coverage', () => {
     const audit = createInstance(
       {
         database: memoryAdapter(),
-        events: [Noted, Optional],
+        events: { Noted, Optional },
         keys: { kek: TEST_KEK },
         packs: [optionalPack],
       },
       true,
     );
 
-    await audit.context.run(CONTEXT, () => Noted.log({}));
+    await audit.context.run(CONTEXT, () => audit.log.Noted({}));
 
     const report = await audit.coverage();
 

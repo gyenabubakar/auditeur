@@ -25,7 +25,7 @@ export const database = pgAdapter(pool);
 
 export const audit = auditeur({
   database,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   dev:
     process.env.APP_ENV === 'production'
@@ -54,7 +54,7 @@ auditeur: a transaction changed members and reached its commit with no audit ent
 
 ### What counts as an entry
 
-An entry counts when it is written in the same transaction: `Event.log({ tx, ... })`, the outbox write with
+An entry counts when it is written in the same transaction: `audit.log.Event({ tx, ... })`, the outbox write with
 [split storage](/docs/delivery/split-storage/), or a coalesced entry that was held back. Savepoints are followed:
 
 - A transaction that rolls back is not reported. Neither is a savepoint that rolls back.
@@ -91,7 +91,7 @@ export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 export const database = pgAdapter(pool);
 export const audit = auditeur({
   database,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   dev: { auditedTables: ['members', 'api_keys'] },
 });

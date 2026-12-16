@@ -130,7 +130,7 @@ describe('verify() and the checkpoint policy', () => {
     const sealer = createInstance(
       {
         database,
-        events: [MemberRoleUpdated],
+        events: { MemberRoleUpdated },
         keys: { kek: TEST_KEK },
         signing: { current: { keyId: 'k', privateKey: PRIVATE_KEY } },
         checkpoints: slow,
@@ -141,7 +141,7 @@ describe('verify() and the checkpoint policy', () => {
     const verifier = createInstance(
       {
         database,
-        events: [MemberRoleUpdated],
+        events: { MemberRoleUpdated },
         keys: { kek: TEST_KEK },
         signing: { publicKeys: { k: publicKey } },
         ...verifierOptions,
@@ -151,7 +151,7 @@ describe('verify() and the checkpoint policy', () => {
 
     await sealer.context.run({ tenantId: 't', actor: { type: 'system', name: 'x' } }, () =>
       database.transaction((tx) =>
-        MemberRoleUpdated.log({
+        sealer.log.MemberRoleUpdated({
           tx,
           target: { id: 'm', name: 'A' },
           affectedUser: { id: 'u', email: 'a@e.com', name: 'A' },

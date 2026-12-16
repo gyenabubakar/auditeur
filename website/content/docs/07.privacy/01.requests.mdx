@@ -18,7 +18,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [],
+  events: {},
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 ```
@@ -32,7 +32,7 @@ import { pgAdapter } from '@auditeur/postgres/pg';
 import { auditeur } from 'auditeur';
 import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-const audit = auditeur({ database: pgAdapter(pool), events: [], keys: { kek: process.env.AUDITEUR_KEK! } });
+const audit = auditeur({ database: pgAdapter(pool), events: {}, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
 const request = { tenantId: 'tenant_acme', subjectId: 'usr_sam', requestRef: 'DSR-889' };
 
@@ -102,7 +102,7 @@ import { pgAdapter } from '@auditeur/postgres/pg';
 import { auditeur } from 'auditeur';
 import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-const audit = auditeur({ database: pgAdapter(pool), events: [], keys: { kek: process.env.AUDITEUR_KEK! } });
+const audit = auditeur({ database: pgAdapter(pool), events: {}, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
 // The signed-in support person, from your session.
 declare const staff: { id: string; email: string; name: string };
@@ -132,7 +132,7 @@ import { pgAdapter } from '@auditeur/postgres/pg';
 import { auditeur } from 'auditeur';
 import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-const audit = auditeur({ database: pgAdapter(pool), events: [], keys: { kek: process.env.AUDITEUR_KEK! } });
+const audit = auditeur({ database: pgAdapter(pool), events: {}, keys: { kek: process.env.AUDITEUR_KEK! } });
 const receipt = await audit.erase({ tenantId: 'tenant_acme', subjectId: 'usr_sam', requestRef: 'DSR-889' });
 // ---cut---
 const certificate = await audit.erasureCertificate({
@@ -196,7 +196,7 @@ import { pgAdapter } from '@auditeur/postgres/pg';
 import { auditeur } from 'auditeur';
 import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-const audit = auditeur({ database: pgAdapter(pool), events: [], keys: { kek: process.env.AUDITEUR_KEK! } });
+const audit = auditeur({ database: pgAdapter(pool), events: {}, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
 const redacted = await audit.redact({
   tenantId: 'tenant_acme',
@@ -226,7 +226,7 @@ import { pgAdapter } from '@auditeur/postgres/pg';
 import { auditeur } from 'auditeur';
 import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-const audit = auditeur({ database: pgAdapter(pool), events: [], keys: { kek: process.env.AUDITEUR_KEK! } });
+const audit = auditeur({ database: pgAdapter(pool), events: {}, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
 import { createWriteStream } from 'node:fs';
 

@@ -1,9 +1,11 @@
 import * as api from 'better-auth/api';
 import { createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import type { GenericEndpointContext, HookEndpointContext } from 'better-auth';
-import type { Auditeur } from '~/auditeur-types.ts';
-import type { ActorInput, OriginInput, TargetRef, UserRef } from '~/events/inputs.ts';
+import { writerOf } from '~/named-methods.ts';
+import type { AuditWriter } from '~/auditeur-types.ts';
+import type { ActorInput, AuditContext, OriginInput, TargetRef, UserRef } from '~/events/inputs.ts';
 import type { EventHandle } from '~/events/types.ts';
+import type { QueryOptions, QueryPage } from '~/query/read.ts';
 
 /** better-auth's request, in an endpoint hook or a database hook. */
 export type Ctx = GenericEndpointContext;
@@ -18,8 +20,13 @@ export interface TenantRequest {
 }
 
 export interface AuditeurPluginOptions<Tx> {
-  /** Your Auditeur instance. Its `events` must include `betterAuthEvents(plugins)`. */
-  audit: Auditeur<Tx>;
+  /**
+   * Your Auditeur instance. Its `events` must include `betterAuthEvents(plugins)`, and its
+   * adapter's transaction is the one `transaction` opens.
+   */
+  audit: AuditWriter<Tx> & {
+    bind(context: AuditContext): { query(options?: QueryOptions): Promise<QueryPage> };
+  };
   /**
    * The tenant of each entry: one id for a single-tenant app, or a function of the request.
    * With the organization plugin, return `organizationId` when it is set.
@@ -79,12 +86,12 @@ export function writer<Tx>(options: AuditeurPluginOptions<Tx>): Write {
       changes: entry.changes,
     });
 
+    const audit = writerOf(options.audit);
+
     if (event.options.standalone) {
-      await options.audit.log(event as never, input as never);
+      await audit.log(event as never, input as never);
     } else {
-      await options.transaction((tx) =>
-        options.audit.log(event as never, { ...input, tx } as never),
-      );
+      await options.transaction((tx) => audit.log(event as never, { ...input, tx } as never));
     }
   };
 }

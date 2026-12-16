@@ -24,7 +24,7 @@ export async function rewrittenHistory(
     const audit = createInstance(
       {
         database,
-        events: [MemberRoleUpdated],
+        events: { MemberRoleUpdated },
         keys: { kek: TEST_KEK },
         signing,
         checkpoints: { every: 2 },
@@ -39,7 +39,7 @@ export async function rewrittenHistory(
         async () => {
           for (let index = 0; index < 2; index++) {
             await database.transaction((tx) =>
-              MemberRoleUpdated.log({
+              audit.log.MemberRoleUpdated({
                 tx,
                 target: { id: 'mem_1', name: 'Ada' },
                 affectedUser: { id: 'usr_ada', email: 'ada@example.com', name: 'Ada' },

@@ -29,13 +29,14 @@ subpath, its SDK is an optional peer dependency, and an app that does not import
 
 ## Setup
 
-Register the agent events from the [catalog](/docs/getting-started/catalog/#agents), and your own events as usual. The
-examples in this section use one event of their own, `document.updated`, which a tool's code writes.
+Add the agent events from the [catalog](/docs/getting-started/catalog/#agents) to `events`, with your own events. The
+module has only events, so you can spread all of it. The examples in this section use one event of their own,
+`document.updated`, which a tool's code writes.
 
 ```ts twoslash title="audit.ts"
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur, defineEvent } from 'auditeur';
-import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 import * as z from 'zod';
 
@@ -49,7 +50,7 @@ export const DocumentUpdated = defineEvent('document.updated', {
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  events: { ...agents, DocumentUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 ```
@@ -66,7 +67,7 @@ function that writes the entry logs Lin as the actor, as it does for a web reque
 // @filename: audit.ts
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur, defineEvent } from 'auditeur';
-import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 import * as z from 'zod';
 
@@ -80,12 +81,12 @@ export const DocumentUpdated = defineEvent('document.updated', {
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  events: { ...agents, DocumentUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: context.ts
 // ---cut---
-import { audit, DocumentUpdated } from './audit';
+import { audit } from './audit';
 
 const lin = { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' };
 
@@ -96,7 +97,7 @@ await audit.context.run(
     agent: { id: 'conn_8f2c91', name: 'Claude', verified: true, onBehalfOf: lin },
   },
   () =>
-    DocumentUpdated.log({
+    audit.log.DocumentUpdated({
       target: { id: 'doc_1', name: 'Roadmap' },
       changes: { before: null, after: { title: 'Roadmap 2027' } },
     }),
@@ -200,14 +201,14 @@ The filters `call:` and `agent:` read it back. See [Querying](/docs/reading/quer
 // @filename: audit.ts
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur } from 'auditeur';
-import { AgentToolCalled } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 
 const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled],
+  events: { ...agents },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: by-call.ts
@@ -231,13 +232,13 @@ Inside your own code, `currentToolCall()` gives `{ id, tool }` of the call in pr
 A person may have to approve a call before it runs. No SDK records who approved or when, so the app passes both. How
 each tool waits, and how you log the decision:
 
-| Tool          | How a call waits                                                   | How you log the decision                                                                                                            |
-| ------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| AI SDK        | `toolApproval: 'user-approval'`, then a second `generateText()`    | `auditApprovals()`: [Vercel AI SDK](/docs/ai-agents/vercel-ai-sdk/#approvals)                                                       |
-| OpenAI Agents | `needsApproval`, then `result.interruptions` and `state.approve()` | approved: the `approval` option. Denied: `agentDenied({ approval })`: [OpenAI Agents SDK](/docs/ai-agents/openai-agents/#approvals) |
-| Mastra        | `requireApproval`, then `approveToolCallGenerate()`                | `auditToolCall({ approval })`: [Mastra](/docs/ai-agents/mastra/#approvals)                                                          |
-| LangGraph     | `interrupt()`, then `Command({ resume })`                          | `auditToolCall({ approval })`: [LangGraph](/docs/ai-agents/langgraph/#approvals)                                                    |
-| MCP           | Elicitation: `input_required`, then a second `tools/call`          | logged as `input_required`; the second call is its own entry                                                                        |
+| Tool          | How a call waits                                                   | How you log the decision                                                                                                                   |
+| ------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| AI SDK        | `toolApproval: 'user-approval'`, then a second `generateText()`    | `auditApprovals()`: [Vercel AI SDK](/docs/ai-agents/vercel-ai-sdk/#approvals)                                                              |
+| OpenAI Agents | `needsApproval`, then `result.interruptions` and `state.approve()` | approved: the `approval` option. Denied: `agentDenied(audit, { approval })`: [OpenAI Agents SDK](/docs/ai-agents/openai-agents/#approvals) |
+| Mastra        | `requireApproval`, then `approveToolCallGenerate()`                | `auditToolCall(audit, { approval }, run)`: [Mastra](/docs/ai-agents/mastra/#approvals)                                                     |
+| LangGraph     | `interrupt()`, then `Command({ resume })`                          | `auditToolCall(audit, { approval }, run)`: [LangGraph](/docs/ai-agents/langgraph/#approvals)                                               |
+| MCP           | Elicitation: `input_required`, then a second `tools/call`          | logged as `input_required`; the second call is its own entry                                                                               |
 
 An `approval` is `{ decision, by, at, via, approvalId?, reason? }`. `decision` is `approved` or `denied`. `by` is the
 approver, or `null` for an automatic decision. `via` is `app`, `policy` or `mcp_elicitation`. Only the approver's ID
@@ -259,7 +260,7 @@ SDK cannot tell a refusal from a failure, so the app says. There are three ways:
   audited call.
 - **`denied`**, an option of `auditMcpServer()`. It gets the tool, the error or the result, and returns a reason or
   `null`. See [Audit log for an MCP server](/docs/ai-agents/mcp-server/#options).
-- **`agentDenied({ reason, request })`**, for a refusal before any tool runs, such as a plan gate or a missing scope.
+- **`agentDenied(audit, { reason, request })`**, for a refusal before any tool runs, such as a plan gate or a missing scope.
   With `request`, the tool and the argument names are read from a clone of the JSON-RPC body, so the request can still
   be used. Without a tool, the entry has none. It also takes an `approval`, for a call that a person denied while
   it waited.

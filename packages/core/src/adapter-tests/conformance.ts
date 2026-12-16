@@ -498,14 +498,14 @@ export function describeAdapterConformance<Tx>(name: string, factory: HarnessFac
     it('commits a denial even when the surrounding transaction rolls back', () =>
       withHarness(async (h) => {
         const keys = await keyStoreOf(h.adapter);
-        const audit = createInstance({ database: h.adapter, events: [Probe], keys }, true);
+        const audit = createInstance({ database: h.adapter, events: { Probe }, keys }, true);
         const context = {
           tenantId: 'tenant_denials',
           actor: { type: 'system' as const, name: 'conformance' },
         };
 
         await rolledBack(h, () =>
-          audit.context.run(context, () => Probe.deny({ reason: 'not allowed' })),
+          audit.context.run(context, () => audit.deny.Probe({ reason: 'not allowed' })),
         );
 
         const stored = await h.adapter.scan('tenant_denials', { limit: 10 });

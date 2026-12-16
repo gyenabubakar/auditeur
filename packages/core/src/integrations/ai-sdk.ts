@@ -1,5 +1,6 @@
 import { isPlainObject } from '~/data.ts';
 import { AuditConfigError } from '~/errors.ts';
+import type { AuditInstance } from '~/auditeur-types.ts';
 import type { UserRef } from '~/events/inputs.ts';
 import {
   keptNames,
@@ -39,13 +40,14 @@ interface ToolFields {
  * without `execute` are left as they are.
  *
  * ```ts
- * generateText({ model, tools: auditTools(tools), ... })
+ * generateText({ model, tools: auditTools(audit, tools), ... })
  * ```
  *
  * A tool the AI SDK never runs, because it was denied or waits for approval, is logged by
  * `auditApprovals()`.
  */
 export function auditTools<T extends Record<string, ToolLike>>(
+  audit: AuditInstance,
   tools: T,
   options: AuditToolsOptions = {},
 ): T {
@@ -79,7 +81,7 @@ export function auditTools<T extends Record<string, ToolLike>>(
             readOnly: readOnlyOf(options.readOnly, name, tool),
           },
           () => (execute as (...args: unknown[]) => unknown)(input, callOptions),
-          options.reads === undefined ? {} : { reads: options.reads },
+          { audit, ...(options.reads === undefined ? {} : { reads: options.reads }) },
         );
       }) as never,
     };
@@ -190,6 +192,7 @@ function collect(
  * runs the approved tool there.
  */
 export async function auditApprovals(
+  audit: AuditInstance,
   source: unknown,
   options: AuditApprovalsOptions,
 ): Promise<void> {
@@ -220,6 +223,7 @@ export async function auditApprovals(
     const approved = response.approved === true;
 
     await recordApproval(
+      audit,
       {
         ...callOf(approvalId, response),
         approval: {
@@ -238,6 +242,10 @@ export async function auditApprovals(
   for (const [approvalId, request] of found.requests) {
     if (request.isAutomatic === true || found.responses.has(approvalId)) continue;
 
-    await recordAwaitingApproval(callOf(approvalId, request), `approval:${approvalId}:requested`);
+    await recordAwaitingApproval(
+      audit,
+      callOf(approvalId, request),
+      `approval:${approvalId}:requested`,
+    );
   }
 }

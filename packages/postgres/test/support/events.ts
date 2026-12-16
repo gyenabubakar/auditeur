@@ -10,9 +10,9 @@ export const RoleChanged = defineEvent('member.role_changed', {
   privacy: { 'metadata.contact': pii('affectedUser') },
 });
 
-export const ExportDenied = defineEvent('report.export_denied', { standalone: true });
+const ExportDenied = defineEvent('report.export_denied', { standalone: true });
 
-export const EVENTS = [RoleChanged, ExportDenied];
+export const EVENTS = { RoleChanged, ExportDenied };
 
 const ZOE = { id: 'usr_zoe', email: 'Zoe@Example.com', name: 'Zoë' };
 

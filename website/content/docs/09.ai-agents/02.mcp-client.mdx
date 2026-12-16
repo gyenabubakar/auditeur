@@ -6,25 +6,25 @@ icon: ph-plugs-connected
 ---
 
 Your app can be the agent: it connects to someone else's MCP server and calls its tools for a user.
-`auditMcpClient(client)` wraps `callTool()` and logs each call as `agent.tool_called`, with the agent from the context.
+`auditMcpClient(audit, client)` wraps `callTool()` and logs each call as `agent.tool_called`, with the agent from the context.
 It works with the `Client` of the MCP SDK v1 (`@modelcontextprotocol/sdk`) and v2 (`@modelcontextprotocol/client`),
 and with the client of `@ai-sdk/mcp`. The ideas behind it are in [AI agents & MCP](/docs/ai-agents/).
 
 ## Setup
 
-Register the agent events:
+Add the agent events to `events`:
 
 ```ts twoslash title="audit.ts"
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur } from 'auditeur';
-import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 
 const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled, AgentToolRead],
+  events: { ...agents },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 ```
@@ -35,10 +35,16 @@ Wrap the client once, when you create it. `keep` names the arguments whose value
 logged by name only:
 
 ```ts twoslash title="client.ts"
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
+// @filename: client.ts
+// ---cut---
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { auditMcpClient } from 'auditeur/integrations/mcp';
+import { audit } from './audit';
 
-export const client = auditMcpClient(new Client({ name: 'support-bot', version: '1.0.0' }), {
+export const client = auditMcpClient(audit, new Client({ name: 'support-bot', version: '1.0.0' }), {
   keep: { get_ticket: ['ticketId'] },
 });
 
@@ -51,14 +57,14 @@ Then call the tool inside the context that holds the agent. The agent is the bot
 // @filename: audit.ts
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur } from 'auditeur';
-import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import * as agents from 'auditeur/events/agents';
 import { drizzle } from 'drizzle-orm/postgres';
 
 const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [AgentToolCalled, AgentToolRead],
+  events: { ...agents },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: client.ts
@@ -101,10 +107,16 @@ replaces the hint. `reads` is `'coalesce'` (default), `'log'` to write every suc
 `'skip'` to write none:
 
 ```ts twoslash title="reads.ts"
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
+// @filename: reads.ts
+// ---cut---
 import { Client } from '@modelcontextprotocol/client';
 import { auditMcpClient } from 'auditeur/integrations/mcp';
+import { audit } from './audit';
 
-export const client = auditMcpClient(new Client({ name: 'support-bot', version: '1.0.0' }), {
+export const client = auditMcpClient(audit, new Client({ name: 'support-bot', version: '1.0.0' }), {
   readOnly: ['get_ticket', 'search_tickets'],
   reads: 'log',
 });
@@ -131,10 +143,17 @@ Both SDKs give an abort the code of a timeout. The adapter tells them apart by t
 failed call inside `callTool()`: the retries are one entry, not several.
 
 ```ts twoslash title="ai-sdk-client.ts"
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
+// @filename: ai-sdk-client.ts
+// ---cut---
 import { createMCPClient } from '@ai-sdk/mcp';
 import { auditMcpClient } from 'auditeur/integrations/mcp';
+import { audit } from './audit';
 
 export const client = auditMcpClient(
+  audit,
   await createMCPClient({ transport: { type: 'http', url: 'https://tickets.example.com/mcp' } }),
 );
 ```

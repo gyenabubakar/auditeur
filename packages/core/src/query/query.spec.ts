@@ -47,13 +47,13 @@ const NoteAdded = defineEvent('note.added', {
   privacy: { 'metadata.note': sensitive() },
 });
 
-function setup(extra: Partial<AuditeurOptions<MemoryTx>> = {}) {
+function setup(extra: Partial<Omit<AuditeurOptions<MemoryTx>, 'events'>> = {}) {
   let now = new Date('2026-03-01T00:00:00.000Z');
   const database = memoryAdapter({ clock: () => now });
   const audit = createInstance(
     {
       database,
-      events: [MemberRoleUpdated, SupportNoteAdded, Renamed, NoteAdded],
+      events: { MemberRoleUpdated, SupportNoteAdded, Renamed, NoteAdded },
       keys: { kek: TEST_KEK },
       ...extra,
     },
@@ -63,7 +63,7 @@ function setup(extra: Partial<AuditeurOptions<MemoryTx>> = {}) {
   async function roleChange(memberId: string, email: string) {
     await audit.context.run(CONTEXT, () =>
       database.transaction((tx) =>
-        MemberRoleUpdated.log({
+        audit.log.MemberRoleUpdated({
           tx,
           target: { id: memberId, name: 'Member' },
           affectedUser: { id: memberId, email, name: 'Member' },
@@ -147,7 +147,7 @@ describe('audit.query()', () => {
     });
 
     await t.roleChange('usr_ada', 'ada@example.com');
-    await inContext(t, () => NoteAdded.log({ metadata: { note: 'called them' } }));
+    await inContext(t, () => t.audit.log.NoteAdded({ metadata: { note: 'called them' } }));
 
     const page = await inContext(t, () => t.audit.query());
     const role = page.entries.find((entry) => entry.action === 'member.role_updated')!;
@@ -296,13 +296,13 @@ describe('audit.query()', () => {
       changes: z.object({ name: z.string() }),
     });
     const old = createInstance(
-      { database: t.database, events: [OldRenamed], keys: { kek: TEST_KEK } },
+      { database: t.database, events: { OldRenamed }, keys: { kek: TEST_KEK } },
       true,
     );
 
     await old.context.run(CONTEXT, () =>
       t.database.transaction((tx) =>
-        OldRenamed.log({
+        old.log.OldRenamed({
           tx,
           target: { id: 'ws_1', name: 'Acme' },
           changes: diff({ name: 'Acme' }, { name: 'Acme Inc' }),
@@ -310,10 +310,11 @@ describe('audit.query()', () => {
       ),
     );
 
-    const [english] = (await inContext(t, () => Renamed.query())).entries;
-    const [german] = (await inContext(t, () => Renamed.query({ locale: 'de' }))).entries;
-    const [french] = (await inContext(t, () => Renamed.query({ locale: 'fr' }))).entries;
-    const [austrian] = (await inContext(t, () => Renamed.query({ locale: 'de-AT' }))).entries;
+    const [english] = (await inContext(t, () => t.audit.read.Renamed())).entries;
+    const [german] = (await inContext(t, () => t.audit.read.Renamed({ locale: 'de' }))).entries;
+    const [french] = (await inContext(t, () => t.audit.read.Renamed({ locale: 'fr' }))).entries;
+    const [austrian] = (await inContext(t, () => t.audit.read.Renamed({ locale: 'de-AT' })))
+      .entries;
 
     expect(english!.changes?.after?.title).toBe('Acme Inc');
     expect(english!.eventVersion).toBe(2);
@@ -341,7 +342,7 @@ describe('audit.query()', () => {
 
     await t.roleChange('usr_ada', 'ada@example.com');
 
-    const [entry] = (await inContext(t, () => MemberRoleUpdated.query())).entries;
+    const [entry] = (await inContext(t, () => t.audit.read.MemberRoleUpdated())).entries;
 
     expect(toText(entry!.description)).toBe('Zoë — member.role_updated — Member');
     expect(entry!.label).toBe('Member role updated');
@@ -384,15 +385,15 @@ describe('audit.query()', () => {
     });
     const t = setup();
     const writer = createInstance(
-      { database: t.database, events: [OldContact], keys: { kek: TEST_KEK } },
+      { database: t.database, events: { OldContact }, keys: { kek: TEST_KEK } },
       true,
     );
     const reader = createInstance(
-      { database: t.database, events: [Contact], keys: { kek: TEST_KEK } },
+      { database: t.database, events: { Contact }, keys: { kek: TEST_KEK } },
       true,
     );
 
-    await writer.context.run(CONTEXT, () => writer.log(OldContact, { metadata: { note: 'hi' } }));
+    await writer.context.run(CONTEXT, () => writer.log.OldContact({ metadata: { note: 'hi' } }));
 
     // Sensitive values are masked by default: `{ $redacted }` has no toUpperCase on `note`.
     const [entry] = (

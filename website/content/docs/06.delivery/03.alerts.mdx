@@ -79,7 +79,7 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [],
+  events: {},
   keys: { kek: process.env.AUDITEUR_KEK! },
   alerts: rules,
 });
@@ -196,11 +196,11 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [LoginFailed],
+  events: { LoginFailed },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 
-await audit.log(LoginFailed, {
+await audit.log.LoginFailed({
   tenantId: 'tenant_acme',
   actor: { type: 'anonymous' },
   affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },
@@ -220,7 +220,7 @@ have the same key, and all fall in the `10:00`–`10:10` window.
 
 What each part of the system sees:
 
-| Attempt     | `audit.log()` returns                                                                          | Stored in the log                                                    | Counter in `auditeur_coalesce` |
+| Attempt     | `audit.log.Event()` returns                                                                    | Stored in the log                                                    | Counter in `auditeur_coalesce` |
 | ----------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------ |
 | 1 to 5      | The entry                                                                                      | Yes, a full entry, sealed and sent to streams like any other         | 1 to 5                         |
 | 6 to 8      | An entry object, but with `seal: null`, and it is never stored: its ID will not be found later | No                                                                   | 6 to 8                         |

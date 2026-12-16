@@ -48,7 +48,7 @@
     <div class="stage">
       <div class="box app" class:busy={step === 0}>
         <p class="box-name">Ada’s request</p>
-        <p class="call mono">update members<br />.log(&#123; tx, … &#125;)<br /><span class:later={step < COMMIT}>commit</span></p>
+        <p class="call mono">update members<br />audit.log.Event(&#123; tx, … &#125;)<br /><span class:later={step < COMMIT}>commit</span></p>
         <p class="done" class:on={step >= COMMIT}>response sent</p>
       </div>
 

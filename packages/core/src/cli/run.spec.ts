@@ -247,7 +247,7 @@ describe('coverage and evidence', () => {
 
   function app() {
     return createInstance(
-      { database: memoryAdapter(), events: [Pinged], keys: { kek: TEST_KEK }, packs: [pack] },
+      { database: memoryAdapter(), events: { Pinged }, keys: { kek: TEST_KEK }, packs: [pack] },
       true,
     );
   }
@@ -260,7 +260,7 @@ describe('coverage and evidence', () => {
     expect(before.stdout()).toContain('probe.pinged is defined but has no entries in 90 days');
 
     await audit.context.run({ tenantId: 't', actor: { type: 'system', name: 'x' } }, () =>
-      Pinged.log({}),
+      audit.log.Pinged({}),
     );
 
     const after = io({}, undefined, { './audit.js': { default: audit } });
@@ -273,7 +273,7 @@ describe('coverage and evidence', () => {
     const audit = app();
 
     await audit.context.run({ tenantId: 't', actor: { type: 'system', name: 'x' } }, () =>
-      Pinged.log({}),
+      audit.log.Pinged({}),
     );
 
     const cli = io({}, undefined, { './audit.js': { audit } });

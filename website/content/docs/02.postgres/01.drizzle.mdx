@@ -12,7 +12,7 @@ so drizzle-kit creates them with yours, and you put the insert-only triggers in 
 
 ## The instance
 
-This file makes the database, the Auditeur instance, and tells TypeScript which transaction type `log()` takes. The
+This file makes the database and the Auditeur instance. The instance knows which transaction type `audit.log.Event()` takes. The
 `members` table stands for one of your own tables.
 
 ```ts twoslash title="src/db.ts"
@@ -35,20 +35,14 @@ const database = drizzleAdapter(db);
 
 export const audit = auditeur({
   database,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
-
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
 ```
 
-The `Register` block matters. Drizzle's transaction type carries your relations, so it is different in every app.
-`Register` tells Auditeur which adapter you use, and from it `log()` learns the exact type of your `tx`. Without it,
-`tx` is typed `unknown` and TypeScript accepts anything.
+Drizzle's transaction type carries your relations, so it is different in every app. Auditeur reads it from the
+adapter, so `tx` in `audit.log.MemberRoleUpdated()` has the exact type of your transaction. There is nothing else to
+set up.
 
 `AUDITEUR_KEK` is the key-encryption key: 32 random bytes that protect every data key
 ([KEK and data keys](/docs/getting-started/how-it-works/#kek-and-data-keys)). Keep it in your secret store, never in
@@ -84,14 +78,9 @@ export const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
 export const audit = auditeur({
   database,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
 // ---cut---
 import { eq } from 'drizzle-orm';
 
@@ -101,7 +90,7 @@ declare const member: { id: string; name: string; email: string; role: string };
 const entry = await db.transaction(async (tx) => {
   await tx.update(members).set({ role: 'admin' }).where(eq(members.id, member.id));
 
-  return MemberRoleUpdated.log({
+  return audit.log.MemberRoleUpdated({
     tx,
     // Usually set once per request with audit.context.run().
     tenantId: 'tenant_acme',
@@ -135,18 +124,13 @@ export const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
 export const audit = auditeur({
   database,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
 declare const member: { id: string; name: string; email: string; role: string };
 // ---cut---
 // @errors: 2739
-await MemberRoleUpdated.log({
+await audit.log.MemberRoleUpdated({
   tx: db,
   target: { id: member.id, name: member.name },
   affectedUser: { id: member.id, email: member.email, name: member.name },
@@ -172,16 +156,11 @@ export const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
 export const audit = auditeur({
   database,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
 // ---cut---
-await MemberRoleUpdated.deny({
+await audit.deny.MemberRoleUpdated({
   tenantId: 'tenant_acme',
   actor: { type: 'user', id: 'usr_lin' },
   target: { id: 'usr_sam', name: 'Sam Okafor' },
@@ -190,11 +169,11 @@ await MemberRoleUpdated.deny({
 });
 ```
 
-`deny()`, and Auditeur's own work such as sealing, run on a connection of their own. So a denial is kept even when your
+`audit.deny.Event()`, and Auditeur's own work such as sealing, run on a connection of their own. So a denial is kept even when your
 transaction rolls back after it, which is the point: the refused attempt is what you want on record.
 
 Writes with `tx` need no second connection, so a pool of one works, as on Cloudflare Workers with Hyperdrive. A denial
-inside a transaction does need one: with a pool of one, call `deny()` after the transaction ends. See
+inside a transaction does need one: with a pool of one, call `audit.deny.Event()` after the transaction ends. See
 [connections and locks](/docs/postgres/write-path/#connections-and-locks).
 
 ## What this driver cannot do

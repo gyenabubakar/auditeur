@@ -154,7 +154,7 @@ describe.skipIf(S3_URL === '')('S3 with Object Lock', () => {
       const audit = createInstance(
         {
           database,
-          events: [MemberRoleUpdated],
+          events: { MemberRoleUpdated },
           keys: { kek: TEST_KEK },
           signing,
           checkpoints: { every: 1 },
@@ -170,7 +170,7 @@ describe.skipIf(S3_URL === '')('S3 with Object Lock', () => {
             { tenantId: 'tenant_acme', actor: { type: 'system', name: 'test' } },
             () =>
               database.transaction((tx) =>
-                MemberRoleUpdated.log({
+                audit.log.MemberRoleUpdated({
                   tx,
                   target: { id: 'mem_1', name: 'Ada' },
                   affectedUser: { id: 'usr_ada', email: 'ada@example.com', name: 'Ada' },

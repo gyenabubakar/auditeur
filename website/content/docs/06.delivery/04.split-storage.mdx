@@ -69,7 +69,7 @@ const logPool = new Pool({ connectionString: process.env.AUDIT_DATABASE_URL });
 export const audit = auditeur({
   database: pgAdapter(appPool), // the outbox, the keys and the coalescing counters, in your transaction
   storage: { log: pgAdapter(logPool) }, // where entries are sealed, read, verified and delivered
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 ```
@@ -88,7 +88,7 @@ const logPool = new Pool({ connectionString: process.env.AUDIT_DATABASE_URL });
 export const audit = auditeur({
   database: pgAdapter(appPool),
   storage: { log: pgAdapter(logPool) },
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // ---cut---
@@ -97,7 +97,7 @@ const client = await appPool.connect();
 try {
   await client.query('begin');
   await client.query('update members set role = $1 where id = $2', ['admin', 'usr_lin']);
-  await audit.log(MemberRoleUpdated, {
+  await audit.log.MemberRoleUpdated({
     tx: client,
     tenantId: 'tenant_acme',
     actor: { type: 'user', id: 'usr_ada' },
@@ -122,7 +122,7 @@ commit, and the entries wait in the outbox until it is back.
 
 | What                                                                                                                                                                                 | Needs                                                                                                                     |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| Writes: `log()`, `deny()`, `logBatch()`, `logLinked()`                                                                                                                               | the app database                                                                                                          |
+| Writes: `log.Event()`, `deny.Event()`, `logBatch()`, `logLinked()`                                                                                                                   | the app database                                                                                                          |
 | `forward()`, `startForwarder()`                                                                                                                                                      | both                                                                                                                      |
 | Sealing and checking: `npx auditeur seal`, `npx auditeur verify`                                                                                                                     | the log database (`--url`)                                                                                                |
 | `npx auditeur health`                                                                                                                                                                | either: `--url` picks the database, and the output shows the outbox for the app one, the unsealed entries for the log one |
@@ -170,7 +170,7 @@ const logPool = new Pool({ connectionString: process.env.AUDIT_DATABASE_URL });
 export const audit = auditeur({
   database: pgAdapter(appPool),
   storage: { log: pgAdapter(logPool) },
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // ---cut---

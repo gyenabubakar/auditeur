@@ -4,7 +4,7 @@ description: 'Turn verified Stripe webhook events into audit entries, written on
 ---
 
 Stripe tells your app about payments, subscriptions and refunds with webhooks. `fromStripeEvent()`, from
-`auditeur/integrations/stripe`, turns one verified webhook event into the input of `.log()`. Use it when a
+`auditeur/integrations/stripe`, turns one verified webhook event into the input of `audit.log.Event()`. Use it when a
 change in Stripe should show up in a workspace's audit log, such as "invoice paid" or "subscription canceled".
 
 ## Define the event
@@ -35,7 +35,7 @@ export const InvoicePaid = defineEvent('billing.invoice_paid', {
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [InvoicePaid],
+  events: { InvoicePaid },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 ```
@@ -94,7 +94,7 @@ export const InvoicePaid = defineEvent('billing.invoice_paid', {
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [InvoicePaid],
+  events: { InvoicePaid },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: stripe-event.ts
@@ -105,7 +105,7 @@ export declare function verifiedEvent(request: Request): Promise<Stripe.Event | 
 // ---cut---
 import { fromStripeEvent } from 'auditeur/integrations/stripe';
 import Stripe from 'stripe';
-import { InvoicePaid } from './audit';
+import { audit } from './audit';
 import { verifiedEvent } from './stripe-event';
 
 // Your own lookup: which workspace pays with this Stripe customer.
@@ -121,14 +121,14 @@ export async function POST(request: Request): Promise<Response> {
   if (event.type === 'invoice.paid') {
     const tenantId = await tenantOfCustomer(event.data.object.customer);
 
-    await InvoicePaid.log({ tenantId, ...fromStripeEvent(event) });
+    await audit.log.InvoicePaid({ tenantId, ...fromStripeEvent(event) });
   }
 
   return new Response(null, { status: 200 });
 }
 ```
 
-Answer 200 only after `log()` returns. If the write fails, the route throws, Stripe sees an error, and it sends the
+Answer 200 only after `audit.log.InvoicePaid()` returns. If the write fails, the route throws, Stripe sees an error, and it sends the
 event again later. That retry is safe, as the next part shows.
 
 ## What it returns
@@ -173,7 +173,7 @@ Stripe may send the same event more than once: when your route was slow, when it
 sometimes for no reason you can see. Each delivery has the same event ID, so each gets the same
 `idempotencyKey`.
 
-An [idempotency key](/docs/postgres/write-path/#idempotency) is a name you give an entry so that writing it twice has no effect. When `log()` gets a key that
+An [idempotency key](/docs/postgres/write-path/#idempotency) is a name you give an entry so that writing it twice has no effect. When `audit.log.InvoicePaid()` gets a key that
 is already used in the same [tenant](/docs/getting-started/how-it-works/#tenant), it writes nothing and returns the entry that is already there. It does not
 throw. So the second delivery of `evt_1QbX4d…` returns the first entry, and the log has one "invoice paid", not two.
 
@@ -199,18 +199,18 @@ export const InvoicePaid = defineEvent('billing.invoice_paid', {
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [InvoicePaid],
+  events: { InvoicePaid },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: retry.ts
 import { fromStripeEvent } from 'auditeur/integrations/stripe';
 import Stripe from 'stripe';
-import { InvoicePaid } from './audit';
+import { audit } from './audit';
 
 declare const event: Stripe.Event;
 // ---cut---
-const first = await InvoicePaid.log({ tenantId: 'tenant_acme', ...fromStripeEvent(event) });
-const again = await InvoicePaid.log({ tenantId: 'tenant_acme', ...fromStripeEvent(event) });
+const first = await audit.log.InvoicePaid({ tenantId: 'tenant_acme', ...fromStripeEvent(event) });
+const again = await audit.log.InvoicePaid({ tenantId: 'tenant_acme', ...fromStripeEvent(event) });
 
 first.id === again.id; // true: one entry
 ```
@@ -247,13 +247,13 @@ export const InvoicePaid = defineEvent('billing.invoice_paid', {
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [InvoicePaid],
+  events: { InvoicePaid },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // @filename: route.ts
 import { fromStripeEvent } from 'auditeur/integrations/stripe';
 import Stripe from 'stripe';
-import { InvoicePaid } from './audit';
+import { audit } from './audit';
 
 declare const event: Stripe.InvoicePaidEvent;
 declare const tenantId: string;
@@ -262,7 +262,7 @@ declare const tenantId: string;
 const input = fromStripeEvent(event);
 const invoice = event.data.object;
 
-await InvoicePaid.log({
+await audit.log.InvoicePaid({
   tenantId,
   ...input,
   metadata: { ...input.metadata, amountPaid: invoice.amount_paid, currency: invoice.currency },

@@ -30,18 +30,16 @@ const database = drizzleAdapter(db);
 
 export const audit = auditeur({
   database,
-  events: [ApiKeyCreated, AuthLoginFailed, MemberRoleUpdated],
+  events: { ApiKeyCreated, AuthLoginFailed, MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
-
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
 ```
 
-Then call `.log()` on the event where the thing happens. Here Ada creates the `ci-deploy` API key. The event's types
+Each key is the name you call the event with. An event that is not in `events` has no method, so logging it is a compile
+error. To add a whole module at once, spread it: `import * as members from 'auditeur/events/members'`, then
+`events: { ...members }`.
+
+Then call `audit.log.Event()` where the thing happens. Here Ada creates the `ci-deploy` API key. The event's types
 say what it needs:
 
 ```ts twoslash title="src/server/api-keys.ts"
@@ -53,14 +51,9 @@ import { MemberRoleUpdated } from 'auditeur/events/members';
 import { drizzle } from 'drizzle-orm/postgres';
 const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
-const audit = auditeur({ database, events: [ApiKeyCreated, AuthLoginFailed, MemberRoleUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
+const audit = auditeur({ database, events: { ApiKeyCreated, AuthLoginFailed, MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
-type Input = Parameters<typeof ApiKeyCreated.log>[0];
+type Input = Parameters<typeof audit.log.ApiKeyCreated>[0];
 
 type Changes = Input['changes'];
 //   ^?
@@ -74,7 +67,7 @@ declare const key: { id: string; name: string; scopes: string[]; token: string }
 await db.transaction(async (tx) => {
   // …insert the key into your own table with `tx`…
 
-  await ApiKeyCreated.log({
+  await audit.log.ApiKeyCreated({
     tx,
     target: { id: key.id, name: key.name },
     changes: { before: null, after: { name: key.name, scopes: key.scopes, expiresAt: null } },
@@ -99,15 +92,10 @@ import { MemberRoleUpdated } from 'auditeur/events/members';
 import { drizzle } from 'drizzle-orm/postgres';
 const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
-const audit = auditeur({ database, events: [ApiKeyCreated, AuthLoginFailed, MemberRoleUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
+const audit = auditeur({ database, events: { ApiKeyCreated, AuthLoginFailed, MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
 await db.transaction(async (tx) => {
-  await MemberRoleUpdated.log({
+  await audit.log.MemberRoleUpdated({
     tx,
     target: { id: 'usr_lin', name: 'Lin Park' },
     affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },
@@ -131,14 +119,9 @@ import { MemberRoleUpdated } from 'auditeur/events/members';
 import { drizzle } from 'drizzle-orm/postgres';
 const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
-const audit = auditeur({ database, events: [ApiKeyCreated, AuthLoginFailed, MemberRoleUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
+const audit = auditeur({ database, events: { ApiKeyCreated, AuthLoginFailed, MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
-await AuthLoginFailed.log({
+await audit.log.AuthLoginFailed({
   tenantId: 'tenant_acme',
   actor: { type: 'anonymous' },
   metadata: { identifier: 'sam@acme.dev', reason: 'invalid_credentials' },
@@ -170,9 +153,9 @@ export const RoleChanged = MemberRoleUpdated.extend({
 });
 ```
 
-- Register the extension in `events`, in place of the original or next to it. The extension wins: code that logs
-  the original, such as the [better-auth integration](/docs/integrations/better-auth/), writes through yours, with your
-  tier.
+- Put the extension in `events`, under the name of the original: `events: { MemberRoleUpdated: RoleChanged }`. The
+  extension wins: code that logs the original, such as the [better-auth integration](/docs/integrations/better-auth/),
+  writes through yours, with your tier.
 - Labels and descriptions merge per language. Yours win where both have one; the catalog's other languages stay. A
   language only you have (`sw` above) gets the English sentence as `base`.
 - A `tier` must be one of your `retention.tiers`, or startup fails. The catalog sets no tier itself, since it cannot
@@ -277,14 +260,15 @@ roles a workspace defines itself; `permission` maps a resource to the actions th
 
 `data.exported` and `data.imported` are yours to log; both are `standalone`. Pass `affectedUser` to `data.exported`
 when it is one person's data. `data.erased` and `data.redacted` are written by [`audit.erase()`](/docs/privacy/requests/#erasing-a-person) and [`audit.redact()`](/docs/privacy/requests/#redacting-one-entry),
-and are always registered: the module exports them only so one import lists the group. An [export of the audit log](/docs/reading/describing/#exports)
+and are always registered: the module exports them only so one import lists the group. For that reason, do not spread
+this module into `events`: name `DataExported` and `DataImported` one by one. An [export of the audit log](/docs/reading/describing/#exports)
 itself is `audit_log.exported`, which Auditeur writes.
 
 ### agents
 
 `agent.tool_called` is one entry per tool call by an AI agent, and `agent.tool_read` is the same for tools that only
 read. Both are `standalone`. Log them with `auditToolCall()` or an adapter, which fill in the agent, the outcome and
-the time it took; do not call `.log()` yourself. Argument values are left out unless you name them, and the error
+the time it took; do not call `audit.log.AgentToolCalled()` yourself. Argument values are left out unless you name them, and the error
 message is `sensitive()`. A call that was refused is a denial with a reason. `agent.tool_read` coalesces by agent,
 person and tool past 10 an hour. `agent.connected`, `agent.disconnected`, `agent.scopes_updated` and
 `agent.tools_updated` are yours to log when an agent is connected, disconnected, or given other scopes or tools; the
@@ -326,7 +310,7 @@ export const WebhookUpdated = defineEvent('webhook.updated', {
 - **`changes`** is the schema of the fields that can change. You log them as `{ before, after }`.
 - **`metadata`** is the schema of anything else worth keeping. Auditeur stores what the schema returns, so a Zod or
   Valibot object drops a field it does not declare.
-- **`standalone: true`** for an event with no change of its own; its `.log()` then needs no `tx`.
+- **`standalone: true`** for an event with no change of its own; its `audit.log.Event()` then needs no `tx`.
 - **`label`** and **`describe`** are what readers see. Build the sentence with the `d` tag, so the actor and target
   stay parts a UI can turn into links. See [describing entries](/docs/reading/describing/).
 
@@ -365,17 +349,12 @@ const WebhookUpdated = defineEvent('webhook.updated', {
 });
 const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
-const audit = auditeur({ database, events: [WebhookUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
+const audit = auditeur({ database, events: { WebhookUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
 await db.transaction(async (tx) => {
   // …update the webhook in your own table with `tx`…
 
-  await WebhookUpdated.log({
+  await audit.log.WebhookUpdated({
     tx,
     target: { id: 'whk_orders', name: 'Order events' },
     changes: {
@@ -507,15 +486,10 @@ const PlanChanged = defineEvent('billing.plan_changed', {
 });
 const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
-const audit = auditeur({ database, events: [PlanChanged], keys: { kek: process.env.AUDITEUR_KEK! } });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
+const audit = auditeur({ database, events: { PlanChanged }, keys: { kek: process.env.AUDITEUR_KEK! } });
 // ---cut---
 await db.transaction(async (tx) => {
-  await PlanChanged.log({
+  await audit.log.PlanChanged({
     tx,
     target: { id: 'sub_acme', name: 'Acme Business' },
     changes: { before: { seats: 10 }, after: { seats: 12 } },

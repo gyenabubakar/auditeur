@@ -1,18 +1,10 @@
 import type { JsonObject } from '~/canonicalize.ts';
 import type { MaskedSecret } from '~/crypto.ts';
-import type { QueryOptions, QueryPage } from '~/query/read.ts';
 import type { AuditEntryView, ChangesView, Description } from '~/query/view.ts';
 import type { AnySchema } from '~/schema.ts';
-import type { AuditEntry, EventSource, Hidden } from '~/types.ts';
+import type { EventSource, Hidden } from '~/types.ts';
 import type { UpcastPayload } from './define-event.ts';
-import type {
-  AffectedUserMode,
-  CoalesceOptions,
-  DenyInput,
-  EventDef,
-  LogInput,
-  StageInput,
-} from './inputs.ts';
+import type { AffectedUserMode, CoalesceOptions, EventDef } from './inputs.ts';
 import type { PrivacyMarker, SecretMarker } from './markers.ts';
 
 /**
@@ -48,7 +40,7 @@ type RecordReadValue<T, P, Marked> = [Marked] extends [never]
             : never);
     };
 
-/** An event's entries as `Event.query()` returns them. */
+/** An event's entries as `audit.read.Event()` returns them. */
 export type TypedView<D extends EventDef> = AuditEntryView<
   [D['changes']] extends [never]
     ? null
@@ -64,19 +56,22 @@ export interface EventHandle {
 
 export interface AuditEvent<D extends EventDef = EventDef> extends EventHandle {
   readonly action: D['action'];
-  log(input: LogInput<D>): Promise<AuditEntry>;
-  deny(input: DenyInput<D>): Promise<AuditEntry>;
-  stage(input: StageInput<D>): Promise<StagedEntry>;
-  /** This event's entries only, with `changes` and `metadata` typed. */
-  query(options?: QueryOptions): Promise<QueryPage<TypedView<D>>>;
+  /** Types only: what the event's input and entries look like. Never set. */
+  readonly '~def'?: D;
   /**
    * The same event, with your own label, description or retention tier. It keeps the action
    * name, schemas and privacy markers, so entries already stored still mean the same thing.
-   * Register it in place of this one (or beside it: yours wins); `log()` on either writes
-   * through yours.
+   * Register it in place of this one (or beside it: yours wins). Logging either writes through
+   * yours.
    */
   extend(options: ExtendOptions<D>): AuditEvent<D>;
 }
+
+/** The events an instance writes, by the name its methods use: `{ MemberRoleUpdated }`. */
+export type EventMap = Readonly<Record<string, EventHandle>>;
+
+/** The definition behind an event: its input and entry types. */
+export type DefOf<E> = NonNullable<E> extends AuditEvent<infer D> ? D : EventDef;
 
 /** What `describe` gets: the read view, without the event's `secret()` fields. */
 type DescribeView<D extends EventDef> = D extends { describeInput: infer V } ? V : TypedView<D>;

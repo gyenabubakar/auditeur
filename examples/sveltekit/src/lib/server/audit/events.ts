@@ -2,11 +2,8 @@ import { d, defineEvent, definePack } from 'auditeur';
 import { MemberRoleUpdated } from 'auditeur/events/members';
 import { betterAuthEvents } from 'auditeur/integrations/better-auth';
 
-/** From the catalog: a member's role changed. The member is a person, so their name is encrypted. */
-export { MemberRoleUpdated };
-
 /** Someone tried to change a role without the right to. */
-export const MemberRoleChangeDenied = defineEvent('member.role_change_denied', {
+const MemberRoleChangeDenied = defineEvent('member.role_change_denied', {
   target: 'member',
   targetIsPerson: true,
   standalone: true,
@@ -14,10 +11,11 @@ export const MemberRoleChangeDenied = defineEvent('member.role_change_denied', {
 });
 
 /**
+ * `MemberRoleUpdated` comes from the catalog: the member is a person, so their name is encrypted.
  * With the events the better-auth plugin in `auth.ts` writes. `auth.ts` uses no better-auth plugin
  * with events of its own: an app with `twoFactor()` or `organization()` passes its plugin list.
  */
-export const EVENTS = [MemberRoleUpdated, MemberRoleChangeDenied, ...betterAuthEvents()];
+export const EVENTS = { MemberRoleUpdated, MemberRoleChangeDenied, ...betterAuthEvents() };
 
 /** Tables whose every change must come with an audit entry in the same transaction. */
 export const AUDITED_TABLES = ['members'];

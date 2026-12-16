@@ -1,11 +1,16 @@
+import { betterAuth } from 'better-auth';
 import { createAuthMiddleware } from 'better-auth/api';
 import { genericOAuth, multiSession, twoFactor } from 'better-auth/plugins';
 import { sveltekitCookies } from 'better-auth/svelte-kit';
 import { describe, expect, it } from 'vitest';
 import type { BetterAuthPlugin } from 'better-auth';
+import { createInstance } from '~/auditeur.ts';
 import { AuditConfigError } from '~/errors.ts';
+import { memoryAdapter } from '~/memory/adapter.ts';
+import { TEST_KEK } from '~/testing/index.ts';
 import { cookiesOf, HEADERS, ORIGIN, setup, withCookies } from './_test/setup.ts';
 import {
+  auditeur,
   betterAuthEvents,
   fromBetterAuthSession,
   loginFailedInput,
@@ -491,15 +496,17 @@ describe('the auditeur() plugin: accounts and sign-ins', () => {
 
 describe('the auditeur() plugin: starting', () => {
   it('lists the events for the plugins in use', () => {
-    const base = betterAuthEvents().map((event) => event.action);
-    const all = betterAuthEvents([
-      { id: 'two-factor' },
-      { id: 'admin' },
-      {
-        id: 'organization',
-        options: { teams: { enabled: true }, dynamicAccessControl: { enabled: true } },
-      },
-    ]).map((event) => event.action);
+    const base = Object.values(betterAuthEvents()).map((event) => event.action);
+    const all = Object.values(
+      betterAuthEvents([
+        { id: 'two-factor' },
+        { id: 'admin' },
+        {
+          id: 'organization',
+          options: { teams: { enabled: true }, dynamicAccessControl: { enabled: true } },
+        },
+      ]),
+    ).map((event) => event.action);
 
     expect(base).toHaveLength(10);
     expect(base).toContain('auth.login_succeeded');
@@ -507,7 +514,7 @@ describe('the auditeur() plugin: starting', () => {
     expect(all).toHaveLength(37);
     expect(new Set(all).size).toBe(37);
 
-    expect(betterAuthEvents([{ id: 'organization' }])).toHaveLength(20);
+    expect(Object.keys(betterAuthEvents([{ id: 'organization' }]))).toHaveLength(20);
   });
 
   it('refuses to start when the Auditeur instance lacks an event it writes', async () => {
@@ -515,6 +522,27 @@ describe('the auditeur() plugin: starting', () => {
 
     await expect(t.auth.$context).rejects.toThrow(AuditConfigError);
     await expect(t.auth.$context).rejects.toThrow(/auth\.mfa_enabled.*betterAuthEvents\(plugins\)/);
+  });
+
+  it('refuses to start when audit is a copy of an instance, not the instance', async () => {
+    const database = memoryAdapter();
+    const instance = createInstance(
+      { database, events: betterAuthEvents(), keys: { kek: TEST_KEK } },
+      true,
+    );
+    const auth = betterAuth({
+      secret: 'a-test-secret-that-is-long-enough-1234',
+      baseURL: ORIGIN,
+      plugins: [
+        auditeur({
+          audit: { ...instance },
+          tenantId: 'tenant_acme',
+          transaction: (write) => database.transaction(write),
+        }),
+      ],
+    });
+
+    await expect(auth.$context).rejects.toThrow(/Pass an Auditeur instance/);
   });
 
   it('refuses to start when a plugin that can change the session comes after it', async () => {

@@ -14,13 +14,13 @@ import { eq } from 'drizzle-orm';
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [MemberRoleChanged],
+  events: { MemberRoleChanged },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 
 await db.transaction(async (tx) => {
   await tx.update(members).set({ role: 'admin' }).where(eq(members.id, id));
-  await MemberRoleChanged.log({ tx, target: { id }, changes: { before, after } });
+  await audit.log.MemberRoleChanged({ tx, target: { id }, changes: { before, after } });
 });
 ```
 

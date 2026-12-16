@@ -2,10 +2,13 @@ import { AgentToolCalled, AgentToolRead } from '~/catalog/agents.ts';
 import { currentStore, runInCall } from '~/context.ts';
 import { callerObject, clamp, isPlainObject, MAX_LABEL, setOwn } from '~/data.ts';
 import { AuditConfigError } from '~/errors.ts';
+import { writerOf } from '~/named-methods.ts';
 import { checkAgentActor } from '~/pipeline/snapshots.ts';
 import { ulid } from '~/ulid.ts';
+import type { AuditInstance } from '~/auditeur-types.ts';
 import type { CallScope } from '~/context.ts';
 import type { AgentContext, UserRef } from '~/events/inputs.ts';
+import type { EventWriter } from '~/pipeline/writer.ts';
 import { agentActor } from './actor.ts';
 
 export type ToolCallOutcome =
@@ -58,6 +61,8 @@ export interface Verdict {
 export type ReadsMode = 'coalesce' | 'log' | 'skip';
 
 export interface Tracking<R> {
+  /** The instance that logs the call. */
+  audit: AuditInstance;
   /** `coalesce` (default): a successful read is `agent.tool_read`. `skip`: it is not logged. */
   reads?: ReadsMode;
   /** Reads the result, or the error `run` threw, into a verdict. */
@@ -233,8 +238,12 @@ function errorFields(verdict: Verdict): Record<string, unknown> {
  * What `run` throws is logged as `tool_error`, then thrown again. A stop that is not a failure,
  * such as a LangGraph `GraphInterrupt`, is `awaiting_approval`.
  */
-export function auditToolCall<R>(call: ToolCall, run: () => R | Promise<R>): Promise<R> {
-  return trackToolCall(call, run);
+export function auditToolCall<R>(
+  audit: AuditInstance,
+  call: ToolCall,
+  run: () => R | Promise<R>,
+): Promise<R> {
+  return trackToolCall(call, run, { audit });
 }
 
 function joins(side: 'served' | 'own', remote: boolean, outerSide: 'served' | 'own'): boolean {
@@ -256,8 +265,9 @@ function joins(side: 'served' | 'own', remote: boolean, outerSide: 'served' | 'o
 export async function trackToolCall<R>(
   call: ToolCall,
   run: () => R | Promise<R>,
-  tracking: Tracking<R> = {},
+  tracking: Tracking<R>,
 ): Promise<R> {
+  const writer = writerOf(tracking.audit);
   const agent = agentOf();
   const tool = short(call.tool);
 
@@ -283,7 +293,7 @@ export async function trackToolCall<R>(
     const readOnly =
       tracking.readOnlyLater === undefined ? call.readOnly === true : await tracking.readOnlyLater;
 
-    await recordToolCall({
+    await recordToolCall(writer, {
       agent,
       readOnly,
       metadata: { ...metadata, readOnly },
@@ -310,7 +320,7 @@ interface CallRecord {
   reads: ReadsMode;
 }
 
-async function recordToolCall(recorded: CallRecord): Promise<void> {
+async function recordToolCall(writer: EventWriter<unknown>, recorded: CallRecord): Promise<void> {
   const { agent, scope, verdict } = recorded;
   const given = scope.denial ?? verdict.denied ?? null;
   const reason = given?.trim() === '' ? 'denied' : given;
@@ -318,7 +328,7 @@ async function recordToolCall(recorded: CallRecord): Promise<void> {
   const actor = agentActor(agent);
 
   if (reason !== null) {
-    await AgentToolCalled.deny({
+    await writer.deny(AgentToolCalled, {
       actor,
       reason: clamp(reason, MAX_TEXT),
       metadata: { ...recorded.metadata, durationMs: recorded.durationMs },
@@ -333,7 +343,8 @@ async function recordToolCall(recorded: CallRecord): Promise<void> {
 
   const event = read && recorded.reads === 'coalesce' ? AgentToolRead : AgentToolCalled;
 
-  await event.log({
+  // `agent.tool_read` takes the same input as `agent.tool_called`.
+  await writer.log(event as typeof AgentToolCalled, {
     actor,
     metadata: {
       ...recorded.metadata,
@@ -356,15 +367,17 @@ export interface ApprovalRecordOptions {
  * waiting for a person. With `idempotencyKey`, logging the same decision twice writes it once.
  */
 export async function recordApproval(
+  audit: AuditInstance,
   call: ApprovedCall,
   options: ApprovalRecordOptions,
 ): Promise<void> {
+  const writer = writerOf(audit);
   const agent = agentOf();
   const actor = agentActor(agent);
   const { idempotencyKey } = options;
 
   if (call.approval.decision === 'denied') {
-    await AgentToolCalled.deny({
+    await writer.deny(AgentToolCalled, {
       actor,
       idempotencyKey,
       reason: APPROVAL_DENIED,
@@ -374,7 +387,7 @@ export async function recordApproval(
     return;
   }
 
-  await AgentToolCalled.log({
+  await writer.log(AgentToolCalled, {
     actor,
     idempotencyKey,
     metadata: metadataOf(
@@ -387,12 +400,14 @@ export async function recordApproval(
 
 /** Logs a call that stopped to wait for a person to decide. */
 export async function recordAwaitingApproval(
+  audit: AuditInstance,
   call: ToolCall,
   idempotencyKey: string,
 ): Promise<void> {
+  const writer = writerOf(audit);
   const agent = agentOf();
 
-  await AgentToolCalled.log({
+  await writer.log(AgentToolCalled, {
     actor: agentActor(agent),
     idempotencyKey,
     metadata: metadataOf(agent, call, { outcome: 'awaiting_approval' }),
@@ -433,13 +448,17 @@ export interface AgentDeniedOptions {
  * call that waited for approval: an `agent.tool_called` denial. With `request`, the tool is
  * read from a clone of the JSON-RPC body.
  */
-export async function agentDenied(options: AgentDeniedOptions): Promise<void> {
+export async function agentDenied(
+  audit: AuditInstance,
+  options: AgentDeniedOptions,
+): Promise<void> {
+  const writer = writerOf(audit);
   const agent = agentOf();
   const found = options.request === undefined ? undefined : await toolOfRequest(options.request);
   const tool = options.tool ?? found?.tool;
   const args = options.arguments ?? found?.arguments;
 
-  await AgentToolCalled.deny({
+  await writer.deny(AgentToolCalled, {
     actor: agentActor(agent),
     reason: options.reason,
     metadata: metadataOf(

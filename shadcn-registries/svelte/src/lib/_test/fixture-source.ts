@@ -27,24 +27,29 @@ const CATALOG = [
   { event: AuthLoginFailed, sentences: false },
 ];
 
-const events = FIXTURE_EVENTS.map((fixture) => {
-  const twin = CATALOG.find(({ event }) => event.action === fixture.action);
+const events = Object.fromEntries(
+  Object.entries(FIXTURE_EVENTS).map(([name, fixture]) => {
+    const twin = CATALOG.find(({ event }) => event.action === fixture.action);
 
-  if (twin === undefined) return fixture;
+    if (twin === undefined) return [name, fixture];
 
-  const describe = Object.fromEntries(
-    Object.entries(twin.event.options.describe).map(([locale, render]) => [
-      locale,
-      (entry: never) => render(entry),
-    ]),
-  );
+    const describe = Object.fromEntries(
+      Object.entries(twin.event.options.describe).map(([locale, render]) => [
+        locale,
+        (entry: never) => render(entry),
+      ]),
+    );
 
-  // The twin's sentences are typed for the catalog event's input, which matches the fixture's.
-  return fixture.extend({
-    label: twin.event.options.label,
-    ...(twin.sentences ? { describe } : {}),
-  } as never);
-});
+    // The twin's sentences are typed for the catalog event's input, which matches the fixture's.
+    return [
+      name,
+      fixture.extend({
+        label: twin.event.options.label,
+        ...(twin.sentences ? { describe } : {}),
+      } as never),
+    ];
+  }),
+) as typeof FIXTURE_EVENTS;
 
 /**
  * A source over Auditeur's fixture, in memory, in the browser: real queries, real

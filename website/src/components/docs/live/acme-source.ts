@@ -46,7 +46,7 @@ async function write() {
 
   const audit = createTestAudit({
     clock: () => now,
-    events: [MemberRoleUpdated, MemberRemoved, ApiKeyCreated, ApiKeyRevoked, AuthLoginFailed],
+    events: { MemberRoleUpdated, MemberRemoved, ApiKeyCreated, ApiKeyRevoked, AuthLoginFailed },
     authorize: (context) => {
       const actor = context.reader?.actor;
       let id: string | undefined;
@@ -75,7 +75,7 @@ async function write() {
   // MemoryTx type is not exported.
   const tx = {} as never;
 
-  await as(asUser(ADA), 'req_1a').log(ApiKeyCreated, {
+  await as(asUser(ADA), 'req_1a').log.ApiKeyCreated({
     tx,
     target: { id: 'key_ci', name: 'ci-deploy' },
     changes: {
@@ -84,27 +84,27 @@ async function write() {
     },
   });
   at('2026-12-10T10:14:03.000Z');
-  await as(asUser(SAM), 'req_2b').deny(MemberRoleUpdated, {
+  await as(asUser(SAM), 'req_2b').deny.MemberRoleUpdated({
     target: { id: LIN.id, name: LIN.name },
     affectedUser: LIN,
     changes: { before: { role: 'editor' }, after: { role: 'admin' } },
     reason: 'only admins change roles',
   });
   at('2026-12-10T14:51:12.000Z');
-  await as(ciDeploy, 'req_3c').log(ApiKeyRevoked, {
+  await as(ciDeploy, 'req_3c').log.ApiKeyRevoked({
     tx,
     target: { id: 'key_old', name: 'old-deploy' },
   });
 
   at('2026-12-10T16:05:51.000Z');
-  await as(asUser(ADA), 'req_4d').log(MemberRemoved, {
+  await as(asUser(ADA), 'req_4d').log.MemberRemoved({
     tx,
     target: { id: KOFI.id, name: KOFI.name },
     affectedUser: KOFI,
     metadata: { reason: 'left the company' },
   });
   at('2026-12-10T16:42:07.000Z');
-  await as(asUser(ADA), 'req_7Hq2cXv').log(MemberRoleUpdated, {
+  await as(asUser(ADA), 'req_7Hq2cXv').log.MemberRoleUpdated({
     tx,
     target: { id: LIN.id, name: LIN.name },
     affectedUser: LIN,

@@ -36,7 +36,7 @@ function setup(send: (batch: DeliveryBatch) => Promise<void> = async () => undef
   const audit = createInstance(
     {
       database: memoryAdapter(),
-      events: [Pinged],
+      events: { Pinged },
       keys: { kek: TEST_KEK },
       destinations: { probe: () => ({ type: 'probe', send }) },
     },
@@ -59,7 +59,7 @@ describe('toDTO', () => {
   it('turns every description value into JSON', async () => {
     const { audit } = setup();
 
-    await audit.context.run(CONTEXT, () => Pinged.log({ target: { id: 'p1' } }));
+    await audit.context.run(CONTEXT, () => audit.log.Pinged({ target: { id: 'p1' } }));
 
     const page = await audit.context.run(CONTEXT, () =>
       audit.query({ filter: 'action:probe.pinged' }),
@@ -179,7 +179,7 @@ describe('bind() readers', () => {
   it('streams an export read after the context is gone, and logs a cancelled one', async () => {
     const { audit } = setup();
 
-    await audit.context.run(CONTEXT, () => Pinged.log({ target: { id: 'p1' } }));
+    await audit.context.run(CONTEXT, () => audit.log.Pinged({ target: { id: 'p1' } }));
 
     const stream = await audit.context.run(CONTEXT, () => audit.exportStream({ format: 'ndjson' }));
     const text = await new Response(stream).text();
@@ -202,7 +202,7 @@ describe('bind() readers', () => {
     const audit = createInstance(
       {
         database: memoryAdapter(),
-        events: [Pinged],
+        events: { Pinged },
         keys: { kek: TEST_KEK },
         authorize: () => ({ allow: false }),
       },

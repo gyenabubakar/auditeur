@@ -99,7 +99,7 @@ export class AuditHoldError extends AuditError {
   }
 }
 
-/** auditeur or an event is set up wrongly, such as an event registered in two instances. */
+/** auditeur or an event is set up wrongly, such as `events` given as an array. */
 export class AuditConfigError extends AuditError {
   override name = 'AuditConfigError';
 }

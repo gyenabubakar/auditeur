@@ -82,7 +82,7 @@
     <div class="wire" aria-hidden="true">
       {#key fired}
         {#if fired > 0 && !closed}
-          <span class="packet" class:held={fired > AFTER}>audit.log()</span>
+          <span class="packet" class:held={fired > AFTER}>audit.log.Event()</span>
         {/if}
       {/key}
     </div>

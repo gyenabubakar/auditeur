@@ -1,4 +1,5 @@
 import { isPlainObject } from '~/data.ts';
+import type { AuditInstance } from '~/auditeur-types.ts';
 import { trackToolCall } from './agents/tool-call.ts';
 import type { Approval, ReadsMode } from './agents/tool-call.ts';
 
@@ -34,7 +35,7 @@ interface ToolOptionsLike {
  * from the context and the entries it writes carry the call's id:
  *
  * ```ts
- * const search = tool(auditToolOptions({ name: 'search', parameters, execute }));
+ * const search = tool(auditToolOptions(audit, { name: 'search', parameters, execute }));
  * ```
  *
  * Wrap the options, not the tool the SDK returns: its `invoke` turns an error into text for the
@@ -44,8 +45,9 @@ interface ToolOptionsLike {
  * request must set the agent in the context again.
  */
 export function auditToolOptions<O extends ToolOptionsLike>(
+  audit: AuditInstance,
   options: O,
-  audit: AuditToolOptionsOptions = {},
+  settings: AuditToolOptionsOptions = {},
 ): O {
   const { execute } = options;
 
@@ -57,19 +59,19 @@ export function auditToolOptions<O extends ToolOptionsLike>(
     ...options,
     execute: ((input: unknown, context: unknown, details?: ToolDetails) => {
       const toolCallId = details?.toolCall?.callId;
-      const approval = audit.approval?.({ toolCallId, input });
+      const approval = settings.approval?.({ toolCallId, input });
 
       return trackToolCall(
         {
           tool,
           ...(toolCallId === undefined ? {} : { toolCallId }),
           ...(isPlainObject(input) ? { arguments: input } : {}),
-          keep: audit.keep ?? [],
-          readOnly: audit.readOnly === true,
+          keep: settings.keep ?? [],
+          readOnly: settings.readOnly === true,
           ...(approval === undefined ? {} : { approval }),
         },
         () => (execute as (...args: unknown[]) => unknown)(input, context, details),
-        audit.reads === undefined ? {} : { reads: audit.reads },
+        { audit, ...(settings.reads === undefined ? {} : { reads: settings.reads }) },
       );
     }) as never,
   };

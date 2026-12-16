@@ -53,7 +53,7 @@ export const WebhookCreated = defineEvent('webhook.created', {
   },
   {
     title: 'Register it',
-    text: 'List your events. Logging one that is not listed fails in your tests, not in an audit.',
+    text: 'List your events by name. Logging one that is not listed is a type error, not a gap in an audit.',
     code: await renderCodeBlock(
       `import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur } from 'auditeur';
@@ -62,7 +62,7 @@ import { WebhookCreated } from './events';
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [WebhookCreated, MemberRoleUpdated],
+  events: { WebhookCreated, MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });`,
       'ts',
@@ -76,7 +76,7 @@ export const audit = auditeur({
       `await db.transaction(async (tx) => {
   await tx.insert(webhooks).values({ id, url, signingSecret });
 
-  await WebhookCreated.log({
+  await audit.log.WebhookCreated({
     tx,
     target: { id, name: url },
     metadata: { url, signingSecret, ownerEmail: user.email },

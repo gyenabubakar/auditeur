@@ -26,7 +26,7 @@ describe('delivery to a destination that is down', () => {
     const audit = createInstance(
       {
         database,
-        events: [Pinged],
+        events: { Pinged },
         keys: { kek: TEST_KEK },
         destinations: {
           flaky: () => ({
@@ -53,7 +53,7 @@ describe('delivery to a destination that is down', () => {
     await audit.context.run(CONTEXT, () => audit.streams.create({ destination: flaky }));
 
     for (let index = 0; index < 20; index++) {
-      await audit.context.run(CONTEXT, () => Pinged.log({ target: { id: `p${index}` } }));
+      await audit.context.run(CONTEXT, () => audit.log.Pinged({ target: { id: `p${index}` } }));
     }
 
     await audit.seal();
@@ -81,7 +81,7 @@ describe('delivery to a destination that is down', () => {
 describe('run limits', () => {
   it('refuses a seal, delivery or forward limit that is not a whole number of 1 or more', async () => {
     const audit = createInstance(
-      { database: memoryAdapter(), events: [Pinged], keys: { kek: TEST_KEK } },
+      { database: memoryAdapter(), events: { Pinged }, keys: { kek: TEST_KEK } },
       true,
     );
 
@@ -100,7 +100,7 @@ describe('many streams', () => {
     const audit = createInstance(
       {
         database: memoryAdapter(),
-        events: [Pinged],
+        events: { Pinged },
         keys: { kek: TEST_KEK },
         destinations: {
           tap: () => ({
@@ -128,7 +128,7 @@ describe('many streams', () => {
     await audit.deliver();
     await audit.deliver();
     await audit.context.run({ ...CONTEXT, tenantId: 't100' }, () =>
-      Pinged.log({ target: { id: 'x' } }),
+      audit.log.Pinged({ target: { id: 'x' } }),
     );
     await audit.seal();
 
@@ -144,7 +144,7 @@ describe('a destination that hangs', () => {
     const audit = createInstance(
       {
         database: memoryAdapter(),
-        events: [Pinged],
+        events: { Pinged },
         keys: { kek: TEST_KEK },
         destinations: {
           hung: () => ({ type: 'hung', send: () => new Promise<void>(() => {}) }),
@@ -167,10 +167,10 @@ describe('a destination that hangs', () => {
       audit.streams.create({ destination: stored('tap'), filter: 'target:x' }),
     );
     await audit.context.run({ ...CONTEXT, tenantId: 'a' }, () =>
-      Pinged.log({ target: { id: 'x' } }),
+      audit.log.Pinged({ target: { id: 'x' } }),
     );
     await audit.context.run({ ...CONTEXT, tenantId: 'b' }, () =>
-      Pinged.log({ target: { id: 'x' } }),
+      audit.log.Pinged({ target: { id: 'x' } }),
     );
     await audit.seal();
 
@@ -185,7 +185,7 @@ describe('a destination that hangs', () => {
     const audit = createInstance(
       {
         database: memoryAdapter({ clock: () => now }),
-        events: [Pinged],
+        events: { Pinged },
         keys: { kek: TEST_KEK },
         alerts: [
           {
@@ -205,7 +205,7 @@ describe('a destination that hangs', () => {
     );
 
     await audit.deliver();
-    await audit.context.run(CONTEXT, () => Pinged.log({ target: { id: 'x' } }));
+    await audit.context.run(CONTEXT, () => audit.log.Pinged({ target: { id: 'x' } }));
     await audit.seal();
 
     for (let run = 0; run < 5; run++) await audit.deliver();
@@ -246,7 +246,7 @@ describe('split storage', () => {
     const audit = createInstance(
       {
         database: memoryAdapter(),
-        events: [Pinged],
+        events: { Pinged },
         keys: { kek: TEST_KEK },
         storage: { log: memoryAdapter() },
         retention: { tiers: { standard: '1y' }, default: 'standard' },
@@ -266,7 +266,7 @@ describe('split storage', () => {
     const audit = createInstance(
       {
         database: intake,
-        events: [Pinged, Changed],
+        events: { Pinged, Changed },
         keys: { kek: TEST_KEK },
         storage: { log: remote },
         retention: { tiers: { standard: '1y' }, default: 'standard' },
@@ -275,12 +275,12 @@ describe('split storage', () => {
     );
 
     await audit.context.run(CONTEXT, () =>
-      intake.transaction((tx) => Changed.log({ tx, target: { id: 'kept' } })),
+      intake.transaction((tx) => audit.log.Changed({ tx, target: { id: 'kept' } })),
     );
     await expect(
       audit.context.run(CONTEXT, () =>
         intake.transaction(async (tx) => {
-          await Changed.log({ tx, target: { id: 'rolled_back' } });
+          await audit.log.Changed({ tx, target: { id: 'rolled_back' } });
           throw new Error('roll back');
         }),
       ),
@@ -307,14 +307,14 @@ describe('split storage', () => {
     const audit = createInstance(
       {
         database: intake,
-        events: [Pinged],
+        events: { Pinged },
         keys: { kek: TEST_KEK },
         storage: { log: memoryAdapter({ clock: () => now }) },
       },
       true,
     );
 
-    await audit.context.run(CONTEXT, () => Pinged.log({ target: { id: 'waiting' } }));
+    await audit.context.run(CONTEXT, () => audit.log.Pinged({ target: { id: 'waiting' } }));
     now = new Date(now.getTime() + 2 * 60_000);
 
     const waiting = await audit.health();
@@ -337,7 +337,7 @@ describe('split storage', () => {
     const audit = createInstance(
       {
         database: memoryAdapter(),
-        events: [Pinged],
+        events: { Pinged },
         keys: { kek: TEST_KEK },
         storage: { log: remote },
       },
@@ -346,7 +346,7 @@ describe('split storage', () => {
 
     for (const target of ['first', 'second']) {
       await audit.context.run(CONTEXT, () =>
-        Pinged.log({ target: { id: target }, idempotencyKey: 'pay_1' }),
+        audit.log.Pinged({ target: { id: target }, idempotencyKey: 'pay_1' }),
       );
     }
 
@@ -362,7 +362,7 @@ describe('split storage', () => {
         createInstance(
           {
             database,
-            events: [],
+            events: {},
             keys: { kek: TEST_KEK },
             storage: (storage === 'same' ? { log: database } : storage) as never,
             ...(sealing === undefined ? {} : { sealing }),
@@ -387,7 +387,7 @@ describe('split storage', () => {
     const audit = createInstance(
       {
         database: app,
-        events: [Changed, Coalesced],
+        events: { Changed, Coalesced },
         keys: { kek: TEST_KEK },
         storage: { log: log.adapter },
       },
@@ -399,9 +399,9 @@ describe('split storage', () => {
 
     await audit.context.run(CONTEXT, () =>
       app.transaction(async (tx) => {
-        await Changed.log({ tx, target: { id: 'm1' }, affectedUser: lin });
-        await Coalesced.log({ tx, target: { id: 'b' } });
-        await Coalesced.log({ tx, target: { id: 'b' } });
+        await audit.log.Changed({ tx, target: { id: 'm1' }, affectedUser: lin });
+        await audit.log.Coalesced({ tx, target: { id: 'b' } });
+        await audit.log.Coalesced({ tx, target: { id: 'b' } });
       }),
     );
 
@@ -431,7 +431,7 @@ describe('split storage', () => {
     const audit = createInstance(
       {
         database: app,
-        events: [Changed, Coalesced],
+        events: { Changed, Coalesced },
         keys: { kek: TEST_KEK },
         storage: { log: memoryAdapter({ clock: () => now }) },
       },
@@ -441,13 +441,13 @@ describe('split storage', () => {
 
     await audit.context.run(CONTEXT, async () => {
       await app.transaction(async (tx) => {
-        await Coalesced.log({ tx, target: { id: 'b' } });
-        await Coalesced.log({ tx, target: { id: 'b' } });
+        await audit.log.Coalesced({ tx, target: { id: 'b' } });
+        await audit.log.Coalesced({ tx, target: { id: 'b' } });
       });
       await expect(
         app.transaction(async (tx) => {
-          await Changed.log({ tx, target: { id: 'm1' }, affectedUser: { id: 'usr_gone' } });
-          await Coalesced.log({ tx, target: { id: 'b' } });
+          await audit.log.Changed({ tx, target: { id: 'm1' }, affectedUser: { id: 'usr_gone' } });
+          await audit.log.Coalesced({ tx, target: { id: 'b' } });
           throw new Error('roll back');
         }),
       ).rejects.toThrow('roll back');
@@ -482,7 +482,7 @@ describe('split storage', () => {
     const audit = createInstance(
       {
         database: app,
-        events: [Viewed],
+        events: { Viewed },
         keys: { kek: TEST_KEK },
         storage: { log },
         signing: { current: { keyId: 'sig_1', privateKey: await generateSigningKey() } },
@@ -506,9 +506,9 @@ describe('split storage', () => {
     }
 
     await audit.context.run(CONTEXT, async () => {
-      await Viewed.log({ target: { id: 'v1' }, affectedUser: person('usr_ada') });
-      await Viewed.log({ target: { id: 'v2' }, affectedUser: person('usr_bo') });
-      await Viewed.log({ target: { id: 'v3' }, affectedUser: person('usr_cy') });
+      await audit.log.Viewed({ target: { id: 'v1' }, affectedUser: person('usr_ada') });
+      await audit.log.Viewed({ target: { id: 'v2' }, affectedUser: person('usr_bo') });
+      await audit.log.Viewed({ target: { id: 'v3' }, affectedUser: person('usr_cy') });
     });
     await audit.forward();
     await audit.seal();
@@ -522,7 +522,7 @@ describe('split storage', () => {
     // Bo is in an entry still in the outbox when the purge runs: his key stays.
     now = new Date(now.getTime() + 2 * 86_400_000);
     await audit.context.run(CONTEXT, () =>
-      Viewed.log({ target: { id: 'v4' }, affectedUser: person('usr_bo') }),
+      audit.log.Viewed({ target: { id: 'v4' }, affectedUser: person('usr_bo') }),
     );
 
     const report = await audit.context.run(CONTEXT, () => audit.purge());
@@ -542,7 +542,7 @@ describe('alert rules', () => {
     const destination = { type: 'x', send: async () => undefined };
     function make(alerts: unknown) {
       return createInstance(
-        { database: memoryAdapter(), events: [], keys: { kek: TEST_KEK }, alerts: alerts as never },
+        { database: memoryAdapter(), events: {}, keys: { kek: TEST_KEK }, alerts: alerts as never },
         true,
       );
     }
@@ -566,7 +566,7 @@ describe('alert rules', () => {
       createInstance(
         {
           database: memoryAdapter(),
-          events: [],
+          events: {},
           keys: { kek: TEST_KEK },
           alerts: [{ id: 'typo', filter: 'actiom:foo', destination }],
         },

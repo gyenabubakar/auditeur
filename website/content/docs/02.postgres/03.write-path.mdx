@@ -1,12 +1,12 @@
 ---
 title: 'The write path'
-description: 'What one log() call does inside your Postgres transaction: the queries it runs, the rows it stores, idempotency and insert-only tables.'
+description: 'What one audit.log call does inside your Postgres transaction: the queries it runs, the rows it stores, idempotency and insert-only tables.'
 ---
 
 import Figure from '$components/docs/figure.astro';
 import WritePath from '$components/docs/figures/postgres/write-path.svelte';
 
-This page follows one `log()` call into the database: the queries it runs in your transaction, the rows it leaves
+This page follows one `audit.log.Event()` call into the database: the queries it runs in your transaction, the rows it leaves
 behind, and what stops anyone from changing them later. Read it when you want to know what Auditeur does to your
 database, or when you debug a write.
 
@@ -30,7 +30,7 @@ export const members = pgTable('members', {
 export const db = drizzle(process.env.DATABASE_URL!);
 ```
 
-Then the adapter, the `audit` instance, and the `Register` block that types `tx`:
+Then the adapter and the `audit` instance. Its `tx` type comes from the adapter:
 
 ```ts twoslash title="src/db.ts"
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
@@ -43,15 +43,9 @@ const database = drizzleAdapter(db);
 
 export const audit = auditeur({
   database,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
-
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
 ```
 
 ## In your transaction
@@ -74,21 +68,16 @@ export const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
 export const audit = auditeur({
   database,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
 // ---cut---
 import { eq } from 'drizzle-orm';
 
 await db.transaction(async (tx) => {
   await tx.update(members).set({ role: 'admin' }).where(eq(members.id, 'usr_lin'));
 
-  await MemberRoleUpdated.log({
+  await audit.log.MemberRoleUpdated({
     tx,
     tenantId: 'tenant_acme',
     actor: { type: 'user', user: { id: 'usr_ada', email: 'ada@acme.dev', name: 'Ada Moreau' } },
@@ -120,7 +109,7 @@ Here is what runs between `begin` and `commit`:
 
 If your transaction rolls back, nothing of the entry is left: not the row, not the key, not the queue place.
 
-A denial (`Event.deny()`) is the one exception. It is written in a transaction of its own, on another connection, so
+A denial (`audit.deny.Event()`) is the one exception. It is written in a transaction of its own, on another connection, so
 it is kept even when your transaction rolls back. A denial, or an event with `standalone: true` written without `tx`,
 reads its keys and inserts in that one short transaction, so a purge cleanup sees that its keys are in use too.
 
@@ -129,7 +118,7 @@ reads its keys and inserts in that one short transaction, so a purge cleanup see
 A write uses only the connection your transaction holds. The check of the tables, which runs before the first write of
 the process, runs in your transaction too. So a pool of one connection works, which matters on a platform such as
 Cloudflare Workers, where each request gets one connection. A denial needs a second connection while your transaction
-is open: with a pool of one, call `deny()` after your transaction ends, or give the pool at least two connections.
+is open: with a pool of one, call `audit.deny.Event()` after your transaction ends, or give the pool at least two connections.
 
 Two transactions that create keys for new people can wait for each other: one has created the key of Ada and wants the
 key of Lin, the other the reverse. To stop this from ending in a deadlock, a transaction that creates a key first takes a
@@ -139,7 +128,7 @@ Transactions that only read existing keys, and writes whose directory rows are s
 every write takes this lock, because the chain head is locked until the transaction ends anyway.
 
 When Postgres does end a transaction with a deadlock (`40P01`) or a serialization failure (`40001`), the error from
-`log()` is an `AuditAdapterError`, and its `code` is that Postgres code. A retry helper can then tell it from other
+`audit.log.Event()` is an `AuditAdapterError`, and its `code` is that Postgres code. A retry helper can then tell it from other
 errors:
 
 ```ts twoslash
@@ -257,7 +246,7 @@ adds it later, in `auditeur_seals`.
 ## Idempotency
 
 Pass an `idempotencyKey` when the same action may reach your code twice: a retried job, a webhook delivered again, a
-user who clicks twice. The second `log()` with a key already used in the tenant writes nothing and returns the first
+user who clicks twice. The second `audit.log.Event()` with a key already used in the tenant writes nothing and returns the first
 entry.
 
 ```ts twoslash title="src/members.ts"
@@ -276,14 +265,9 @@ export const db = drizzle(process.env.DATABASE_URL!);
 const database = drizzleAdapter(db);
 export const audit = auditeur({
   database,
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
-declare module 'auditeur' {
-  interface Register {
-    database: typeof database;
-  }
-}
 // ---cut---
 import { eq } from 'drizzle-orm';
 
@@ -292,7 +276,7 @@ function promoteLin(requestId: string) {
   return db.transaction(async (tx) => {
     await tx.update(members).set({ role: 'admin' }).where(eq(members.id, 'usr_lin'));
 
-    return MemberRoleUpdated.log({
+    return audit.log.MemberRoleUpdated({
       tx,
       idempotencyKey: `promote:${requestId}`,
       tenantId: 'tenant_acme',

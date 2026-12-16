@@ -79,7 +79,7 @@ if (process.env.BENCH_LOAD_ONLY === '1') {
 
 const audit = auditeur({
   database: postgresAdapter(pgDriver(pool), { schema }),
-  events: [],
+  events: {},
   keys: { kek: generateKek() },
   signing: { current: { keyId: 'sig_bench', privateKey: await generateSigningKey() } },
   retention: { tiers: { standard: '90d' }, default: 'standard' },

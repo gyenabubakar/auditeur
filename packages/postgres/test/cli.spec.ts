@@ -7,7 +7,7 @@ import { postgresAdapter } from '~/adapter/postgres-adapter.ts';
 import type { Io } from '~/cli/commands.ts';
 import { run } from './support/cli.ts';
 import { DATABASES, scratch } from './support/databases.ts';
-import { CONTEXT, EVENTS, roleChange, RoleChanged } from './support/events.ts';
+import { CONTEXT, EVENTS, roleChange } from './support/events.ts';
 import type { Scratch } from './support/databases.ts';
 
 const open: Scratch[] = [];
@@ -56,7 +56,7 @@ describe.skipIf(DATABASES.length === 0)('the CLI on Postgres', () => {
 
       await audit.context.run(CONTEXT, async () => {
         for (const role of ['a', 'b', 'c']) {
-          await db.transaction((tx) => audit.log(RoleChanged, roleChange(tx, role)));
+          await db.transaction((tx) => audit.log.RoleChanged(roleChange(tx, role)));
         }
       });
 
@@ -90,7 +90,7 @@ describe.skipIf(DATABASES.length === 0)('the CLI on Postgres', () => {
       });
 
       await audit.context.run(CONTEXT, () =>
-        db.transaction((tx) => audit.log(RoleChanged, roleChange(tx))),
+        db.transaction((tx) => audit.log.RoleChanged(roleChange(tx))),
       );
 
       await expect
@@ -162,7 +162,7 @@ describe.skipIf(DATABASES.length === 0)('the CLI on Postgres', () => {
       });
 
       await audit.context.run(CONTEXT, () =>
-        db.transaction((tx) => audit.log(RoleChanged, roleChange(tx))),
+        db.transaction((tx) => audit.log.RoleChanged(roleChange(tx))),
       );
       await audit.seal();
 
@@ -175,7 +175,7 @@ describe.skipIf(DATABASES.length === 0)('the CLI on Postgres', () => {
 
       // A second entry, sealed and signed by the command line with the key from the environment.
       await audit.context.run(CONTEXT, () =>
-        db.transaction((tx) => audit.log(RoleChanged, roleChange(tx, 'editor'))),
+        db.transaction((tx) => audit.log.RoleChanged(roleChange(tx, 'editor'))),
       );
 
       const signing = { ...cli, env: { ...cli.env, AUDITEUR_SIGNING_KEY: privateKey } };
@@ -223,7 +223,7 @@ describe.skipIf(DATABASES.length === 0)('the CLI on Postgres', () => {
       });
 
       await audit.context.run(CONTEXT, () =>
-        db.transaction((tx) => audit.log(RoleChanged, roleChange(tx))),
+        db.transaction((tx) => audit.log.RoleChanged(roleChange(tx))),
       );
 
       const cli = io(db);
@@ -286,7 +286,7 @@ describe.skipIf(DATABASES.length === 0)('the CLI on Postgres', () => {
       });
 
       await audit.context.run(CONTEXT, () =>
-        db.transaction((tx) => audit.log(RoleChanged, roleChange(tx))),
+        db.transaction((tx) => audit.log.RoleChanged(roleChange(tx))),
       );
 
       const cli = io(db);

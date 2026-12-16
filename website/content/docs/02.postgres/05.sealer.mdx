@@ -10,7 +10,7 @@ short version is in [How it works](/docs/getting-started/how-it-works/#sealing-a
 
 ## What "sealing" means
 
-When `log()` commits, the entry is a row in `auditeur_events` with its body and the SHA-256 hash of that body
+When `audit.log.Event()` commits, the entry is a row in `auditeur_events` with its body and the SHA-256 hash of that body
 (`body_hash`). Nothing links it to any other entry yet. If someone changed that row, or deleted it, no other row would
 show it.
 
@@ -54,7 +54,7 @@ then with a key the database never holds. See [signing](/docs/integrity/signing/
 
 |                                     | Tables                                                                                                                                                       |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Reads**                           | `auditeur_pending` (the queue `log()` writes to), `auditeur_events` (only `id`, `recorded_at`, `body_hash`), `auditeur_chain_heads`                          |
+| **Reads**                           | `auditeur_pending` (the queue `audit.log.Event()` writes to), `auditeur_events` (only `id`, `recorded_at`, `body_hash`), `auditeur_chain_heads`              |
 | **Writes**                          | `auditeur_seals`, `auditeur_chain_heads` (one row per tenant: the last sequence and hash), and it deletes the sealed entries from `auditeur_pending`         |
 | **With a signing key, also writes** | `auditeur_checkpoints`, `auditeur_certificates` (signed [erasure certificates](/docs/privacy/requests/#the-erasure-certificate)), `auditeur_anchor_receipts` |
 | **Never**                           | reads a body, decrypts anything, or changes an entry                                                                                                         |
@@ -66,13 +66,13 @@ The sealer hashes stored bytes. It never needs the [KEK](/docs/getting-started/h
 Sealing needs one lock per tenant. Two seals cannot take the same sequence number, so whoever seals must hold the
 tenant's chain head (its row in `auditeur_chain_heads`) until its transaction commits.
 
-If every `log()` sealed its own entry, each write would hold Acme's chain head until your business transaction
+If every `audit.log.Event()` sealed its own entry, each write would hold Acme's chain head until your business transaction
 committed. Every other request for Acme would wait behind it, one at a time, even though their data has nothing to do
 with each other. A slow transaction would slow everyone in the tenant.
 
 So by default Auditeur seals **after** commit, in a separate process:
 
-- **Your write never waits on a lock.** `log()` only inserts rows.
+- **Your write never waits on a lock.** `audit.log.Event()` only inserts rows.
 - **One lock per batch, not per entry.** The sealer takes the head once and seals up to 1000 entries in one
   transaction. On one tenant it seals about 20 940 entries per second ([performance](/docs/postgres/performance/)).
 - **The signing key stays out of the web app.** The sealer is the process that signs checkpoints. If an attacker gets
@@ -108,7 +108,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
 export const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   sealing: 'inline',
 });
@@ -139,7 +139,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
 const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   signing: {
     current: { keyId: 'sig_2026_12', privateKey: process.env.AUDITEUR_SIGNING_KEY! },
@@ -157,7 +157,7 @@ import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
   signing: {
     current: { keyId: 'sig_2026_12', privateKey: process.env.AUDITEUR_SIGNING_KEY! },
@@ -197,7 +197,7 @@ import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // ---cut---
@@ -271,7 +271,7 @@ import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const audit = auditeur({
   database: pgAdapter(pool),
-  events: [MemberRoleUpdated],
+  events: { MemberRoleUpdated },
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // ---cut---

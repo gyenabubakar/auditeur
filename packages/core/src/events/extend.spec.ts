@@ -4,12 +4,13 @@ import { createInstance } from '~/auditeur.ts';
 import { ImpersonationStarted } from '~/catalog/impersonation.ts';
 import { AuditConfigError } from '~/errors.ts';
 import { memoryAdapter } from '~/memory/adapter.ts';
+import { writerOf } from '~/named-methods.ts';
 import { d, toText } from '~/query/describe.ts';
 import { AuditLogViewed } from '~/query/internal-events.ts';
 import { TEST_KEK } from '~/testing/index.ts';
 import { defineEvent } from './define-event.ts';
 import { secret } from './markers.ts';
-import type { EventHandle } from './types.ts';
+import type { EventMap } from './types.ts';
 
 const ZOE = { id: 'usr_zoe', email: 'zoe@example.com', name: 'Zoë' };
 const CONTEXT = { tenantId: 'tenant_acme', actor: { type: 'user' as const, user: ZOE } };
@@ -33,7 +34,7 @@ const Mine = Exported.extend({
   describe: { en: (e, base) => d`${base} (ticket ${e.metadata.ticket})` },
 });
 
-function setup(events: EventHandle[]) {
+function setup<E extends EventMap>(events: E) {
   const audit = createInstance(
     {
       database: memoryAdapter(),
@@ -52,14 +53,14 @@ function setup(events: EventHandle[]) {
     return page.entries[0]!;
   }
 
-  return { audit, exported };
+  return { audit, writer: writerOf(audit), exported };
 }
 
 describe('Event.extend()', () => {
   it('changes the label, the description and the tier, even when the original is logged', async () => {
-    const t = setup([Mine]);
+    const t = setup({ Exported: Mine });
     const entry = await t.audit.context.run(CONTEXT, () =>
-      Exported.log({ target: REPORT, metadata: { ticket: 'T-9', token: 'tok' } }),
+      t.writer.log(Exported, { target: REPORT, metadata: { ticket: 'T-9', token: 'tok' } }),
     );
 
     expect(entry.tier).toBe('critical');
@@ -87,10 +88,10 @@ describe('Event.extend()', () => {
   });
 
   it('wins over its original when both are registered', async () => {
-    const t = setup([Exported, Mine]);
+    const t = setup({ Exported, Mine });
 
     await t.audit.context.run(CONTEXT, () =>
-      Mine.log({ target: REPORT, metadata: { ticket: 'T-1', token: 'tok' } }),
+      t.audit.log.Mine({ target: REPORT, metadata: { ticket: 'T-1', token: 'tok' } }),
     );
 
     expect((await t.exported('en')).label).toBe('Report downloaded');
@@ -99,10 +100,10 @@ describe('Event.extend()', () => {
 
   it('builds on an extension, keeping the first event as the original', async () => {
     const Again = Mine.extend({ label: { en: 'Report saved' } });
-    const t = setup([Again]);
+    const t = setup({ Again });
 
     await t.audit.context.run(CONTEXT, () =>
-      Exported.log({ target: REPORT, metadata: { ticket: 'T-2', token: 'tok' } }),
+      t.writer.log(Exported, { target: REPORT, metadata: { ticket: 'T-2', token: 'tok' } }),
     );
 
     const entry = await t.exported('en');
@@ -119,9 +120,9 @@ describe('Event.extend()', () => {
       describe: { en: (e) => d`${e.actor} noted ${e.metadata.note}` },
     });
     const Noted = Note.extend({ describe: { en: (_e, base) => d`${base}!` } });
-    const t = setup([Noted]);
+    const t = setup({ Noted });
 
-    await t.audit.context.run(CONTEXT, () => Note.log({ target: REPORT, metadata: {} }));
+    await t.audit.context.run(CONTEXT, () => t.audit.log.Noted({ target: REPORT, metadata: {} }));
 
     const page = await t.audit.context.run(CONTEXT, () =>
       t.audit.query({ filter: 'action:report.noted' }),

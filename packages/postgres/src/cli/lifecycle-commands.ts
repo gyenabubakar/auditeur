@@ -57,7 +57,7 @@ function instanceFor(
   return auditeur({
     database: postgresAdapter(db.driver, adapterOptions),
     ...(log === null ? {} : { storage: { log: postgresAdapter(log.driver, adapterOptions) } }),
-    events: [],
+    events: {},
     // The app's KEK id, if it set one: keys wrapped under it are refused under any other id.
     keys: kekId === undefined || kekId === '' ? { kek, ...readWith } : { kek, kekId, ...readWith },
     ...(signs ? { signing: { current: { keyId, privateKey } } } : {}),

@@ -6,10 +6,9 @@
 // inside SvelteKit.
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur } from 'auditeur';
-import { AuthLoginFailed, AuthLoginSucceeded, AuthLogout } from 'auditeur/events/auth';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres';
-import { EVENTS, MemberRoleChangeDenied, MemberRoleUpdated } from '#lib/server/audit/events.ts';
+import { EVENTS } from '#lib/server/audit/events.ts';
 import { members } from '#lib/server/db/schema.ts';
 
 type Role = (typeof members.$inferSelect)['role'];
@@ -40,7 +39,7 @@ function as(person: typeof ADA) {
 async function changeGrace(before: Role, after: Role): Promise<void> {
   await db.transaction(async (tx) => {
     await tx.update(members).set({ role: after }).where(eq(members.id, GRACE.id));
-    await as(ADA).log(MemberRoleUpdated, {
+    await as(ADA).log.MemberRoleUpdated({
       tx,
       target: { id: GRACE.id, name: GRACE.name },
       affectedUser: GRACE,
@@ -60,24 +59,24 @@ try {
           actor: { type: 'anonymous' },
           origin: { ip: '203.0.113.9', country: 'GB' },
         })
-        .log(AuthLoginFailed, {
+        .log.AuthLoginFailed({
           metadata: { identifier: person.email, reason: 'invalid_credentials' },
           affectedUser: person,
         });
     }
 
-    await as(person).log(AuthLoginSucceeded, { metadata: { method: 'password' } });
+    await as(person).log.AuthLoginSucceeded({ metadata: { method: 'password' } });
 
     if (day === 20) await changeGrace('editor', 'admin');
     if (day === 27) await changeGrace('admin', 'editor');
     if (day === 12 || day === 41) {
-      await as(ALAN).deny(MemberRoleChangeDenied, {
+      await as(ALAN).deny.MemberRoleChangeDenied({
         target: { id: ALAN.id, name: ALAN.name },
         reason: 'Only admins can change roles',
       });
     }
 
-    await as(person).log(AuthLogout, {});
+    await as(person).log.AuthLogout({});
   }
 
   console.log('Wrote the demo history. Run the sealer to seal it.');

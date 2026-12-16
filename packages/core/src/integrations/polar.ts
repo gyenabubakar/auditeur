@@ -29,7 +29,7 @@ export interface PolarLogInput {
 }
 
 /**
- * The `.log()` input for a verified Polar webhook event, for an event defined with
+ * The `audit.log.Event()` input for a verified Polar webhook event, for an event defined with
  * `source: 'external'` and a target. Polar is the actor, `data` is the target, and `occurredAt`
  * is Polar's `timestamp`. The idempotency key is the event id, so an event Polar sends twice is
  * written once. Nothing else from `data` is copied: it can hold personal data.
