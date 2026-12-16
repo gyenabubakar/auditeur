@@ -65,20 +65,24 @@ describe('the auditeur command', () => {
     expect((await importSigningKey('sig_2026_12', privateKey)).keyId).toBe('sig_2026_12');
   });
 
-  it('prints the config that type-tests/keys-generate.ts compiles', async () => {
-    const cli = io();
-    const typeTest = await readFile(
-      fileURLToPath(new URL('../../type-tests/keys-generate.ts', import.meta.url)),
-      'utf8',
-    );
-    const snippet = /\/\/ keys generate: start\n([\s\S]*?) {2}\/\/ keys generate: end/.exec(
-      typeTest,
-    )![1]!;
+  // Workers cannot read the type test from disk.
+  it.skipIf(globalThis.navigator?.userAgent === 'Cloudflare-Workers')(
+    'prints the config that type-tests/keys-generate.ts compiles',
+    async () => {
+      const cli = io();
+      const typeTest = await readFile(
+        fileURLToPath(new URL('../../type-tests/keys-generate.ts', import.meta.url)),
+        'utf8',
+      );
+      const snippet = /\/\/ keys generate: start\n([\s\S]*?) {2}\/\/ keys generate: end/.exec(
+        typeTest,
+      )![1]!;
 
-    await runCli(['keys', 'generate'], cli);
+      await runCli(['keys', 'generate'], cli);
 
-    expect(cli.stdout()).toContain(`In your config:\n${snippet}`);
-  });
+      expect(cli.stdout()).toContain(`In your config:\n${snippet}`);
+    },
+  );
 
   it('verifies a bundle file against a JWKS file', async () => {
     const db = memoryAdapter();

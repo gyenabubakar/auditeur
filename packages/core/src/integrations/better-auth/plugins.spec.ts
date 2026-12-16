@@ -9,6 +9,12 @@ import { HEADERS, ORIGIN, setup, withCookies } from './_test/setup.ts';
 import { softPasskey } from './_test/webauthn.ts';
 import { betterAuthEvents, loginFailedInput, loginSucceededInput } from './index.ts';
 
+// Only Node lets a test swap `node:dns` under a running module (syncBuiltinESMExports).
+const onNode =
+  !('Bun' in globalThis) &&
+  !('Deno' in globalThis) &&
+  globalThis.navigator?.userAgent !== 'Cloudflare-Workers';
+
 function actions(entries: { action: string }[]): string[] {
   return entries.map((entry) => entry.action);
 }
@@ -305,7 +311,7 @@ describe('the auditeur() plugin: SSO', () => {
   });
 
   // Written as a URL: better-auth 1.5.0 verifies only that form; later versions take both.
-  it('records a domain verified', async () => {
+  it.runIf(onNode)('records a domain verified', async () => {
     const { t, ada } = await withProvider('https://acme.dev');
     const { domainVerificationToken } = await t.call<{ domainVerificationToken: string }>(
       'requestDomainVerification',

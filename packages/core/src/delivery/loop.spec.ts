@@ -3,14 +3,16 @@ import { startLoop } from './loop.ts';
 
 describe('startLoop()', () => {
   it('keeps the process alive until it is stopped', async () => {
-    const timers: Array<{ hasRef(): boolean }> = [];
+    const refs: boolean[] = [];
     const setTimer = globalThis.setTimeout;
     const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
       ...args: Parameters<typeof setTimeout>
     ) => {
-      const timer = setTimer(...args);
+      const timer = setTimer(...args) as unknown as { hasRef(): boolean };
 
-      timers.push(timer as unknown as { hasRef(): boolean });
+      // Only the loop's own timers, checked after the loop is done with each one but before it
+      // fires: on Bun a timer that has fired no longer counts as keeping the process alive.
+      if (new Error().stack?.includes('loop.ts')) queueMicrotask(() => refs.push(timer.hasRef()));
 
       return timer;
     }) as typeof setTimeout);
@@ -28,7 +30,7 @@ describe('startLoop()', () => {
     await loop.stop();
     spy.mockRestore();
 
-    expect(timers.length).toBeGreaterThanOrEqual(4);
-    expect(timers.every((timer) => timer.hasRef())).toBe(true);
+    expect(refs.length).toBeGreaterThanOrEqual(4);
+    expect(refs.every(Boolean)).toBe(true);
   });
 });

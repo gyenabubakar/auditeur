@@ -86,8 +86,12 @@ jobs:
       - name: Format check
         run: pnpm format:check
 
+      # `pnpm typecheck` without the docs code blocks, which the `docs-code` job checks alongside.
       - name: Typecheck
-        run: pnpm typecheck
+        run: >-
+          pnpm run build &&
+          pnpm -r --parallel --filter '!@auditeur/website' run typecheck &&
+          pnpm --filter @auditeur/website exec astro check
 
       - name: Lint
         run: pnpm lint:check
@@ -107,6 +111,38 @@ jobs:
 
       - name: shadcn-svelte registry builds
         run: pnpm --filter @auditeur/shadcn-svelte build
+
+  # Type-checks every code block of the docs against the built packages. It takes minutes, so it
+  # runs beside the `checks` job instead of inside it.
+  docs-code:
+    name: Docs code blocks
+    needs: gate
+    if: needs.gate.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Check the docs code blocks
+        run: pnpm --filter @auditeur/website exec node scripts/check-code.ts
 
   # Installs the blocks with `shadcn-svelte add` into a fresh SvelteKit app and a fresh plain
   # Svelte + Vite app (no SvelteKit), then typechecks, builds and runs the block tests in both.
