@@ -1,10 +1,15 @@
 # auditeur
 
-Product audit logs for JS/TS apps: typed events, written in your own transaction,
-tamper-evident, privacy-aware, queryable as evidence. Runs on any JS runtime and stores data
-in your own Postgres database.
+Open-source audit logs for TypeScript, stored in your own Postgres: tamper-evident, verifiable,
+built for SOC 2, ISO 27001, HIPAA and GDPR.
 
-In development, not usable yet.
+Read the docs at [auditeur.gyen.dev](https://auditeur.gyen.dev).
+
+| Package                                   | What it is                                                     |
+| ----------------------------------------- | -------------------------------------------------------------- |
+| [`auditeur`](packages/core)               | The core: events, encryption, hashing, reads and the CLI.      |
+| [`@auditeur/postgres`](packages/postgres) | Postgres storage: tables, the write path, the sealer and keys. |
+| [`@auditeur/svelte`](packages/svelte)     | Headless Svelte 5 state for the audit log blocks.              |
 
 ## Security
 
