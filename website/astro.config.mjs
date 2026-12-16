@@ -17,6 +17,7 @@ import {
   remarkCallouts,
   reportErrors,
 } from './src/lib/markdown.ts';
+import { pagefindDev } from './src/lib/pagefind-dev.ts';
 
 /** @type {URL | undefined} */
 let buildCache;
@@ -31,6 +32,7 @@ export default defineConfig({
     // plugins from `markdown.processor` below.
     mdx(),
     sitemap(),
+    pagefindDev(),
     {
       // Astro only logs a page that fails to render; this turns those errors into a failed build.
       name: 'fail-on-markdown-errors',

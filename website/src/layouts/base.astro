@@ -110,7 +110,9 @@ const beaconToken = import.meta.env.PUBLIC_CF_BEACON_TOKEN;
           const copyCode = target.closest<HTMLButtonElement>('.copy-code');
 
           if (copyCode) {
-            await navigator.clipboard.writeText(copyCode.dataset.code ?? '');
+            const code =
+              copyCode.dataset.code ?? copyCode.closest<HTMLElement>('.code-block')?.dataset.code;
+            await navigator.clipboard.writeText(code ?? '');
             copyCode.textContent = 'Copied';
             setTimeout(() => (copyCode.textContent = 'Copy'), 1500);
             return;

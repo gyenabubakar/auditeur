@@ -1,13 +1,25 @@
 <script lang="ts">
   import { navigate } from 'astro:transitions/client';
   import FileTextIcon from '~icons/ph/file-text-duotone';
+  import HashIcon from '~icons/ph/hash';
   import * as Command from '$lib/components/ui/command/index.js';
 
   type Item = { title: string; href: string; label: string };
   /** `icon` is an SVG string rendered at build time from the chapter's frontmatter. */
   type Group = Item & { icon: string; pages: Item[] };
-  type Hit = { url: string; title: string; excerpt: string };
-  type PagefindPage = { url: string; excerpt: string; meta: { title: string } };
+  type Hit = { url: string; title: string; excerpt: string; section?: boolean };
+  type PagefindSection = {
+    url: string;
+    title: string;
+    excerpt: string;
+    weighted_locations: { balanced_score: number }[];
+  };
+  type PagefindPage = {
+    url: string;
+    excerpt: string;
+    meta: { title: string };
+    sub_results: PagefindSection[];
+  };
   type Pagefind = {
     init(): Promise<void>;
     debouncedSearch(
@@ -43,12 +55,15 @@
       if (pf) {
         const search = await pf.debouncedSearch(trimmed, {}, 150);
         if (!search) return;
-        const data = await Promise.all(search.results.slice(0, 10).map((result) => result.data()));
-        next = data.map((page) => ({
-          url: page.url,
-          title: page.meta.title,
-          excerpt: page.excerpt,
-        }));
+        const data = await Promise.all(search.results.slice(0, 8).map((result) => result.data()));
+        next = data.flatMap((page) => {
+          const sections = bestSections(page);
+          // Pagefind's page excerpt is often its best section's: show it once, on the section.
+          const shown = sections.some((section) => section.excerpt === page.excerpt);
+          const excerpt = shown ? '' : page.excerpt;
+
+          return [{ url: page.url, title: page.meta.title, excerpt }, ...sections];
+        });
       } else {
         const needle = trimmed.toLowerCase();
         next = all
@@ -71,11 +86,29 @@
       pagefind = await import(/* @vite-ignore */ path);
       await pagefind.init();
     } catch {
-      // No index in `astro dev`; fall back to matching titles.
+      // The index failed to load; fall back to matching titles.
       pagefindMissing = true;
     }
 
     return pagefind;
+  }
+
+  /** The page's two headings that match best, so a hit inside a long page links to its section. */
+  function bestSections(page: PagefindPage): Hit[] {
+    return page.sub_results
+      .filter((section) => section.url !== page.url)
+      .toSorted((a, b) => scoreOf(b) - scoreOf(a))
+      .slice(0, 2)
+      .map((section) => ({
+        url: section.url,
+        title: section.title,
+        excerpt: section.excerpt,
+        section: true,
+      }));
+  }
+
+  function scoreOf(section: PagefindSection): number {
+    return section.weighted_locations.reduce((sum, location) => sum + location.balanced_score, 0);
   }
 
   function go(href: string) {
@@ -98,8 +131,16 @@
       <Command.Empty>No results for “{query}”.</Command.Empty>
       <Command.Group>
         {#each hits as hit (hit.url)}
-          <Command.Item value={hit.url} onSelect={() => go(hit.url)} class="items-start py-2">
-            <FileTextIcon class="mt-0.5 size-3.75 text-muted-foreground" />
+          <Command.Item
+            value={hit.url}
+            onSelect={() => go(hit.url)}
+            class={['items-start py-2', hit.section && 'ps-8']}
+          >
+            {#if hit.section}
+              <HashIcon class="mt-0.5 size-3.75 text-muted-foreground" />
+            {:else}
+              <FileTextIcon class="mt-0.5 size-3.75 text-muted-foreground" />
+            {/if}
             <span class="flex min-w-0 flex-1 flex-col gap-0.5">
               <span class="font-medium text-foreground">{hit.title}</span>
               {#if hit.excerpt}

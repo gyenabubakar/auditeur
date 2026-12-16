@@ -357,7 +357,15 @@ export function rehypePierre() {
           parent.children[index] = {
             type: 'element',
             tagName: 'div',
-            properties: { className: ['code-block'], dataLang: lang },
+            // The code is drawn in a shadow root, which Pagefind cannot read, so it indexes `data-code` instead,
+            // at a lower weight than the prose.
+            properties: {
+              className: ['code-block'],
+              dataLang: lang,
+              dataCode: contents,
+              dataPagefindIndexAttrs: 'data-code',
+              dataPagefindWeight: '0.5',
+            },
             children: [
               rawNode(
                 `<diffs-container><template shadowrootmode="open">${prerenderedHTML}</template>${slots}</diffs-container>`,
@@ -369,7 +377,6 @@ export function rehypePierre() {
                   className: ['copy-code'],
                   type: 'button',
                   ariaLabel: 'Copy code',
-                  dataCode: contents,
                   dataPagefindIgnore: '',
                 },
                 children: [{ type: 'text', value: 'Copy' }],
