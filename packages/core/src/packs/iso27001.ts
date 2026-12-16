@@ -20,8 +20,27 @@ export const iso27001: CompliancePack = definePack({
       id: 'A.5.15',
       title: 'Access control',
       asks: 'Rules for physical and logical access to information are set and enforced, based on business and security needs.',
-      events: ['member.role_updated', 'api_key.scopes_updated'],
+      events: ['member.role_updated'],
+      optional: ['api_key.scopes_updated', 'agent.scopes_updated', 'agent.tools_updated'],
       evidence: [
+        {
+          question: 'Every change to what an AI agent may do: its scopes and its tools',
+          translations: {
+            de: 'Jede Änderung dessen, was ein KI-Agent darf: seine Berechtigungen und seine Tools',
+            fr: 'Chaque modification de ce qu’un agent d’IA peut faire : ses autorisations et ses outils',
+            es: 'Todos los cambios en lo que puede hacer un agente de IA: sus permisos y sus herramientas',
+            'pt-BR':
+              'Todas as alterações no que um agente de IA pode fazer: suas permissões e suas ferramentas',
+            it: 'Ogni modifica a ciò che un agente IA può fare: le sue autorizzazioni e i suoi strumenti',
+            nl: 'Elke wijziging in wat een AI-agent mag doen: zijn machtigingen en zijn tools',
+            ja: 'AIエージェントができることに対するすべての変更: スコープとツール',
+            'zh-CN': 'AI 代理可执行操作的每一次变更：其权限和工具',
+            ko: 'AI 에이전트가 할 수 있는 일에 대한 모든 변경: 권한과 도구',
+            ar: 'كل تغيير فيما يمكن لوكيل الذكاء الاصطناعي فعله: صلاحياته وأدواته',
+            he: 'כל שינוי במה שסוכן בינה מלאכותית רשאי לעשות: ההרשאות והכלים שלו',
+          },
+          filter: 'action:agent.scopes_updated action:agent.tools_updated outcome:allowed',
+        },
         {
           question: 'Every access that was refused',
           translations: {
@@ -66,13 +85,8 @@ export const iso27001: CompliancePack = definePack({
       id: 'A.5.16',
       title: 'Identity management',
       asks: 'Identities are managed over their whole life: created, used and removed.',
-      events: [
-        'member.invited',
-        'member.joined',
-        'member.removed',
-        'auth.username_changed',
-        'auth.phone_number_changed',
-      ],
+      events: ['member.invited', 'member.joined', 'member.removed'],
+      optional: ['auth.username_changed', 'auth.phone_number_changed'],
       evidence: [
         {
           question: 'Every identity added or removed',
@@ -120,8 +134,8 @@ export const iso27001: CompliancePack = definePack({
       id: 'A.5.17',
       title: 'Authentication information',
       asks: 'Passwords, keys and other secrets are given out and managed in a controlled way.',
-      events: [
-        'auth.password_changed',
+      events: ['auth.password_changed'],
+      optional: [
         'auth.passkey_added',
         'auth.passkey_removed',
         'api_key.created',
@@ -189,7 +203,8 @@ export const iso27001: CompliancePack = definePack({
       id: 'A.8.2',
       title: 'Privileged access rights',
       asks: 'Giving and using privileged access is limited and managed.',
-      events: ['member.role_updated', 'impersonation.started', 'impersonation.ended'],
+      events: ['member.role_updated'],
+      optional: ['impersonation.started', 'impersonation.ended'],
       evidence: [
         {
           question: 'Every role change',
@@ -241,9 +256,8 @@ export const iso27001: CompliancePack = definePack({
         'auth.login_blocked',
         'auth.mfa_enabled',
         'auth.mfa_disabled',
-        'auth.sso_enabled',
-        'auth.sso_disabled',
       ],
+      optional: ['auth.sso_enabled', 'auth.sso_disabled'],
       evidence: [
         {
           question: 'Every failed or blocked sign-in',
@@ -350,7 +364,8 @@ export const iso27001: CompliancePack = definePack({
       id: 'A.8.16',
       title: 'Monitoring activities',
       asks: 'Networks, systems and applications are watched for unusual behaviour, and action is taken.',
-      events: ['auth.login_failed', 'impersonation.started'],
+      events: ['auth.login_failed'],
+      optional: ['impersonation.started'],
       evidence: [
         {
           question: 'Failed sign-ins',

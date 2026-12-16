@@ -28,23 +28,27 @@ and [Evidence](/docs/compliance/evidence/) for how to answer a control's questio
   set it in your [retention](/docs/getting-started/how-it-works/#retention-and-purge) tiers.
 - **Alerts:** the pack expects no alert rules.
 - **Events:** from the [catalog](/docs/getting-started/catalog/) modules `auditeur/events/auth`, `members`,
-  `api-keys`, `workspace`, `impersonation` and `incident`, plus events Auditeur writes itself: `data.erased`,
+  `workspace` and `incident` (the optional ones also come from `api-keys`, `agents` and `impersonation`), plus events Auditeur writes itself: `data.erased`,
   `data.redacted`, `audit_log.purged`, `audit_log.viewed` and `audit_log.exported`.
 
 ## Controls
 
-| Control | Title                                      | Events                                                                                                                                              |
-| ------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A.5.15  | Access control                             | `member.role_updated`, `api_key.scopes_updated`                                                                                                     |
-| A.5.16  | Identity management                        | `member.invited`, `member.joined`, `member.removed`, `auth.username_changed`, `auth.phone_number_changed`                                           |
-| A.5.17  | Authentication information                 | `auth.password_changed`, `auth.passkey_added`, `auth.passkey_removed`, `api_key.created`, `api_key.updated`, `api_key.revoked`                      |
-| A.5.18  | Access rights                              | `member.role_updated`, `member.removed`, `workspace.owner_transferred`                                                                              |
-| A.5.26  | Response to information security incidents | `incident.acknowledged`, `incident.resolved`                                                                                                        |
-| A.8.2   | Privileged access rights                   | `member.role_updated`, `impersonation.started`, `impersonation.ended`                                                                               |
-| A.8.5   | Secure authentication                      | `auth.login_succeeded`, `auth.login_failed`, `auth.login_blocked`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.sso_enabled`, `auth.sso_disabled` |
-| A.8.10  | Information deletion                       | `data.erased`, `data.redacted`, `audit_log.purged`                                                                                                  |
-| A.8.15  | Logging                                    | `audit_log.viewed`, `audit_log.exported`                                                                                                            |
-| A.8.16  | Monitoring activities                      | `auth.login_failed`, `impersonation.started`                                                                                                        |
+An event with <sup>∗</sup> after it is optional: it counts only if your app uses the feature behind it (SSO, passkeys,
+a username or phone number, API keys, AI agents, impersonation). Startup does not require it, but it must be an event of the catalog, and the
+control's questions include it when you register it. The other events are required.
+
+| Control | Title                                      | Events                                                                                                                                                                                     |
+| ------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A.5.15  | Access control                             | `member.role_updated`, `api_key.scopes_updated`<sup>∗</sup>, `agent.scopes_updated`<sup>∗</sup>, `agent.tools_updated`<sup>∗</sup>                                                         |
+| A.5.16  | Identity management                        | `member.invited`, `member.joined`, `member.removed`, `auth.username_changed`<sup>∗</sup>, `auth.phone_number_changed`<sup>∗</sup>                                                          |
+| A.5.17  | Authentication information                 | `auth.password_changed`, `auth.passkey_added`<sup>∗</sup>, `auth.passkey_removed`<sup>∗</sup>, `api_key.created`<sup>∗</sup>, `api_key.updated`<sup>∗</sup>, `api_key.revoked`<sup>∗</sup> |
+| A.5.18  | Access rights                              | `member.role_updated`, `member.removed`, `workspace.owner_transferred`                                                                                                                     |
+| A.5.26  | Response to information security incidents | `incident.acknowledged`, `incident.resolved`                                                                                                                                               |
+| A.8.2   | Privileged access rights                   | `member.role_updated`, `impersonation.started`<sup>∗</sup>, `impersonation.ended`<sup>∗</sup>                                                                                              |
+| A.8.5   | Secure authentication                      | `auth.login_succeeded`, `auth.login_failed`, `auth.login_blocked`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.sso_enabled`<sup>∗</sup>, `auth.sso_disabled`<sup>∗</sup>                |
+| A.8.10  | Information deletion                       | `data.erased`, `data.redacted`, `audit_log.purged`                                                                                                                                         |
+| A.8.15  | Logging                                    | `audit_log.viewed`, `audit_log.exported`                                                                                                                                                   |
+| A.8.16  | Monitoring activities                      | `auth.login_failed`, `impersonation.started`<sup>∗</sup>                                                                                                                                   |
 
 ## Questions and limits, control by control
 
@@ -54,10 +58,11 @@ For each control: what it asks (in the pack's words), the questions `evidence()`
 
 Rules for physical and logical access to information are set and enforced, based on business and security needs.
 
-| Question                                    | Filter                                                                     |
-| ------------------------------------------- | -------------------------------------------------------------------------- |
-| Every access that was refused               | `outcome:denied`                                                           |
-| Every change to what a person or key may do | `action:member.role_updated action:api_key.scopes_updated outcome:allowed` |
+| Question                                                          | Filter                                                                     |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Every change to what an AI agent may do: its scopes and its tools | `action:agent.scopes_updated action:agent.tools_updated outcome:allowed`   |
+| Every access that was refused                                     | `outcome:denied`                                                           |
+| Every change to what a person or key may do                       | `action:member.role_updated action:api_key.scopes_updated outcome:allowed` |
 
 - The log shows the rules being applied, not the written access control policy.
 

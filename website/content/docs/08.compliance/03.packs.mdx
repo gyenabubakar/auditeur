@@ -10,36 +10,56 @@ control, which questions an auditor asks (as filters), and where the log stops. 
 ## Turn packs on
 
 Import the packs your audits use and pass them in `packs`. Each pack is a separate import, so the ones you do not use
-are never loaded:
+are never loaded. First, register the events the packs require. Both packs here take theirs from these catalog modules:
 
-```ts twoslash title="audit.ts"
-import { drizzleAdapter } from '@auditeur/postgres/drizzle';
-import { auditeur, defaultAlerts } from 'auditeur';
-import { webhook } from 'auditeur/destinations';
-import * as apiKeyEvents from 'auditeur/events/api-keys';
+```ts twoslash title="events.ts"
 import * as authEvents from 'auditeur/events/auth';
 import * as dataEvents from 'auditeur/events/data';
-import * as impersonationEvents from 'auditeur/events/impersonation';
 import * as incidentEvents from 'auditeur/events/incident';
 import * as memberEvents from 'auditeur/events/members';
 import * as workspaceEvents from 'auditeur/events/workspace';
+
+export const events = [
+  ...Object.values(authEvents),
+  ...Object.values(memberEvents),
+  ...Object.values(workspaceEvents),
+  ...Object.values(dataEvents),
+  ...Object.values(incidentEvents),
+];
+```
+
+Then pass the events and the packs to `auditeur()`:
+
+```ts twoslash title="audit.ts"
+// @filename: events.ts
+import * as authEvents from 'auditeur/events/auth';
+import * as dataEvents from 'auditeur/events/data';
+import * as incidentEvents from 'auditeur/events/incident';
+import * as memberEvents from 'auditeur/events/members';
+import * as workspaceEvents from 'auditeur/events/workspace';
+
+export const events = [
+  ...Object.values(authEvents),
+  ...Object.values(memberEvents),
+  ...Object.values(workspaceEvents),
+  ...Object.values(dataEvents),
+  ...Object.values(incidentEvents),
+];
+// @filename: audit.ts
+// ---cut---
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defaultAlerts } from 'auditeur';
+import { webhook } from 'auditeur/destinations';
 import { gdpr } from 'auditeur/packs/gdpr';
 import { soc2 } from 'auditeur/packs/soc2';
 import { drizzle } from 'drizzle-orm/postgres';
+import { events } from './events';
 
 const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [
-    ...Object.values(authEvents),
-    ...Object.values(memberEvents),
-    ...Object.values(apiKeyEvents),
-    ...Object.values(impersonationEvents),
-    ...Object.values(workspaceEvents),
-    ...Object.values(dataEvents),
-    ...Object.values(incidentEvents),
-  ],
+  events,
   keys: { kek: process.env.AUDITEUR_KEK! },
   retention: { tiers: { standard: '2y' }, default: 'standard' },
   alerts: defaultAlerts({
@@ -75,8 +95,13 @@ const control = soc2.controls.find((c) => c.id === 'CC6.3');
   "id": "CC6.3",
   "title": "Least privilege, and every change to it",
   "asks": "Access is given, changed and removed based on roles and least privilege, and each change is authorized.",
-  "events": ["member.role_updated", "api_key.scopes_updated", "workspace.owner_transferred"],
+  "events": ["member.role_updated", "workspace.owner_transferred"],
+  "optional": ["api_key.scopes_updated", "agent.scopes_updated", "agent.tools_updated"],
   "evidence": [
+    {
+      "question": "Every change to what an AI agent may do: its scopes and its tools",
+      "filter": "action:agent.scopes_updated action:agent.tools_updated outcome:allowed"
+    },
     {
       "question": "Every privilege change in the period",
       "filter": "action:member.role_updated action:api_key.scopes_updated action:workspace.owner_transferred outcome:allowed"
@@ -96,6 +121,11 @@ const control = soc2.controls.find((c) => c.id === 'CC6.3');
 - `asks` is what the control needs the system to show, in the pack's own words. The packs paraphrase every framework;
   they never quote it.
 - `events` are the actions that are evidence for the control. Each must be a registered event.
+- `optional` are actions that are evidence only when your app uses the feature behind them, such as SSO, AI agents or
+  API keys. They need not be registered, so an app without that feature starts. A name that is neither registered nor
+  in the [catalog](/docs/getting-started/catalog/) is an error, so a typo fails. If a control has no `events`, at least
+  one of its `optional` actions must be registered. Questions may use them. It can be left out. A registered optional
+  event that is never written is a warning in [coverage](/docs/compliance/coverage/), never an error.
 - `evidence` holds the questions. Each `filter` uses the [query syntax](/docs/reading/querying/). The period is added
   when you ask, so a filter never has `created:`.
 - `limits` say what the log cannot show for this control. They go into the README the auditor gets. Read them: they
@@ -112,7 +142,9 @@ framework's title and a note on how it is written), and two optional fields: `re
 | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A control names an action that no registered event writes                    | Its questions would always answer 0, which looks like "nothing happened". The message names the [catalog](/docs/getting-started/catalog/) module that has the event, if one does. |
 | A question's filter does not parse, or uses `created:`                       | The period sets `created:` for you.                                                                                                                                               |
-| A question asks about an action that its control's `events` do not list      | The startup check and coverage only look at `events`, so the question would not be checked. Patterns such as `member.*` are allowed.                                              |
+| A control's `optional` action is neither registered nor in the catalog       | It is most likely a typo, and the question would always answer 0.                                                                                                                 |
+| A control has no `events`, and none of its `optional` actions is registered  | The control would have no evidence at all.                                                                                                                                        |
+| A question asks about an action that its control does not list               | The startup check and coverage only look at `events` and `optional`, so the question would not be checked. Patterns such as `member.*` are allowed.                               |
 | The pack expects an alert rule id that is not in `alerts`                    | The control is about watching for something, and nothing is watching.                                                                                                             |
 | Two packs have the same `id`, or two controls in one pack have the same `id` | `evidence()` could not tell them apart.                                                                                                                                           |
 | `retention.minimum` is not a duration such as `90d`, `12w`, `18m` or `7y`    | Startup could not compare it with your retention tiers.                                                                                                                           |
@@ -121,7 +153,7 @@ Every error is listed at once, in one `AuditConfigError`:
 
 ```text
 AuditConfigError: The compliance packs do not fit this setup:
-- soc2 CC6.1: expects auth.sso_enabled, which no registered event writes (the catalog has them: auditeur/events/auth)
+- soc2 CC6.1: expects auth.login_succeeded, which no registered event writes (the catalog has them: auditeur/events/auth)
 - soc2: expects the alert rule mfa-disabled, which is not in the alerts option
 ```
 

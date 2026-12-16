@@ -71,7 +71,10 @@ function partOf(value: unknown): DescriptionPart {
 
   const object = value as Record<string, unknown>;
 
-  if (typeof object.type === 'string' && ACTOR_TYPES.has(object.type) && !('id' in object)) {
+  // An agent actor has an `id` too: only `onBehalfOf` tells it from a target of type `agent`.
+  const isActor = !('id' in object) || 'onBehalfOf' in object;
+
+  if (typeof object.type === 'string' && ACTOR_TYPES.has(object.type) && isActor) {
     return { kind: 'actor', actor: value as ActorView };
   }
 

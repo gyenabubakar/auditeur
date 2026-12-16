@@ -89,6 +89,9 @@ CREATE TABLE "auditeur_events" (
 	"outcome" text NOT NULL,
 	"changed_fields" text[] DEFAULT '{}'::text[] NOT NULL,
 	"request_id" text,
+	"call_id" text,
+	"agent_id" text,
+	"agent_name" text,
 	"country" char(2),
 	"occurred_at" timestamp with time zone,
 	"idempotency_key" text,
@@ -233,6 +236,9 @@ CREATE INDEX "auditeur_events_affected_user" ON "auditeur_events" ("tenant_id","
 CREATE INDEX "auditeur_events_target" ON "auditeur_events" ("tenant_id","target_type","target_id") WHERE "target_type" is not null;--> statement-breakpoint
 CREATE INDEX "auditeur_events_target_id" ON "auditeur_events" ("tenant_id","target_id",(coalesce("occurred_at", "recorded_at")) desc,"id" DESC NULLS LAST) WHERE "target_id" is not null;--> statement-breakpoint
 CREATE INDEX "auditeur_events_request" ON "auditeur_events" ("tenant_id","request_id") WHERE "request_id" is not null;--> statement-breakpoint
+CREATE INDEX "auditeur_events_call" ON "auditeur_events" ("tenant_id","call_id") WHERE "call_id" is not null;--> statement-breakpoint
+CREATE INDEX "auditeur_events_agent_id" ON "auditeur_events" ("tenant_id","agent_id",(coalesce("occurred_at", "recorded_at")) desc,"id" DESC NULLS LAST) WHERE "agent_id" is not null;--> statement-breakpoint
+CREATE INDEX "auditeur_events_agent_name" ON "auditeur_events" ("tenant_id","agent_name",(coalesce("occurred_at", "recorded_at")) desc,"id" DESC NULLS LAST) WHERE "agent_name" is not null;--> statement-breakpoint
 CREATE INDEX "auditeur_events_changed_fields" ON "auditeur_events" USING gin ("changed_fields");--> statement-breakpoint
 CREATE INDEX "auditeur_idempotency_event" ON "auditeur_idempotency" ("tenant_id","event_id");--> statement-breakpoint
 CREATE INDEX "auditeur_intake_order" ON "auditeur_intake" ("recorded_at","tenant_id","id");--> statement-breakpoint

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FIXTURE_EVENTS, FIXTURE_TENANT, writeFixture } from '~/adapter-tests/fixture.ts';
 import { createInstance } from '~/auditeur.ts';
+import * as agents from '~/catalog/agents.ts';
 import * as apiKeys from '~/catalog/api-keys.ts';
 import * as auth from '~/catalog/auth.ts';
 import * as data from '~/catalog/data.ts';
@@ -14,6 +15,7 @@ import * as workspace from '~/catalog/workspace.ts';
 import { defaultAlerts } from '~/delivery/alerts.ts';
 import { AuditConfigError, AuditPermissionError, AuditValidationError } from '~/errors.ts';
 import { defineEvent } from '~/events/index.ts';
+import { LIFECYCLE_EVENTS } from '~/lifecycle/events.ts';
 import { memoryAdapter } from '~/memory/adapter.ts';
 import { gdpr } from '~/packs/gdpr.ts';
 import { hipaa } from '~/packs/hipaa.ts';
@@ -23,10 +25,24 @@ import { ANY_METADATA } from '~/query/internal-events.ts';
 import { TEST_KEK } from '~/testing/index.ts';
 import type { AuditeurOptions } from '~/auditeur-types.ts';
 import type { EventHandle } from '~/events/types.ts';
+import { CATALOG_ACTIONS } from './catalog-actions.ts';
 import { definePack } from './check.ts';
 import type { CompliancePack } from './types.ts';
 
 const PACKS = [soc2, iso27001, hipaa, gdpr];
+const CATALOG_MODULES = [
+  agents,
+  apiKeys,
+  auth,
+  data,
+  impersonation,
+  incident,
+  members,
+  roles,
+  teams,
+  users,
+  workspace,
+];
 const ALERTS = defaultAlerts({ destination: { type: 'x', send: async () => undefined } });
 const CONTEXT = { tenantId: FIXTURE_TENANT, actor: { type: 'system' as const, name: 'auditor' } };
 
@@ -76,11 +92,11 @@ describe('the soc2 pack on the fixture', () => {
   // Counted by hand from the fixture rows, for 2026 and for March 2026.
   const YEAR: Record<string, number[]> = {
     'CC6.1': [3, 0],
-    'CC6.2': [0, 3, 0],
-    'CC6.3': [3, 1],
+    'CC6.2': [0, 0, 3, 0],
+    'CC6.3': [0, 3, 1],
     'CC6.4': [],
     'CC6.5': [],
-    'CC6.6': [0, 5],
+    'CC6.6': [0, 0, 5],
     'CC6.7': [2, 1],
     'CC7.1': [3],
     'CC7.2': [3, 1],
@@ -89,9 +105,9 @@ describe('the soc2 pack on the fixture', () => {
   };
 
   const MARCH: Record<string, number[]> = {
-    'CC6.2': [0, 1, 0],
-    'CC6.3': [0, 0],
-    'CC6.6': [0, 3],
+    'CC6.2': [0, 0, 1, 0],
+    'CC6.3': [0, 0, 0],
+    'CC6.6': [0, 0, 3],
     'CC6.7': [2, 0],
     'CC7.1': [1],
     'CC7.2': [3, 1],
@@ -123,7 +139,7 @@ describe('the soc2 pack on the fixture', () => {
     const evidence = await audit.context.run(CONTEXT, () =>
       audit.evidence({ pack: 'soc2', control: 'CC6.3', period: '2026', sample: 2 }),
     );
-    const [changes] = evidence.results;
+    const changes = evidence.results[1];
 
     expect(changes!.entries.map((entry) => entry.occurredAt)).toEqual([
       '2026-02-02T09:00:00.000Z',
@@ -145,7 +161,7 @@ describe('the soc2 pack on the fixture', () => {
       pack: 'soc2',
       control: 'CC6.3',
       period: '2026',
-      counts: [3, 1],
+      counts: [0, 3, 1],
     });
   });
 
@@ -205,15 +221,16 @@ describe('the soc2 pack on the fixture', () => {
 
     expect([...files.keys()]).toEqual([
       'README.md',
-      '01-every-privilege-change-in-the-period.csv',
-      '02-privilege-changes-that-were-refused.csv',
+      '01-every-change-to-what-an-ai-agent-may-do-its-scopes-and-its-t.csv',
+      '02-every-privilege-change-in-the-period.csv',
+      '03-privilege-changes-that-were-refused.csv',
       'bundle.ndjson',
     ]);
     expect(files.get('README.md')).toContain('Every privilege change in the period: **3** entries');
     expect(files.get('README.md')).toContain('not legal advice');
     // 3 comment lines, the header, then one line per entry.
     expect(
-      files.get('01-every-privilege-change-in-the-period.csv')!.trim().split('\n'),
+      files.get('02-every-privilege-change-in-the-period.csv')!.trim().split('\n'),
     ).toHaveLength(7);
     expect(files.get('bundle.ndjson')).toContain('"auditeur.bundle"');
   });
@@ -258,8 +275,52 @@ describe('pack checks at startup', () => {
     ).toThrow(/auth\.login_succeeded.*auditeur\/events\/auth/s);
   });
 
+  it('requires the incident events in the incident controls of every built-in pack', () => {
+    const ids = new Set(['CC7.3', 'CC7.4', '164.308(a)(1)(ii)(D)', '164.308(a)(6)(ii)', 'A.5.26']);
+    const controls = PACKS.flatMap((pack) => pack.controls).filter((c) => ids.has(c.id));
+
+    expect(controls).toHaveLength(ids.size);
+
+    for (const control of controls) {
+      expect(control.events.some((action) => action.startsWith('incident.'))).toBe(true);
+      expect(control.optional?.some((action) => action.startsWith('incident.'))).not.toBe(true);
+    }
+  });
+
+  it('reports a control that has no registered event at all', () => {
+    const Other = defineEvent('probe.other', { standalone: true });
+    const pack = definePack({
+      id: 'probe',
+      name: 'Probe',
+      version: '1.0.0',
+      source: { title: 'Ours', note: 'Ours.' },
+      controls: [
+        {
+          id: 'P.1',
+          title: 'Pings',
+          asks: 'Pings are logged.',
+          events: [],
+          optional: ['agent.connected'],
+          evidence: [],
+          limits: [],
+        },
+      ],
+    });
+    function make(events: EventHandle[]) {
+      return () =>
+        createInstance(
+          { database: memoryAdapter(), events, keys: { kek: TEST_KEK }, packs: [pack] },
+          true,
+        );
+    }
+
+    expect(make([Other as unknown as EventHandle])).toThrow(/P\.1.*has no registered event/s);
+    expect(make([agents.AgentConnected as unknown as EventHandle])).not.toThrow();
+  });
+
   it('starts with every built-in pack when the whole catalog is registered', () => {
     const events = [
+      agents,
       apiKeys,
       auth,
       data,
@@ -284,6 +345,78 @@ describe('pack checks at startup', () => {
         true,
       ),
     ).not.toThrow();
+  });
+
+  it('starts with every built-in pack when only the events they require are registered', () => {
+    const required = new Set(PACKS.flatMap((pack) => pack.controls.flatMap((c) => c.events)));
+    const events = CATALOG_MODULES.flatMap(
+      (module) => Object.values(module) as unknown as EventHandle[],
+    ).filter((event) => required.has(event.action));
+
+    expect(events.some((event) => event.action.startsWith('agent.'))).toBe(false);
+    expect(events.length).toBeGreaterThan(0);
+    expect(() =>
+      createInstance(
+        {
+          database: memoryAdapter(),
+          events,
+          keys: { kek: TEST_KEK },
+          alerts: ALERTS,
+          packs: PACKS,
+        },
+        true,
+      ),
+    ).not.toThrow();
+  });
+
+  it('fails on a typo in an optional name, and accepts a catalog or registered one', () => {
+    function pack(optional: string[]) {
+      return definePack({
+        id: 'mine',
+        name: 'Mine',
+        version: '1.0.0',
+        source: { title: 'Ours', note: 'Ours.' },
+        controls: [
+          {
+            id: 'X.1',
+            title: 'x',
+            asks: 'x',
+            events: ['member.removed'],
+            optional,
+            evidence: [{ question: 'Agents', filter: 'action:agent.connected' }],
+            limits: [],
+          },
+        ],
+      });
+    }
+
+    function make(optional: string[]) {
+      return createInstance(
+        {
+          database: memoryAdapter(),
+          events: [...FIXTURE_EVENTS],
+          keys: { kek: TEST_KEK },
+          packs: [pack(optional)],
+        },
+        true,
+      );
+    }
+
+    expect(() => make(['agent.connected'])).not.toThrow();
+    expect(() => make(['agent.conected'])).toThrow(
+      /optional agent\.conected, which is neither registered nor in the catalog/,
+    );
+  });
+
+  it('lists in CATALOG_ACTIONS every action the catalog defines', () => {
+    const lifecycle = new Set<string>(
+      [...LIFECYCLE_EVENTS].map((event) => (event as EventHandle).action),
+    );
+    const actions = CATALOG_MODULES.flatMap((module) =>
+      (Object.values(module) as unknown as EventHandle[]).map((event) => event.action),
+    ).filter((action) => !lifecycle.has(action));
+
+    expect([...CATALOG_ACTIONS].sort()).toEqual([...actions].sort());
   });
 
   it('refuses a bad filter, a created: filter, a missing alert and repeated ids', () => {
@@ -431,6 +564,43 @@ describe('coverage', () => {
 
     expect(errors).toEqual([]);
     expect(report.ok).toBe(true);
+  });
+
+  it('makes a registered optional event that was never written a warning', async () => {
+    const Optional = defineEvent('probe.optional', { standalone: true });
+    const optionalPack = definePack({
+      ...pack,
+      controls: [
+        {
+          ...pack.controls[0]!,
+          events: ['probe.noted'],
+          optional: ['probe.optional'],
+          evidence: [],
+        },
+      ],
+    });
+    const audit = createInstance(
+      {
+        database: memoryAdapter(),
+        events: [Noted, Optional],
+        keys: { kek: TEST_KEK },
+        packs: [optionalPack],
+      },
+      true,
+    );
+
+    await audit.context.run(CONTEXT, () => Noted.log({}));
+
+    const report = await audit.coverage();
+
+    expect(report.ok).toBe(true);
+    expect(report.findings).toContainEqual(
+      expect.objectContaining({
+        level: 'warning',
+        check: 'not_written',
+        message: expect.stringContaining('probe.optional'),
+      }),
+    );
   });
 
   it('makes a rare event a warning', async () => {

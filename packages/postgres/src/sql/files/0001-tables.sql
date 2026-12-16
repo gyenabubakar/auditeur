@@ -19,6 +19,9 @@ create table {{events}} (
   outcome          text        not null,
   changed_fields   text[]      not null default '{}',
   request_id       text,
+  call_id          text,
+  agent_id         text,
+  agent_name       text,
   country          char(2),
   occurred_at      timestamptz,
   idempotency_key  text,
@@ -43,6 +46,12 @@ create index auditeur_events_target on {{events}} (tenant_id, target_type, targe
 create index auditeur_events_target_id on {{events}} (tenant_id, target_id, (coalesce(occurred_at, recorded_at)) desc, id desc) where target_id is not null;
 --> statement-breakpoint
 create index auditeur_events_request on {{events}} (tenant_id, request_id) where request_id is not null;
+--> statement-breakpoint
+create index auditeur_events_call on {{events}} (tenant_id, call_id) where call_id is not null;
+--> statement-breakpoint
+create index auditeur_events_agent_id on {{events}} (tenant_id, agent_id, (coalesce(occurred_at, recorded_at)) desc, id desc) where agent_id is not null;
+--> statement-breakpoint
+create index auditeur_events_agent_name on {{events}} (tenant_id, agent_name, (coalesce(occurred_at, recorded_at)) desc, id desc) where agent_name is not null;
 --> statement-breakpoint
 create index auditeur_events_changed_fields on {{events}} using gin (changed_fields);
 --> statement-breakpoint

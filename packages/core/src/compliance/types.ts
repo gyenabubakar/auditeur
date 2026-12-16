@@ -35,6 +35,12 @@ export interface ControlMapping {
   asks: string;
   /** The actions that are evidence for it. Each must be a registered event. */
   events: readonly string[];
+  /**
+   * Actions that are evidence only when the app uses the feature behind them, such as SSO or AI
+   * agents. They need not be registered. A name that is neither registered nor in the catalog is
+   * an error, so a typo fails. Evidence questions may use them.
+   */
+  optional?: readonly string[];
   evidence: readonly EvidenceQuestion[];
   /** Where the log stops: what this evidence does not show. */
   limits: readonly string[];

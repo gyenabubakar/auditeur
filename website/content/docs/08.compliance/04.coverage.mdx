@@ -9,35 +9,55 @@ does. Run it in CI, and on a schedule in production.
 
 ## Setup
 
-The examples on this page use this instance, with the `soc2` pack:
+The examples on this page use the `soc2` pack. It requires events from these catalog modules:
 
-```ts twoslash title="audit.ts"
-import { drizzleAdapter } from '@auditeur/postgres/drizzle';
-import { auditeur, defaultAlerts } from 'auditeur';
-import { webhook } from 'auditeur/destinations';
-import * as apiKeyEvents from 'auditeur/events/api-keys';
+```ts twoslash title="events.ts"
 import * as authEvents from 'auditeur/events/auth';
 import * as dataEvents from 'auditeur/events/data';
-import * as impersonationEvents from 'auditeur/events/impersonation';
 import * as incidentEvents from 'auditeur/events/incident';
 import * as memberEvents from 'auditeur/events/members';
 import * as workspaceEvents from 'auditeur/events/workspace';
+
+export const events = [
+  ...Object.values(authEvents),
+  ...Object.values(memberEvents),
+  ...Object.values(workspaceEvents),
+  ...Object.values(dataEvents),
+  ...Object.values(incidentEvents),
+];
+```
+
+The instance passes them to `auditeur()` with the pack:
+
+```ts twoslash title="audit.ts"
+// @filename: events.ts
+import * as authEvents from 'auditeur/events/auth';
+import * as dataEvents from 'auditeur/events/data';
+import * as incidentEvents from 'auditeur/events/incident';
+import * as memberEvents from 'auditeur/events/members';
+import * as workspaceEvents from 'auditeur/events/workspace';
+
+export const events = [
+  ...Object.values(authEvents),
+  ...Object.values(memberEvents),
+  ...Object.values(workspaceEvents),
+  ...Object.values(dataEvents),
+  ...Object.values(incidentEvents),
+];
+// @filename: audit.ts
+// ---cut---
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defaultAlerts } from 'auditeur';
+import { webhook } from 'auditeur/destinations';
 import { soc2 } from 'auditeur/packs/soc2';
 import { drizzle } from 'drizzle-orm/postgres';
+import { events } from './events';
 
 const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [
-    ...Object.values(authEvents),
-    ...Object.values(memberEvents),
-    ...Object.values(apiKeyEvents),
-    ...Object.values(impersonationEvents),
-    ...Object.values(workspaceEvents),
-    ...Object.values(dataEvents),
-    ...Object.values(incidentEvents),
-  ],
+  events,
   keys: { kek: process.env.AUDITEUR_KEK! },
   retention: { tiers: { standard: '2y' }, default: 'standard' },
   alerts: defaultAlerts({
@@ -56,10 +76,8 @@ export const audit = auditeur({
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur, defaultAlerts } from 'auditeur';
 import { webhook } from 'auditeur/destinations';
-import * as apiKeyEvents from 'auditeur/events/api-keys';
 import * as authEvents from 'auditeur/events/auth';
 import * as dataEvents from 'auditeur/events/data';
-import * as impersonationEvents from 'auditeur/events/impersonation';
 import * as incidentEvents from 'auditeur/events/incident';
 import * as memberEvents from 'auditeur/events/members';
 import * as workspaceEvents from 'auditeur/events/workspace';
@@ -73,8 +91,6 @@ export const audit = auditeur({
   events: [
     ...Object.values(authEvents),
     ...Object.values(memberEvents),
-    ...Object.values(apiKeyEvents),
-    ...Object.values(impersonationEvents),
     ...Object.values(workspaceEvents),
     ...Object.values(dataEvents),
     ...Object.values(incidentEvents),
@@ -114,20 +130,23 @@ Errors found.
 
 ## What it checks
 
-| Check         | Level            | What it finds                                                                                                                                                                                                                            |
-| ------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `not_written` | error or warning | A registered event with no entries in `days`. An **error** when a pack control lists it, because that control's evidence would be empty. A warning for every other event.                                                                |
-| `pack`        | error            | The same checks as startup: unregistered events, bad filters, missing alerts. Startup already refuses these, so you rarely see them here.                                                                                                |
-| `retention`   | warning          | A tier that keeps one of a pack's events for less than the pack's `retention.minimum`.                                                                                                                                                   |
-| `unmarked`    | warning          | Only with `tenantId`: fields in the tenant's 200 newest entries that look like an email, an IP address or a token but have no [privacy marker](/docs/getting-started/how-it-works/#personal-data-markers).                               |
-| `sealing`     | warning          | Entries waiting to be [sealed](/docs/getting-started/how-it-works/#sealing-and-the-sealer) for more than a minute.                                                                                                                       |
-| `anchors`     | warning          | An [anchor](/docs/getting-started/how-it-works/#anchor) with a [checkpoint](/docs/getting-started/how-it-works/#checkpoint) that has waited more than an hour to be copied to it, or that holds a copy that differs from the database's. |
-| `streams`     | warning          | A [log stream](/docs/delivery/streams/) that keeps failing.                                                                                                                                                                              |
-| `tables`      | error            | Problems with the database tables that `health()` finds.                                                                                                                                                                                 |
-| `setup`       | warning          | What `health()` warns about, such as no signing key, no anchor or no retention.                                                                                                                                                          |
+| Check         | Level            | What it finds                                                                                                                                                                                                                                                                                                  |
+| ------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `not_written` | error or warning | A registered event with no entries in `days`. An **error** when a pack control requires it (`events`), because that control's evidence would be empty. A warning for every other event, including a control's `optional` events: an app that registers the agent events but has no agent activity yet is fine. |
+| `pack`        | error            | The same checks as startup: unregistered events, bad filters, missing alerts. Startup already refuses these, so you rarely see them here.                                                                                                                                                                      |
+| `retention`   | warning          | A tier that keeps one of a pack's events for less than the pack's `retention.minimum`.                                                                                                                                                                                                                         |
+| `unmarked`    | warning          | Only with `tenantId`: fields in the tenant's 200 newest entries that look like an email, an IP address or a token but have no [privacy marker](/docs/getting-started/how-it-works/#personal-data-markers).                                                                                                     |
+| `sealing`     | warning          | Entries waiting to be [sealed](/docs/getting-started/how-it-works/#sealing-and-the-sealer) for more than a minute.                                                                                                                                                                                             |
+| `anchors`     | warning          | An [anchor](/docs/getting-started/how-it-works/#anchor) with a [checkpoint](/docs/getting-started/how-it-works/#checkpoint) that has waited more than an hour to be copied to it, or that holds a copy that differs from the database's.                                                                       |
+| `streams`     | warning          | A [log stream](/docs/delivery/streams/) that keeps failing.                                                                                                                                                                                                                                                    |
+| `tables`      | error            | Problems with the database tables that `health()` finds.                                                                                                                                                                                                                                                       |
+| `setup`       | warning          | What `health()` warns about, such as no signing key, no anchor or no retention.                                                                                                                                                                                                                                |
 
 Events Auditeur writes itself, such as `data.erased`, `audit_log.viewed` and `audit_log.evidence_generated`, are never
 reported: no call site in your app can be missing for them.
+
+An `optional` event of a pack counts only when you register it. If you register it and it has no entries, the finding
+is a warning, because the feature may not be used yet. An optional event you do not register is not reported.
 
 ### Rare events
 
@@ -139,10 +158,8 @@ instead of errors:
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur, defaultAlerts } from 'auditeur';
 import { webhook } from 'auditeur/destinations';
-import * as apiKeyEvents from 'auditeur/events/api-keys';
 import * as authEvents from 'auditeur/events/auth';
 import * as dataEvents from 'auditeur/events/data';
-import * as impersonationEvents from 'auditeur/events/impersonation';
 import * as incidentEvents from 'auditeur/events/incident';
 import * as memberEvents from 'auditeur/events/members';
 import * as workspaceEvents from 'auditeur/events/workspace';
@@ -156,8 +173,6 @@ export const audit = auditeur({
   events: [
     ...Object.values(authEvents),
     ...Object.values(memberEvents),
-    ...Object.values(apiKeyEvents),
-    ...Object.values(impersonationEvents),
     ...Object.values(workspaceEvents),
     ...Object.values(dataEvents),
     ...Object.values(incidentEvents),

@@ -94,6 +94,7 @@ for (let sequence = 1; sequence <= count; sequence++) {
     changes: null,
     origin: null,
     requestId: null,
+    callId: null,
     occurredAt: null,
     idempotencyKey: null,
     tier: null,

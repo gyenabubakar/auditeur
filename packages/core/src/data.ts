@@ -23,6 +23,39 @@ export function identifier(value: string, where: string): string {
   return wellFormed(value, where);
 }
 
+/** The longest name, id or label a client may give: an agent's name, a tool's name. */
+export const MAX_LABEL = 200;
+
+/**
+ * Like `identifier()`, for a name or id a client can choose, such as an agent's: it also has a
+ * length limit, because search columns are indexed and an index row has a size limit.
+ */
+export function label(value: string, where: string): string {
+  identifier(value, where);
+
+  if (value.length > MAX_LABEL) {
+    throw new AuditValidationError(`${where} must be at most ${MAX_LABEL} characters`);
+  }
+
+  return value;
+}
+
+const LONE_SURROGATES = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/**
+ * Makes text a client chose safe to store, instead of failing the write: a lone surrogate
+ * becomes U+FFFD, and the text is cut to `max` characters.
+ */
+export function clamp(value: string, max: number): string {
+  const text = value.replace(LONE_SURROGATES, '�');
+
+  if (text.length <= max) return text;
+
+  const cut = text.slice(0, max);
+
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+}
+
 /**
  * Checks caller data against spec section 3.3 and returns it as plain JSON: object members
  * set to `undefined` are removed, and anything else that is not JSON is rejected, never

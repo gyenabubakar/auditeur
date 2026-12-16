@@ -19,6 +19,9 @@ export function matches(entry: StoredEntry, filter: ResolvedFilter): boolean {
     anyOf(filter.changed, (field) => index.changedFields.includes(field)) &&
     anyOf(filter.country, (country) => index.country === country) &&
     anyOf(filter.requestId, (id) => index.requestId === id) &&
+    anyOf(filter.call, (id) => index.callId === id) &&
+    anyOf(filter.agent, (id) => index.agentId === id) &&
+    anyOf(filter.agentName, (name) => index.agentName === name) &&
     anyOf(
       filter.created,
       (range) =>

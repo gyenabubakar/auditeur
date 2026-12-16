@@ -22,6 +22,12 @@ export interface IndexColumns {
   outcome: Outcome;
   changedFields: string[];
   requestId: string | null;
+  /** The agent tool call during which the entry was written. */
+  callId: string | null;
+  /** For an agent actor: its id, if it has one. */
+  agentId: string | null;
+  /** For an agent actor: its name. */
+  agentName: string | null;
   country: string | null;
   /** Set for external entries only. For internal ones, the column holds `recordedAt`. */
   occurredAt: string | null;

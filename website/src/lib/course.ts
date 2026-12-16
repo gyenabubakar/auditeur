@@ -6,6 +6,7 @@ export type Lesson = {
   id: string;
   href: string;
   title: string;
+  sidebarTitle: string;
   description: string;
   label: string;
   entry: Page;
@@ -59,6 +60,7 @@ function toLesson(entry: Page, id: string, label: string): Lesson {
     href: hrefOf(entry.id),
     label,
     title: entry.data.title,
+    sidebarTitle: entry.data.sidebarTitle ?? entry.data.title,
     description: entry.data.description,
     entry,
   };

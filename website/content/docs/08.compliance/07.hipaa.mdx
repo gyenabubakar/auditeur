@@ -34,22 +34,26 @@ only.
   audit logs fall under it is debated, so the pack takes the safe reading. Startup warns if a
   [retention](/docs/getting-started/how-it-works/#retention-and-purge) tier keeps one of its events for less.
 - **Alerts:** the pack expects no alert rules.
-- **Events:** from the [catalog](/docs/getting-started/catalog/) modules `auditeur/events/auth`, `members`,
-  `api-keys`, `impersonation` and `incident`, plus Auditeur's own `audit_log.viewed` and `audit_log.exported`.
+- **Events:** from the [catalog](/docs/getting-started/catalog/) modules `auditeur/events/auth`, `members` and
+  `incident` (the optional ones also come from `api-keys` and `impersonation`), plus Auditeur's own `audit_log.viewed` and `audit_log.exported`.
 - **Changes and refusals:** questions about changes count only changes that went through (`outcome:allowed`).
 
 ## Standards
 
-| Standard             | Title                                 | Events                                                                                                                                                                                          |
-| -------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 164.312(b)           | Audit controls                        | `audit_log.viewed`, `audit_log.exported`                                                                                                                                                        |
-| 164.312(a)(1)        | Access control                        | `member.role_updated`, `member.removed`, `impersonation.started`                                                                                                                                |
-| 164.312(d)           | Person or entity authentication       | `auth.login_succeeded`, `auth.login_failed`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.passkey_added`, `auth.passkey_removed`, `auth.sso_enabled`, `auth.sso_updated`, `auth.sso_disabled` |
-| 164.308(a)(1)(ii)(D) | Information system activity review    | `audit_log.viewed`, `audit_log.exported`, `incident.acknowledged`                                                                                                                               |
-| 164.308(a)(3)(ii)(C) | Termination procedures                | `member.removed`, `auth.sessions_revoked`, `api_key.revoked`, `api_key.expired`                                                                                                                 |
-| 164.308(a)(4)(ii)(C) | Access establishment and modification | `member.invited`, `member.joined`, `member.role_updated`, `api_key.updated`                                                                                                                     |
-| 164.308(a)(5)(ii)(C) | Log-in monitoring                     | `auth.login_failed`, `auth.login_blocked`                                                                                                                                                       |
-| 164.308(a)(6)(ii)    | Response and reporting                | `incident.acknowledged`, `incident.resolved`                                                                                                                                                    |
+An event with <sup>∗</sup> after it is optional: it counts only if your app uses the feature behind it (SSO, passkeys,
+API keys, impersonation). Startup does not require it, but it must be an event of the catalog, and the standard's
+questions include it when you register it. The other events are required.
+
+| Standard             | Title                                 | Events                                                                                                                                                                                                                                                      |
+| -------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 164.312(b)           | Audit controls                        | `audit_log.viewed`, `audit_log.exported`                                                                                                                                                                                                                    |
+| 164.312(a)(1)        | Access control                        | `member.role_updated`, `member.removed`, `impersonation.started`<sup>∗</sup>                                                                                                                                                                                |
+| 164.312(d)           | Person or entity authentication       | `auth.login_succeeded`, `auth.login_failed`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.passkey_added`<sup>∗</sup>, `auth.passkey_removed`<sup>∗</sup>, `auth.sso_enabled`<sup>∗</sup>, `auth.sso_updated`<sup>∗</sup>, `auth.sso_disabled`<sup>∗</sup> |
+| 164.308(a)(1)(ii)(D) | Information system activity review    | `audit_log.viewed`, `audit_log.exported`, `incident.acknowledged`                                                                                                                                                                                           |
+| 164.308(a)(3)(ii)(C) | Termination procedures                | `member.removed`, `auth.sessions_revoked`, `api_key.revoked`<sup>∗</sup>, `api_key.expired`<sup>∗</sup>                                                                                                                                                     |
+| 164.308(a)(4)(ii)(C) | Access establishment and modification | `member.invited`, `member.joined`, `member.role_updated`, `api_key.updated`<sup>∗</sup>                                                                                                                                                                     |
+| 164.308(a)(5)(ii)(C) | Log-in monitoring                     | `auth.login_failed`, `auth.login_blocked`                                                                                                                                                                                                                   |
+| 164.308(a)(6)(ii)    | Response and reporting                | `incident.acknowledged`, `incident.resolved`                                                                                                                                                                                                                |
 
 ## Questions and limits, standard by standard
 

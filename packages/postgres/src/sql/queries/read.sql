@@ -8,6 +8,7 @@ select e.tenant_id, e.id, e.format::text as format,
     'action', e.action, 'actorType', e.actor_type, 'actorId', e.actor_id,
     'affectedUserId', e.affected_user_id, 'targetType', e.target_type, 'targetId', e.target_id,
     'outcome', e.outcome, 'changedFields', to_json(e.changed_fields), 'requestId', e.request_id,
+    'callId', e.call_id, 'agentId', e.agent_id, 'agentName', e.agent_name,
     'country', e.country,
     'occurredAt', to_char(e.occurred_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'idempotencyKey', e.idempotency_key, 'tier', e.tier

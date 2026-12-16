@@ -123,13 +123,8 @@ export const gdpr: CompliancePack = definePack({
       id: 'Art. 32',
       title: 'Security of processing',
       asks: 'Technical and organisational measures give security that fits the risk, including a way to test them regularly.',
-      events: [
-        'auth.login_failed',
-        'auth.mfa_disabled',
-        'auth.sso_disabled',
-        'member.role_updated',
-        'impersonation.started',
-      ],
+      events: ['auth.login_failed', 'auth.mfa_disabled', 'member.role_updated'],
+      optional: ['auth.sso_disabled', 'impersonation.started'],
       evidence: [
         {
           question: 'Every access that was refused',

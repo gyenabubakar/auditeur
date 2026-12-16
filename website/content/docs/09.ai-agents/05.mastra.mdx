@@ -1,0 +1,225 @@
+---
+title: 'Audit log for Mastra agents'
+sidebarTitle: 'Mastra'
+description: 'Log every tool call of a Mastra agent (createTool, agent.generate) with auditToolCall(): the agent, the person it acts for, requireApproval decisions and what the tool changed.'
+icon: ph-lighthouse
+---
+
+Mastra has no adapter of its own. You wrap the `execute` of each tool with `auditToolCall()`, the function every
+adapter of Auditeur uses. It runs your function, logs the call with the agent from the context, and throws again what
+your function threw. The entries your function writes carry the call's ID. The ideas behind it are in
+[AI agents & MCP](/docs/ai-agents/).
+
+## Setup
+
+Register the agent events and your own event. `document.updated` is the event the tool writes:
+
+```ts twoslash title="audit.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const DocumentUpdated = defineEvent('document.updated', {
+  standalone: true,
+  target: 'document',
+  changes: z.object({ title: z.string() }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+## A worked example
+
+First, write the work of the tool as a function. It logs `document.updated` where the change happens:
+
+```ts twoslash title="rename.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const DocumentUpdated = defineEvent('document.updated', {
+  standalone: true,
+  target: 'document',
+  changes: z.object({ title: z.string() }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: rename.ts
+// ---cut---
+import { DocumentUpdated } from './audit';
+
+export async function rename(id: string, title: string) {
+  await DocumentUpdated.log({
+    target: { id },
+    changes: { before: null, after: { title } },
+  });
+
+  return { renamed: id };
+}
+```
+
+Create the tool with `createTool()` and wrap that work. `ctx.agent.toolCallId` is Mastra's own ID for the call: pass it
+as `toolCallId`, so you can match the entry to Mastra's records. `keep` names the arguments whose values are stored:
+
+```ts twoslash title="rename-tool.ts"
+// @filename: rename.ts
+export declare function rename(id: string, title: string): Promise<{ renamed: string }>;
+// @filename: rename-tool.ts
+// ---cut---
+import { createTool } from '@mastra/core/tools';
+import { auditToolCall } from 'auditeur/integrations/agents';
+import * as z from 'zod';
+import { rename } from './rename';
+
+export const renameDocument = createTool({
+  id: 'rename_document',
+  description: 'Rename a document',
+  inputSchema: z.object({ id: z.string(), title: z.string() }),
+  execute: ({ id, title }, ctx) =>
+    auditToolCall(
+      {
+        tool: 'rename_document',
+        toolCallId: ctx.agent?.toolCallId,
+        arguments: { id, title },
+        keep: ['id'],
+      },
+      () => rename(id, title),
+    ),
+});
+```
+
+Then run the agent inside the context that holds the agent of the audit log. The context follows the call into the
+tool:
+
+```ts twoslash title="ask.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const DocumentUpdated = defineEvent('document.updated', {
+  standalone: true,
+  target: 'document',
+  changes: z.object({ title: z.string() }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: rename-tool.ts
+import { createTool } from '@mastra/core/tools';
+import * as z from 'zod';
+
+export const renameDocument = createTool({
+  id: 'rename_document',
+  description: 'Rename a document',
+  inputSchema: z.object({ id: z.string(), title: z.string() }),
+  execute: async ({ id }) => ({ renamed: id }),
+});
+// @filename: ask.ts
+// ---cut---
+import { Agent } from '@mastra/core/agent';
+import { audit } from './audit';
+import { renameDocument } from './rename-tool';
+
+const assistant = new Agent({
+  id: 'assistant',
+  name: 'Assistant',
+  instructions: 'Help with documents.',
+  model: 'openai/gpt-5',
+  tools: { renameDocument },
+});
+
+const lin = { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' };
+
+export function ask(prompt: string) {
+  return audit.context.run(
+    {
+      tenantId: 'tenant_acme',
+      actor: { type: 'user', user: lin },
+      agent: { id: 'assistant', name: 'Assistant', verified: true, onBehalfOf: lin },
+    },
+    () => assistant.generate(prompt, { maxSteps: 5 }),
+  );
+}
+```
+
+The log has one `agent.tool_called` entry per call, and the `document.updated` entry with the agent as its actor and the
+same `callId`. A tool that throws is `tool_error`, with the message. Pass `readOnly: true` to `auditToolCall()` for a
+tool that only reads: Mastra has no flag for it. See [Reads](/docs/ai-agents/#reads).
+
+## Approvals
+
+With `requireApproval: true` on the tool, `agent.generate()` returns with `finishReason: 'suspended'` and the tool has
+not run. Your app asks a person, then calls `agent.approveToolCallGenerate()` with the run's ID. The tool runs in that
+second request, so that request must set the agent in the context again. Mastra does not record who approved, so the
+app passes the approval to `auditToolCall()` in the tool, from its own record of the answer:
+
+```ts twoslash title="approve.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const DocumentUpdated = defineEvent('document.updated', {
+  standalone: true,
+  target: 'document',
+  changes: z.object({ title: z.string() }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: ask.ts
+export declare const assistant: import('@mastra/core/agent').Agent;
+// @filename: approve.ts
+// ---cut---
+import { audit } from './audit';
+import { assistant } from './ask';
+
+const lin = { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' };
+
+export function approve(runId: string, toolCallId: string) {
+  return audit.context.run(
+    {
+      tenantId: 'tenant_acme',
+      actor: { type: 'user', user: lin },
+      agent: { id: 'assistant', name: 'Assistant', verified: true, onBehalfOf: lin },
+    },
+    () => assistant.approveToolCallGenerate({ runId, toolCallId }),
+  );
+}
+```
+
+In the tool, add `approval: { decision: 'approved', by: lin, at, via: 'app' }` to the first argument of
+`auditToolCall()`, read from where your app stored the answer for `ctx.agent.toolCallId`. The entry then holds who
+approved, and when. See [Approvals](/docs/ai-agents/#approvals) for the fields.

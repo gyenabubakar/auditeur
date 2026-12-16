@@ -25,18 +25,22 @@ Pass it to `auditeur({ packs: [gdpr] })`. See [Compliance packs](/docs/complianc
 - **Retention:** no minimum. The GDPR asks you to keep personal data no longer than you need it, so choose tiers that
   fit your purposes, and let [retention](/docs/privacy/retention/) purge the rest.
 - **Alerts:** the pack expects no alert rules.
-- **Events:** from the [catalog](/docs/getting-started/catalog/) modules `auditeur/events/auth`, `members`, `data` and
-  `impersonation`, plus events Auditeur writes itself: `audit_log.subject_exported`, `data.erased` and
+- **Events:** from the [catalog](/docs/getting-started/catalog/) modules `auditeur/events/auth`, `members` and `data` (the
+  optional ones also come from `impersonation`), plus events Auditeur writes itself: `audit_log.subject_exported`, `data.erased` and
   `data.redacted`.
 
 ## Articles
 
-| Article | Title                            | Events                                                                                                        |
-| ------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Art. 15 | Right of access                  | `audit_log.subject_exported`                                                                                  |
-| Art. 17 | Right to erasure                 | `data.erased`, `data.redacted`                                                                                |
-| Art. 30 | Records of processing activities | `data.exported`, `data.imported`                                                                              |
-| Art. 32 | Security of processing           | `auth.login_failed`, `auth.mfa_disabled`, `auth.sso_disabled`, `member.role_updated`, `impersonation.started` |
+An event with <sup>∗</sup> after it is optional: it counts only if your app uses the feature behind it (SSO, impersonation). Startup
+does not require it, but it must be an event of the catalog, and the article's questions include it when you register
+it. The other events are required.
+
+| Article | Title                            | Events                                                                                                                                |
+| ------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Art. 15 | Right of access                  | `audit_log.subject_exported`                                                                                                          |
+| Art. 17 | Right to erasure                 | `data.erased`, `data.redacted`                                                                                                        |
+| Art. 30 | Records of processing activities | `data.exported`, `data.imported`                                                                                                      |
+| Art. 32 | Security of processing           | `auth.login_failed`, `auth.mfa_disabled`, `auth.sso_disabled`<sup>∗</sup>, `member.role_updated`, `impersonation.started`<sup>∗</sup> |
 
 ## Questions and limits, article by article
 

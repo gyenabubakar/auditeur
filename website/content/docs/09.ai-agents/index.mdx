@@ -1,0 +1,329 @@
+---
+title: 'AI agents & MCP'
+description: 'How to audit log an AI agent: record each tool call, the person the agent acted for and what the call changed. Shared concepts for MCP, the AI SDK, OpenAI Agents, Mastra and LangGraph.'
+icon: ph-robot
+---
+
+When an AI agent acts in your app, the audit log must answer four questions: which agent did it, for whom, which tool
+call it was, and what that call changed. Auditeur answers them with three parts:
+
+1. **The agent in the context.** You set the agent once, where you authenticate it. From then on, an entry written
+   as the person the agent acts for is stored as the agent acting for that person.
+2. **A call ID.** Each tool call gets an ID. Every entry written while the call runs carries it, so one filter finds
+   the call and everything it did.
+3. **An adapter for your tool.** One function logs each tool call: `agent.tool_called`, with the outcome, the time it
+   took and the argument names.
+
+This page explains the parts every tool shares. Then pick the page for the tool you use. Each adapter is its own
+subpath, its SDK is an optional peer dependency, and an app that does not import a subpath never loads it.
+
+| You use                                | Page                                                       | What you call                         |
+| -------------------------------------- | ---------------------------------------------------------- | ------------------------------------- |
+| An MCP server (SDK v1 or v2)           | [Audit log for an MCP server](/docs/ai-agents/mcp-server/) | `auditMcpServer()`                    |
+| An MCP client                          | [Audit log for an MCP client](/docs/ai-agents/mcp-client/) | `auditMcpClient()`                    |
+| The Vercel AI SDK                      | [Vercel AI SDK](/docs/ai-agents/vercel-ai-sdk/)            | `auditTools()` and `auditApprovals()` |
+| The OpenAI Agents SDK                  | [OpenAI Agents SDK](/docs/ai-agents/openai-agents/)        | `auditToolOptions()`                  |
+| Mastra                                 | [Mastra](/docs/ai-agents/mastra/)                          | `auditToolCall()`                     |
+| LangChain.js and LangGraph             | [LangGraph](/docs/ai-agents/langgraph/)                    | `auditToolCall()`                     |
+| A Cloudflare `McpAgent`, or any Worker | [Cloudflare Agents](/docs/ai-agents/cloudflare-agents/)    | the `context` option                  |
+
+## Setup
+
+Register the agent events from the [catalog](/docs/getting-started/catalog/#agents), and your own events as usual. The
+examples in this section use one event of their own, `document.updated`, which a tool's code writes.
+
+```ts twoslash title="audit.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const DocumentUpdated = defineEvent('document.updated', {
+  standalone: true,
+  target: 'document',
+  changes: z.object({ title: z.string() }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+The agent events are `standalone`: a tool call is often not part of a database transaction of yours, so each entry is
+written on its own. See [Same transaction](/docs/getting-started/how-it-works/#same-transaction).
+
+## The agent in the context
+
+Where you authenticate the agent, put it in the context. Here Claude, connected by Lin, renames a document. The
+function that writes the entry logs Lin as the actor, as it does for a web request:
+
+```ts twoslash title="context.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const DocumentUpdated = defineEvent('document.updated', {
+  standalone: true,
+  target: 'document',
+  changes: z.object({ title: z.string() }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: context.ts
+// ---cut---
+import { audit, DocumentUpdated } from './audit';
+
+const lin = { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' };
+
+await audit.context.run(
+  {
+    tenantId: 'tenant_acme',
+    actor: { type: 'user', user: lin },
+    agent: { id: 'conn_8f2c91', name: 'Claude', verified: true, onBehalfOf: lin },
+  },
+  () =>
+    DocumentUpdated.log({
+      target: { id: 'doc_1', name: 'Roadmap' },
+      changes: { before: null, after: { title: 'Roadmap 2027' } },
+    }),
+);
+```
+
+The log shows the agent as the actor: `{ type: 'agent', id: 'conn_8f2c91', name: 'Claude', verified: true, onBehalfOf: Lin }`.
+The fields of `agent` are:
+
+| Field                          | What it is                                                                                                        |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `id`                           | A stable ID: the connection, the OAuth client or the API key. Filter with it: `agent:conn_8f2c91`.                |
+| `name`                         | What people read, such as `Claude`. It can be a claim of the client. Filter: `agent_name:Claude`.                 |
+| `verified`                     | `true` when you proved the name, for example by a verified metadata host. `false` when the client only claims it. |
+| `onBehalfOf`                   | The person the agent acts for, or `null` for an agent that acts alone, such as a nightly job.                     |
+| `model`, `session`, `clientId` | Optional. They are copied to the `agent.tool_called` entry of each call.                                          |
+
+**The relabelling rule.** While the context holds `agent`, an entry whose actor is the user `agent.onBehalfOf` is
+stored as the agent acting for that user. Any other user in the same context is left as that user: if the code writes
+an entry for a different person, that entry still names that person.
+
+The person in `onBehalfOf` is treated like any other user in an entry: their email and name are encrypted under their
+own key, and erasing them hides both. See [Actor, target and affected user](/docs/getting-started/how-it-works/#actor-target-and-affected-user).
+`audit.bind({ agent, ... })` takes the same fields, for a runtime without `AsyncLocalStorage`.
+
+The `id` and the `name` are stored in search columns, and a client can choose them. So each must be at most 200
+characters and must not contain the NUL character (`\u0000`) or a lone surrogate. If one does, the call is refused with an
+`AuditValidationError` before the tool runs.
+
+To build the same actor by hand, for an entry you log yourself, use `agentActor()`:
+
+```ts twoslash title="actor.ts"
+import { agentActor } from 'auditeur/integrations/agents';
+
+const lin = { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' };
+
+const actor = agentActor({ name: 'support-bot', id: 'conn_1', verified: true, onBehalfOf: lin });
+```
+
+## The catalog
+
+`auditeur/events/agents` has six events, in 12 languages and with the privacy markers set.
+
+| Event                  | When                                                                          |
+| ---------------------- | ----------------------------------------------------------------------------- |
+| `agent.tool_called`    | One tool call. Written by the adapters.                                       |
+| `agent.tool_read`      | A tool that only reads, when it succeeded. It coalesces. See [Reads](#reads). |
+| `agent.connected`      | An agent was connected. You log it. The agent is the target.                  |
+| `agent.disconnected`   | An agent was disconnected. You log it.                                        |
+| `agent.scopes_updated` | An agent got other scopes. You log it, with `changes: { scopes }`.            |
+| `agent.tools_updated`  | An agent may call other tools. You log it, with `changes: { tools }`.         |
+
+`agent.tool_called` keeps these fields in `metadata`:
+
+| Field              | Value                                                                                                  |
+| ------------------ | ------------------------------------------------------------------------------------------------------ |
+| `tool`             | The tool's name.                                                                                       |
+| `action`           | Optional. What the tool did in your words, such as `invoice.send`.                                     |
+| `arguments`        | Only the arguments you named in `keep`. Stored encrypted with the entry's own key (`sensitive()`).     |
+| `maskedArguments`  | The names of all other arguments, sorted, at most 100. Only names, never values.                       |
+| `invalidArguments` | Optional. Names from `keep` whose value cannot be stored: they are masked and listed here.             |
+| `outcome`          | What happened, from the table below. Left out for a refused call: the entry's own outcome is `denied`. |
+| `durationMs`       | How long the call took.                                                                                |
+| `errorCode`        | A number (a JSON-RPC code) or a string (such as `ENOSPC`).                                             |
+| `error`            | The error message. Stored encrypted (`sensitive()`).                                                   |
+| `approval`         | Who allowed or refused the call. See [Approvals](#approvals).                                          |
+| `readOnly`         | `true` for a tool that only reads.                                                                     |
+| `toolCallId`       | The SDK's own ID for the call, such as the AI SDK's `toolCallId`. It is not the entry's `callId`.      |
+
+These are the outcomes:
+
+| Outcome             | When                                                                        |
+| ------------------- | --------------------------------------------------------------------------- |
+| `succeeded`         | The tool returned.                                                          |
+| `tool_error`        | The tool ran and failed: it threw, or returned `isError: true`.             |
+| `input_required`    | An MCP server needs more input first (`resultType: 'input_required'`).      |
+| `awaiting_approval` | The call stopped for a person to decide, such as a LangGraph `interrupt()`. |
+| `protocol_error`    | A JSON-RPC error, such as an unknown tool or bad arguments (v2 servers).    |
+| `timeout`           | The request timed out.                                                      |
+| `cancelled`         | The request was aborted.                                                    |
+
+A refused call is not an outcome. It is a [denial](#denials): the entry's `outcome` is `denied`, and its reason says why.
+
+## The call ID
+
+Each tool call has an ID that Auditeur makes. It is stored in the entry's `callId`: on `agent.tool_called`, and on
+every entry written while the call runs, such as the `document.updated` entry above. Never use the JSON-RPC request ID
+for this: it repeats (`1`, `2`, `3` on each connection), so it does not name one call. Two calls that run at the same
+time each get their own ID.
+
+If an audited call for the same tool runs inside another one, such as `auditToolCall()` inside an MCP tool that
+`auditMcpServer()` already logs, it joins the outer call: there is one entry and one call ID for everything the call
+writes. This holds for calls on the same side: a call from another party's agent to a tool your app serves, or a call
+from your own agent (`auditTools()`, `auditToolCall()`, `auditMcpClient()`). `auditToolCall()` also joins a served call,
+so a helper that wraps a served tool stays one entry. A call made with `auditMcpClient()` inside a tool your app
+serves, such as a proxy, is its own entry with its own call ID.
+
+The filters `call:` and `agent:` read it back. See [Querying](/docs/reading/querying/) for the filter language.
+
+```ts twoslash title="by-call.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { AgentToolCalled } from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [AgentToolCalled],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: by-call.ts
+// ---cut---
+import { audit } from './audit';
+
+// Everything one tool call did, and the call itself.
+const call = await audit.query({ tenantId: 'tenant_acme', filter: 'call:01M9XRTZP2GBF1TKVWZQNBPX5N' });
+
+// Everything one agent did, by its ID.
+const claude = await audit.query({ tenantId: 'tenant_acme', filter: 'agent:conn_8f2c91' });
+
+// Everything done for Lin, by an agent or not.
+const forLin = await audit.query({ tenantId: 'tenant_acme', filter: 'actor:usr_lin' });
+```
+
+Inside your own code, `currentToolCall()` gives `{ id, tool }` of the call in progress, or `undefined` outside one.
+
+## Approvals
+
+A person may have to approve a call before it runs. No SDK records who approved or when, so the app passes both. How
+each tool waits, and how you log the decision:
+
+| Tool          | How a call waits                                                   | How you log the decision                                                                                                            |
+| ------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| AI SDK        | `toolApproval: 'user-approval'`, then a second `generateText()`    | `auditApprovals()`: [Vercel AI SDK](/docs/ai-agents/vercel-ai-sdk/#approvals)                                                       |
+| OpenAI Agents | `needsApproval`, then `result.interruptions` and `state.approve()` | approved: the `approval` option. Denied: `agentDenied({ approval })`: [OpenAI Agents SDK](/docs/ai-agents/openai-agents/#approvals) |
+| Mastra        | `requireApproval`, then `approveToolCallGenerate()`                | `auditToolCall({ approval })`: [Mastra](/docs/ai-agents/mastra/#approvals)                                                          |
+| LangGraph     | `interrupt()`, then `Command({ resume })`                          | `auditToolCall({ approval })`: [LangGraph](/docs/ai-agents/langgraph/#approvals)                                                    |
+| MCP           | Elicitation: `input_required`, then a second `tools/call`          | logged as `input_required`; the second call is its own entry                                                                        |
+
+An `approval` is `{ decision, by, at, via, approvalId?, reason? }`. `decision` is `approved` or `denied`. `by` is the
+approver, or `null` for an automatic decision. `via` is `app`, `policy` or `mcp_elicitation`. Only the approver's ID
+is stored, since a name or an email would need a key of its own.
+
+A denied approval is a denial with the fixed reason `approval_denied`. The words of the person, `reason`, are free
+text, so they are stored only in `approval.reason`, which is encrypted (`sensitive()`).
+
+The tool that waits runs in a later request, the one that carries the answer. That request must set the agent in the
+context again.
+
+## Denials
+
+A refused call is logged as a denial of `agent.tool_called`: the entry's `outcome` is `denied` and it has a reason. An
+SDK cannot tell a refusal from a failure, so the app says. There are three ways:
+
+- **`denyToolCall(reason)`**, inside the tool or its `catch`. It marks the call in progress as refused. It works in a
+  `catch` that turns every error into a normal result, where the SDK never sees the error. It does nothing outside an
+  audited call.
+- **`denied`**, an option of `auditMcpServer()`. It gets the tool, the error or the result, and returns a reason or
+  `null`. See [Audit log for an MCP server](/docs/ai-agents/mcp-server/#options).
+- **`agentDenied({ reason, request })`**, for a refusal before any tool runs, such as a plan gate or a missing scope.
+  With `request`, the tool and the argument names are read from a clone of the JSON-RPC body, so the request can still
+  be used. Without a tool, the entry has none. It also takes an `approval`, for a call that a person denied while
+  it waited.
+
+`denyToolCall()` and `agentDenied()` both need the agent in the context.
+
+## Reads
+
+A tool that only reads is logged as `agent.tool_read`, which coalesces: past 10 entries an hour for the same agent,
+person and tool, Auditeur counts the rest and writes one summary entry. An agent that lists documents 200 times does
+not fill the log.
+
+- For MCP tools, a tool is read-only when its `annotations.readOnlyHint` says so, on the server and on the client.
+  Pass `readOnly` to decide yourself.
+- Plain AI SDK, OpenAI Agents and LangChain tools have no such flag. Mark them with `readOnly`, or `readOnly: true`
+  in `auditToolCall()`.
+- Only a successful read coalesces. A read that failed or was refused is `agent.tool_called`, so it is never hidden in
+  a count.
+- `reads: 'log'` writes every successful read as `agent.tool_called`. `reads: 'skip'` writes none.
+- The summaries are written when `audit.deliver()` runs. See [Cloudflare Agents](/docs/ai-agents/cloudflare-agents/#deliver-the-read-summaries)
+  for running it from a Cron Trigger.
+
+## What is masked, and why
+
+**Arguments are masked by default.** Agents pass tokens, passwords and personal data as arguments, and an audit log
+keeps entries for years. So an adapter keeps the value of an argument only when you name it in `keep`. For every other
+argument it keeps the name. The value is never passed to Auditeur at all, so it is not stored, encrypted or hashed
+anywhere. You can still see that the agent sent a `title`, but not what it said.
+
+Name in `keep` only arguments that you know are safe, and that you need to answer "what did the agent do?". IDs and
+statuses are good. Free text, search queries and anything a user typed are not.
+
+**The result's content is never copied**, only the outcome. Tool output can hold anything: a customer's address, a
+file, another tool's secret.
+
+**The error message is stored, encrypted** with the entry's own key (`sensitive()`). Readers see it only when your
+[`authorize` function](/docs/reading/querying/#who-may-read-what) allows it, and you can
+[redact one entry](/docs/privacy/requests/#redacting-one-entry) later.
+
+**Text a client chooses is made safe and cut to size**, so the entry can always be written after the tool ran. A tool
+name, a `toolCallId`, an argument name, `model`, `session` and `clientId` are cut to 200 characters. An error message
+and an approval reason are cut to 2,000. A lone surrogate becomes U+FFFD. A value from `keep` that cannot be stored (an
+object with a key that starts with `$`, a lone surrogate) is masked, and its name goes in `invalidArguments`.
+
+## Limits
+
+These are the places where Auditeur cannot know, or an SDK hides what it needs.
+
+- **A Durable Object.** The context does not cross from a Worker into a Durable Object (`McpAgent`). Build it again
+  from `this.props`, with the `context` option. See [Cloudflare Agents](/docs/ai-agents/cloudflare-agents/).
+- **stdio.** The context set around `connect()` or `serveStdio()` is lost. The adapter enters the context for each call
+  with the `context` option. See [Audit log for an MCP server](/docs/ai-agents/mcp-server/#stdio).
+- **No `AsyncLocalStorage`.** On Workers, Cloudflare provides it with `nodejs_compat` or `nodejs_als`. A compatibility
+  date of 2026-08-04 or later turns on `nodejs_compat` by default. On an earlier date, without a flag, there is no
+  context that follows a request. Only `audit.bind({ agent })` works: entries written through it are relabelled, but
+  nothing is tracked for you, so the adapters cannot find the agent and throw. Turn on `nodejs_compat`.
+- **Who approved.** No SDK records who approved a call or when. You pass `by` and `at`.
+- **A refusal.** An SDK cannot tell a denial from a failure, and v1 of the MCP SDK cannot tell a switched-off tool from
+  an unknown one. Use `denyToolCall()`, `denied` and `agentDenied()`.
+- **Read-only flags.** Only MCP tools have one. Mark the others yourself.
+- **Resumed approvals.** Mastra, LangGraph and the second `generateText()` of the AI SDK run the tool in the approver's
+  request. That request must set the agent in the context again.
+- **Reads need delivery.** The summaries of `agent.tool_read` are written only when `audit.deliver()` runs.
+- **A failed audit write fails the call.** If the entry cannot be written (the database is down, for example), the
+  adapter throws, so no tool call goes unlogged. What a client sends cannot cause this: the agent (name, ID and the user it acts for) is checked the same way
+  the log checks an agent actor, and the other text is cut to size, all before the tool runs. A blank refusal reason is
+  stored as `denied`. Catch the error where you want a different rule.

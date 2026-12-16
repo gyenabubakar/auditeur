@@ -128,6 +128,11 @@ export function filterOn(where: Where, filter: ResolvedFilter): void {
   where.anyOf('e.affected_user_id', filter.affectedUser);
   where.anyOf('e.request_id', filter.requestId);
 
+  where.anyOf('e.call_id', filter.call);
+
+  where.anyOf('e.agent_id', filter.agent);
+  where.anyOf('e.agent_name', filter.agentName);
+
   where.anyOf('e.country::text', filter.country);
 
   if (filter.action !== undefined) actionsOn(where, filter.action);

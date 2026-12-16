@@ -1,4 +1,4 @@
-import { isPlainObject, wellFormed } from '~/data.ts';
+import { isPlainObject, label, wellFormed } from '~/data.ts';
 import type { ActorInput, OriginInput, TargetRef, UserRef } from '~/events/index.ts';
 import type { Actor, Origin, TargetSnapshot, UserSnapshot } from '~/types.ts';
 import { missing, optionalText, refOf } from './checks.ts';
@@ -87,9 +87,13 @@ export async function actorOf(input: ActorInput, request: BuildRequest): Promise
       return { type: 'system', name: nameOf(input.name) };
 
     case 'agent':
+      checkAgentActor(input);
+
       return {
         type: 'agent',
-        name: nameOf(input.name),
+        id: input.id ?? null,
+        name: input.name,
+        verified: input.verified === true,
         onBehalfOf: input.onBehalfOf == null ? null : await userSnapshot(input.onBehalfOf, request),
       };
 
@@ -122,6 +126,24 @@ export async function originOf(input: OriginInput, request: BuildRequest): Promi
   }
 
   return { ip, userAgent: optionalText(input.userAgent, 'origin.userAgent'), country };
+}
+
+/** An agent's id and name are in search columns, and a client may choose them. */
+function agentLabel(value: unknown, where: string): string {
+  if (typeof value !== 'string' || value === '') missing(`${where} must be a non-empty string`);
+
+  return label(value, where);
+}
+
+type AgentActorInput = Extract<ActorInput, { type: 'agent' }>;
+
+/** The checks an agent actor must pass, with no lookup: the agent adapters run them before a tool runs. */
+export function checkAgentActor(input: AgentActorInput): void {
+  if (input.id != null) agentLabel(input.id, 'actor.id');
+
+  agentLabel(input.name, 'actor.name');
+
+  if (input.onBehalfOf != null) refOf(input.onBehalfOf, 'user');
 }
 
 function nameOf(value: unknown): string {

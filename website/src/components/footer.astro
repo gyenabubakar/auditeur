@@ -3,11 +3,17 @@ import { getCourse } from '$lib/course';
 import { site } from '$site';
 import Logo from './logo.astro';
 
+interface Props {
+  /** Inside the docs column: no frame of its own, since the docs sidebars are fixed and would cover a full-width footer. */
+  inset?: boolean;
+}
+
+const { inset = false } = Astro.props;
 const docs = (await getCourse())[0]?.href ?? '/';
 ---
 
-<footer class="border-t">
-  <div class="mx-auto max-w-6xl border-x px-6 pt-12 pb-8 sm:px-10">
+<footer class:list={['border-t', inset && 'mt-24']} data-pagefind-ignore>
+  <div class:list={inset ? 'pt-12 pb-8' : 'mx-auto max-w-6xl border-x px-6 pt-12 pb-8 sm:px-10'}>
     <div class="flex flex-wrap items-start justify-between gap-8">
       <div class="max-w-xs">
         <Logo />
@@ -45,7 +51,10 @@ const docs = (await getCourse())[0]?.href ?? '/';
     </div>
     <p
       aria-hidden="true"
-      class="wordmark mt-14 text-center font-heading font-bold tracking-[-0.03em] select-none"
+      class:list={[
+        'wordmark mt-14 text-center font-heading font-bold tracking-[-0.03em] select-none',
+        inset && 'wordmark-inset',
+      ]}
     >
       Auditeur
     </p>
@@ -78,5 +87,9 @@ const docs = (await getCourse())[0]?.href ?? '/';
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
+  }
+
+  .wordmark-inset {
+    font-size: clamp(3rem, 9vw, 6.5rem);
   }
 </style>

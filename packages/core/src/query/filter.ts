@@ -28,6 +28,12 @@ export interface FilterAst {
   /** ISO 3166-1 alpha-2, such as `GH`. */
   country?: string[];
   requestId?: string[];
+  /** The agent tool call that wrote the entry. */
+  call?: string[];
+  /** An agent's id. */
+  agent?: string[];
+  /** An agent's name, which can be a claim by the client: use `agent` to be sure. */
+  agentName?: string[];
   created?: TimeRange[];
   sealed?: boolean;
 }
@@ -65,6 +71,9 @@ const KEYS = {
   changed: 'changed',
   country: 'country',
   request_id: 'requestId',
+  call: 'call',
+  agent: 'agent',
+  agent_name: 'agentName',
   created: 'created',
   sealed: 'sealed',
 } as const satisfies Record<string, keyof FilterAst>;
@@ -228,6 +237,18 @@ export class FilterBuilder {
 
   requestId(...values: string[]): this {
     return this.with('requestId', values);
+  }
+
+  call(...values: string[]): this {
+    return this.with('call', values);
+  }
+
+  agent(...values: string[]): this {
+    return this.with('agent', values);
+  }
+
+  agentName(...values: string[]): this {
+    return this.with('agentName', values);
   }
 
   /** `2026-03`, `2026-03-12`, `2026-03-01..2026-03-15`, `>=2026-03-01`, or a `TimeRange`. */

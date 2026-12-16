@@ -15,6 +15,7 @@ import type { DeliveryBatch } from '~/delivery/types.ts';
 import type { ActorInput } from '~/events/index.ts';
 import type { MemoryTx } from '~/memory/tx.ts';
 import type { AuditEntryView } from '~/query/view.ts';
+import * as agents from './agents.ts';
 import * as apiKeys from './api-keys.ts';
 import * as auth from './auth.ts';
 import * as data from './data.ts';
@@ -37,8 +38,10 @@ const WORKSPACE = { id: 'ws_1', name: 'Acme' };
 const KEY = { id: 'key_1', name: 'CI' };
 const TEAM = { id: 'team_1', name: 'Support' };
 const ROLE = { id: 'role_1', name: 'auditor' };
+const AGENT = { id: 'conn_1', name: 'Claude' };
 
 const EVENTS = [
+  ...Object.values(agents),
   ...Object.values(auth),
   ...Object.values(members),
   ...Object.values(apiKeys),
@@ -296,6 +299,84 @@ const CASES: Record<string, Case> = {
     en: 'API key CI was refused: it lacks the scope billing:write',
     de: 'Zugriff für API key CI verweigert: Die Berechtigung billing:write fehlt',
     fr: "Accès refusé à API key CI : l'autorisation billing:write manque",
+  },
+  'agent.tool_called': {
+    actor: { type: 'agent', id: 'conn_1', name: 'Claude', verified: true, onBehalfOf: ADA },
+    write: () =>
+      agents.AgentToolCalled.log({
+        metadata: {
+          tool: 'send_invoice',
+          arguments: {},
+          maskedArguments: ['id'],
+          outcome: 'succeeded',
+          durationMs: 12,
+          readOnly: false,
+        },
+      }),
+    en: 'Claude called the tool send_invoice',
+    de: 'Claude hat das Tool send_invoice aufgerufen',
+    fr: "Claude a appelé l'outil send_invoice",
+  },
+  'agent.tool_read': {
+    actor: { type: 'agent', id: 'conn_1', name: 'Claude', verified: true, onBehalfOf: ADA },
+    write: () =>
+      agents.AgentToolRead.log({
+        metadata: {
+          tool: 'list_invoices',
+          arguments: {},
+          maskedArguments: [],
+          outcome: 'succeeded',
+          durationMs: 3,
+          readOnly: true,
+        },
+      }),
+    en: 'Claude read data with the tool list_invoices',
+    de: 'Claude hat mit dem Tool list_invoices Daten gelesen',
+    fr: "Claude a consulté des données avec l'outil list_invoices",
+  },
+  'agent.connected': {
+    write: (tx) =>
+      agents.AgentConnected.log({
+        tx,
+        target: AGENT,
+        affectedUser: ADA,
+        metadata: { scopes: ['invoices:read'], verified: true },
+      }),
+    en: 'Zoë connected the agent Claude',
+    de: 'Zoë hat den Agenten Claude verbunden',
+    fr: "Zoë a connecté l'agent Claude",
+  },
+  'agent.disconnected': {
+    write: (tx) =>
+      agents.AgentDisconnected.log({ tx, target: AGENT, metadata: { reason: 'user_request' } }),
+    en: 'Zoë disconnected the agent Claude',
+    de: 'Zoë hat den Agenten Claude getrennt',
+    fr: "Zoë a déconnecté l'agent Claude",
+  },
+  'agent.scopes_updated': {
+    write: (tx) =>
+      agents.AgentScopesUpdated.log({
+        tx,
+        target: AGENT,
+        changes: diff(
+          { scopes: ['invoices:read'] },
+          { scopes: ['invoices:read', 'invoices:write'] },
+        ),
+      }),
+    en: 'Zoë changed the scopes of the agent Claude',
+    de: 'Zoë hat die Berechtigungen des Agenten Claude geändert',
+    fr: "Zoë a modifié les autorisations de l'agent Claude",
+  },
+  'agent.tools_updated': {
+    write: (tx) =>
+      agents.AgentToolsUpdated.log({
+        tx,
+        target: AGENT,
+        changes: diff({ tools: ['list_invoices'] }, { tools: ['list_invoices', 'send_invoice'] }),
+      }),
+    en: 'Zoë changed the tools of the agent Claude',
+    de: 'Zoë hat die Tools des Agenten Claude geändert',
+    fr: "Zoë a modifié les outils de l'agent Claude",
   },
   'impersonation.started': {
     actor: { type: 'impersonation', operator: ZOE, subject: ADA },

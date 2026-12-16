@@ -1,5 +1,8 @@
 import { expect, it } from 'vitest';
 import { createInstance } from '~/auditeur.ts';
+import { AgentToolCalled } from '~/catalog/agents.ts';
+import { defineEvent } from '~/events/index.ts';
+import { auditToolCall, currentToolCall } from '~/integrations/agents/index.ts';
 import { normalizeFilter } from '~/query/filter.ts';
 import { prepareRead, readPage } from '~/query/read.ts';
 import type { KeyStore } from '~/adapter.ts';
@@ -14,6 +17,8 @@ import {
   writeFixture,
 } from './fixture.ts';
 import type { ConformanceHarness } from './conformance.ts';
+
+const AgentNote = defineEvent('agent.note', { standalone: true });
 
 type WithHarness<Tx> = (fn: (harness: ConformanceHarness<Tx>) => Promise<void>) => Promise<void>;
 
@@ -141,6 +146,66 @@ export function describeQueries<Tx>(
         Array.from({ length: FIXTURE_SIZE }, (_, index) => index + 1),
       );
       expect(await f.readAll('sealed:false')).toHaveLength(0);
+    }));
+
+  it('finds the entries of one agent tool call with call:, an agent by id with agent:, and by name with agent_name:', () =>
+    withHarness(async (h) => {
+      const keys = await keyStoreOf(h.adapter);
+      const audit = createInstance(
+        { database: h.adapter, events: [AgentToolCalled, AgentNote], keys },
+        true,
+      );
+      const agent = {
+        id: 'conn_1',
+        name: 'Claude',
+        verified: true,
+        onBehalfOf: { id: 'usr_ada', email: 'ada@example.com', name: 'Ada' },
+      };
+
+      const calls: string[] = [];
+
+      await audit.context.run(
+        { tenantId: FIXTURE_TENANT, actor: { type: 'user', user: agent.onBehalfOf }, agent },
+        async () => {
+          for (const tool of ['first', 'second']) {
+            await auditToolCall({ tool }, async () => {
+              calls.push(currentToolCall()!.id);
+              await AgentNote.log({});
+            });
+          }
+        },
+      );
+      await audit.context.run(
+        {
+          tenantId: FIXTURE_TENANT,
+          actor: { type: 'user', user: { id: 'usr_bob', email: null, name: 'Bob' } },
+        },
+        () => AgentNote.log({}),
+      );
+
+      const expected: [string, number][] = [
+        [`call:${calls[0]}`, 2],
+        [`call:${calls[1]}`, 2],
+        [`call:${calls[0]} call:${calls[1]}`, 4],
+        ['call:nope', 0],
+        ['agent:conn_1', 4],
+        ['agent:Claude', 0],
+        ['agent_name:Claude', 4],
+        ['agent_name:conn_1', 0],
+        ['agent:conn_1 agent_name:Gemini', 0],
+        ['agent:conn_1 agent:Gemini', 4],
+        ['agent:Gemini', 0],
+        ['actor_type:agent', 4],
+        ['action:agent.note call:nope', 0],
+        ['', 5],
+      ];
+      const counted: [string, number][] = [];
+
+      for (const [filter] of expected) {
+        counted.push([filter, await h.adapter.count(FIXTURE_TENANT, normalizeFilter(filter))]);
+      }
+
+      expect(counted).toEqual(expected);
     }));
 
   it('matches nothing for an empty list, as for an email nobody has', () =>

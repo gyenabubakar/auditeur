@@ -28,36 +28,56 @@ So the first step is the most important one: put Auditeur in production before y
 ### 1. Choose your packs and register their events
 
 A [compliance pack](/docs/compliance/packs/) lists, for each control of a framework, the events that are evidence for
-it. Pass the packs your audit uses in `packs`. Most teams start with `soc2` or `iso27001`.
+it. Pass the packs your audit uses in `packs`. Most teams start with `soc2` or `iso27001`. First, register the events
+the pack requires. These are the catalog modules the `soc2` pack takes its events from:
 
-```ts twoslash title="audit.ts"
-import { drizzleAdapter } from '@auditeur/postgres/drizzle';
-import { auditeur, defaultAlerts } from 'auditeur';
-import { webhook } from 'auditeur/destinations';
-import * as apiKeyEvents from 'auditeur/events/api-keys';
+```ts twoslash title="events.ts"
 import * as authEvents from 'auditeur/events/auth';
 import * as dataEvents from 'auditeur/events/data';
-import * as impersonationEvents from 'auditeur/events/impersonation';
 import * as incidentEvents from 'auditeur/events/incident';
 import * as memberEvents from 'auditeur/events/members';
 import * as workspaceEvents from 'auditeur/events/workspace';
+
+export const events = [
+  ...Object.values(authEvents),
+  ...Object.values(memberEvents),
+  ...Object.values(workspaceEvents),
+  ...Object.values(dataEvents),
+  ...Object.values(incidentEvents),
+];
+```
+
+Then pass them to `auditeur()` with the pack, and set the options the audit needs:
+
+```ts twoslash title="audit.ts"
+// @filename: events.ts
+import * as authEvents from 'auditeur/events/auth';
+import * as dataEvents from 'auditeur/events/data';
+import * as incidentEvents from 'auditeur/events/incident';
+import * as memberEvents from 'auditeur/events/members';
+import * as workspaceEvents from 'auditeur/events/workspace';
+
+export const events = [
+  ...Object.values(authEvents),
+  ...Object.values(memberEvents),
+  ...Object.values(workspaceEvents),
+  ...Object.values(dataEvents),
+  ...Object.values(incidentEvents),
+];
+// @filename: audit.ts
+// ---cut---
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defaultAlerts } from 'auditeur';
+import { webhook } from 'auditeur/destinations';
 import { soc2 } from 'auditeur/packs/soc2';
 import { drizzle } from 'drizzle-orm/postgres';
+import { events } from './events';
 
 const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  // The catalog modules the soc2 pack takes its events from.
-  events: [
-    ...Object.values(authEvents),
-    ...Object.values(memberEvents),
-    ...Object.values(apiKeyEvents),
-    ...Object.values(impersonationEvents),
-    ...Object.values(workspaceEvents),
-    ...Object.values(dataEvents),
-    ...Object.values(incidentEvents),
-  ],
+  events,
   keys: { kek: process.env.AUDITEUR_KEK! },
   signing: { publicKeys: { sig_2026_01: process.env.AUDITEUR_SIGNING_PUBLIC_KEY! } },
   retention: { tiers: { standard: '2y' }, default: 'standard' },
@@ -71,16 +91,21 @@ export const audit = auditeur({
 });
 ```
 
-If a control names an event you have not registered, `auditeur()` refuses to start and tells you which
+If a control requires an event you have not registered, `auditeur()` refuses to start and tells you which
 [catalog](/docs/getting-started/catalog/) module has it:
 
 ```text
 AuditConfigError: The compliance packs do not fit this setup:
-- soc2 CC6.6: expects api_key.used_denied, which no registered event writes (the catalog has them: auditeur/events/api-keys)
+- soc2 CC6.1: expects auth.login_succeeded, which no registered event writes (the catalog has them: auditeur/events/auth)
 ```
 
-Registering an event is the easy half. The real work is to **log it where it happens**: call `ApiKeyUsedDenied.log()`
-in the code that refuses an API key, `MemberRoleUpdated.log()` where roles change, and so on. Step 5 finds the ones
+Events for a feature your app may not have (SSO, passkeys, a username or phone number, API keys, AI agents,
+impersonation) are optional in the packs. Register them only if you use the feature. Then the questions of the control
+include them. The incident events are not optional: the pack expects your app to log who took on and closed an
+incident.
+
+Registering an event is the easy half. The real work is to **log it where it happens**: call `AuthLoginFailed.log()`
+in the code that refuses a sign-in, `MemberRoleUpdated.log()` where roles change, and so on. Step 5 finds the ones
 you missed.
 
 ### 2. Keep the events long enough
@@ -139,7 +164,7 @@ npx auditeur evidence --config ./audit.js --tenant tenant_acme --pack soc2 --con
 ```
 
 ```text
-Wrote 4 files to ./evidence/CC6.3: README.md, 01-every-privilege-change-in-the-period.csv, 02-privilege-changes-that-were-refused.csv, bundle.ndjson
+Wrote 5 files to ./evidence/CC6.3: README.md, 01-every-change-to-what-an-ai-agent-may-do-its-scopes-and-its-t.csv, 02-every-privilege-change-in-the-period.csv, 03-privilege-changes-that-were-refused.csv, bundle.ndjson
 ```
 
 Give them the folder. Its `README.md` lists the control's limits: read them before the auditor does, and have the other

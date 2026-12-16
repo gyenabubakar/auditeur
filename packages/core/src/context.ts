@@ -6,6 +6,31 @@ import type { AuditContext } from './events/index.ts';
 export interface ContextStore {
   context: AuditContext;
   cache: Map<string, Promise<unknown>>;
+  /** The agent tool call in progress, if any. Entries written during it carry its id. */
+  call?: CallScope | undefined;
+}
+
+export interface CallScope {
+  id: string;
+  tool: string;
+  /** `served`: another party's agent calls a tool this app serves. `own`: this app's own agent uses a tool. */
+  side: 'served' | 'own';
+  /** Set by `denyToolCall()`: the call was refused, for this reason. */
+  denial: string | null;
+  /** What the tool threw, when an SDK turns it into an error result before an adapter sees it. */
+  thrown?: unknown;
+}
+
+/** What `noteThrown()` kept for the call in progress. */
+export function thrownInCall(): unknown {
+  return storage?.getStore()?.call?.thrown;
+}
+
+/** Keeps what the running tool threw, for the adapter that logs the call. */
+export function noteThrown(error: unknown): void {
+  const call = storage?.getStore()?.call;
+
+  if (call !== undefined) call.thrown = error;
 }
 
 // Loaded once. Workers need the `nodejs_compat` flag; without it, `audit.bind()` still works.
@@ -23,7 +48,21 @@ export function newStore(context: AuditContext, parent?: ContextStore): ContextS
   return {
     context: { ...parent?.context, ...definedOnly(context) },
     cache: new Map(),
+    call: parent?.call,
   };
+}
+
+export function runInCall<R>(call: CallScope, fn: () => R): R {
+  if (storage === null) {
+    throw new AuditConfigError(
+      'AsyncLocalStorage is not available here (on Cloudflare Workers, turn on nodejs_compat), ' +
+        'so tool calls cannot be tracked.',
+    );
+  }
+
+  const parent = storage.getStore();
+
+  return storage.run({ ...newStore({}, parent), call }, fn);
 }
 
 export function currentStore(): ContextStore | undefined {

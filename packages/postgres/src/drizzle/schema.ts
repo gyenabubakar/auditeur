@@ -71,6 +71,9 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
         .notNull()
         .default(sql`'{}'`),
       requestId: text('request_id'),
+      callId: text('call_id'),
+      agentId: text('agent_id'),
+      agentName: text('agent_name'),
       country: char('country', { length: 2 }),
       occurredAt: timestamptz('occurred_at'),
       idempotencyKey: text('idempotency_key'),
@@ -120,6 +123,25 @@ export function auditeurTables(options: AuditeurTablesOptions = {}) {
       index('auditeur_events_request')
         .on(t.tenantId, t.requestId)
         .where(sql`${t.requestId} is not null`),
+      index('auditeur_events_call')
+        .on(t.tenantId, t.callId)
+        .where(sql`${t.callId} is not null`),
+      index('auditeur_events_agent_id')
+        .on(
+          t.tenantId,
+          t.agentId,
+          sql`(coalesce(${t.occurredAt}, ${t.recordedAt})) desc`,
+          t.id.desc(),
+        )
+        .where(sql`${t.agentId} is not null`),
+      index('auditeur_events_agent_name')
+        .on(
+          t.tenantId,
+          t.agentName,
+          sql`(coalesce(${t.occurredAt}, ${t.recordedAt})) desc`,
+          t.id.desc(),
+        )
+        .where(sql`${t.agentName} is not null`),
       index('auditeur_events_changed_fields').using('gin', t.changedFields),
     ],
   );

@@ -14,6 +14,8 @@ const pages = defineCollection({
   }),
   schema: z.object({
     title: z.string(),
+    /** A shorter name for the sidebar, when the title is written for search. */
+    sidebarTitle: z.string().optional(),
     description: z.string(),
     /** Only built by `pnpm dev`, e.g. the illustration samples. */
     draft: z.boolean().default(false),

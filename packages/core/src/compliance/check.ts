@@ -2,6 +2,7 @@ import { cutoff } from '~/lifecycle/retention.ts';
 import { parseFilter } from '~/query/filter.ts';
 import type { EventHandle } from '~/events/types.ts';
 import type { RetentionOptions } from '~/lifecycle/retention.ts';
+import { CATALOG_ACTIONS } from './catalog-actions.ts';
 import type { CompliancePack, ControlMapping } from './types.ts';
 
 export interface PackProblem {
@@ -26,6 +27,7 @@ const CATALOG: Readonly<Record<string, string>> = {
   auth: 'auditeur/events/auth',
   member: 'auditeur/events/members',
   api_key: 'auditeur/events/api-keys',
+  agent: 'auditeur/events/agents',
   impersonation: 'auditeur/events/impersonation',
   workspace: 'auditeur/events/workspace',
   data: 'auditeur/events/data',
@@ -98,7 +100,11 @@ function packProblems(pack: CompliancePack, check: PackCheck): PackProblem[] {
 
 function controlProblems(control: ControlMapping, check: PackCheck): string[] {
   const messages: string[] = [];
+  const optional = control.optional ?? [];
   const missing = control.events.filter((action) => !check.events.has(action));
+  const unknown = optional.filter(
+    (action) => !check.events.has(action) && !CATALOG_ACTIONS.has(action),
+  );
 
   if (missing.length > 0) {
     messages.push(
@@ -106,11 +112,28 @@ function controlProblems(control: ControlMapping, check: PackCheck): string[] {
     );
   }
 
+  if (
+    control.events.length === 0 &&
+    optional.length > 0 &&
+    !optional.some((action) => check.events.has(action))
+  ) {
+    messages.push(
+      `has no registered event: none of ${optional.join(', ')} is registered, so it has no evidence`,
+    );
+  }
+
+  if (unknown.length > 0) {
+    messages.push(
+      `lists the optional ${unknown.join(', ')}, which is neither registered nor in the catalog`,
+    );
+  }
+
   for (const evidence of control.evidence) {
     try {
       const filter = parseFilter(evidence.filter);
       const unlisted = (filter.action ?? []).filter(
-        (action) => !action.endsWith('*') && !control.events.includes(action),
+        (action) =>
+          !action.endsWith('*') && !control.events.includes(action) && !optional.includes(action),
       );
 
       if (filter.created !== undefined) {
@@ -132,6 +155,11 @@ function controlProblems(control: ControlMapping, check: PackCheck): string[] {
   }
 
   return messages;
+}
+
+/** The actions a control points at: its events, then its optional ones. */
+export function actionsOf(control: ControlMapping): readonly string[] {
+  return [...control.events, ...(control.optional ?? [])];
 }
 
 function suggest(actions: readonly string[]): string {
@@ -160,9 +188,11 @@ function retentionProblems(pack: CompliancePack, check: PackCheck): PackProblem[
 
   const keepUntil = cutoff(FAR_PAST, minimum);
   const problems: PackProblem[] = [];
-  const actions = new Set(pack.controls.flatMap((control) => control.events));
+  const actions = new Set(pack.controls.flatMap(actionsOf));
 
   for (const action of actions) {
+    if (!check.events.has(action)) continue;
+
     const tier = check.events.get(action)?.options.tier ?? retention.default;
     const kept = retention.tiers[tier];
 

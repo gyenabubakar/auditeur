@@ -9,36 +9,56 @@ with `evidenceExport()` or the `auditeur evidence` command.
 
 ## Setup
 
-The examples on this page use this instance, with the `soc2` pack turned on. See
-[Compliance packs](/docs/compliance/packs/) for what the `packs` option checks.
+The examples on this page use the `soc2` pack. See [Compliance packs](/docs/compliance/packs/) for what the `packs`
+option checks. The pack requires events from these catalog modules:
 
-```ts twoslash title="audit.ts"
-import { drizzleAdapter } from '@auditeur/postgres/drizzle';
-import { auditeur, defaultAlerts } from 'auditeur';
-import { webhook } from 'auditeur/destinations';
-import * as apiKeyEvents from 'auditeur/events/api-keys';
+```ts twoslash title="events.ts"
 import * as authEvents from 'auditeur/events/auth';
 import * as dataEvents from 'auditeur/events/data';
-import * as impersonationEvents from 'auditeur/events/impersonation';
 import * as incidentEvents from 'auditeur/events/incident';
 import * as memberEvents from 'auditeur/events/members';
 import * as workspaceEvents from 'auditeur/events/workspace';
+
+export const events = [
+  ...Object.values(authEvents),
+  ...Object.values(memberEvents),
+  ...Object.values(workspaceEvents),
+  ...Object.values(dataEvents),
+  ...Object.values(incidentEvents),
+];
+```
+
+The instance passes them to `auditeur()` with the pack:
+
+```ts twoslash title="audit.ts"
+// @filename: events.ts
+import * as authEvents from 'auditeur/events/auth';
+import * as dataEvents from 'auditeur/events/data';
+import * as incidentEvents from 'auditeur/events/incident';
+import * as memberEvents from 'auditeur/events/members';
+import * as workspaceEvents from 'auditeur/events/workspace';
+
+export const events = [
+  ...Object.values(authEvents),
+  ...Object.values(memberEvents),
+  ...Object.values(workspaceEvents),
+  ...Object.values(dataEvents),
+  ...Object.values(incidentEvents),
+];
+// @filename: audit.ts
+// ---cut---
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defaultAlerts } from 'auditeur';
+import { webhook } from 'auditeur/destinations';
 import { soc2 } from 'auditeur/packs/soc2';
 import { drizzle } from 'drizzle-orm/postgres';
+import { events } from './events';
 
 const db = drizzle(process.env.DATABASE_URL!);
 
 export const audit = auditeur({
   database: drizzleAdapter(db),
-  events: [
-    ...Object.values(authEvents),
-    ...Object.values(memberEvents),
-    ...Object.values(apiKeyEvents),
-    ...Object.values(impersonationEvents),
-    ...Object.values(workspaceEvents),
-    ...Object.values(dataEvents),
-    ...Object.values(incidentEvents),
-  ],
+  events,
   keys: { kek: process.env.AUDITEUR_KEK! },
   alerts: defaultAlerts({
     destination: webhook({
@@ -59,10 +79,8 @@ returns the answers.
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur, defaultAlerts } from 'auditeur';
 import { webhook } from 'auditeur/destinations';
-import * as apiKeyEvents from 'auditeur/events/api-keys';
 import * as authEvents from 'auditeur/events/auth';
 import * as dataEvents from 'auditeur/events/data';
-import * as impersonationEvents from 'auditeur/events/impersonation';
 import * as incidentEvents from 'auditeur/events/incident';
 import * as memberEvents from 'auditeur/events/members';
 import * as workspaceEvents from 'auditeur/events/workspace';
@@ -76,8 +94,6 @@ export const audit = auditeur({
   events: [
     ...Object.values(authEvents),
     ...Object.values(memberEvents),
-    ...Object.values(apiKeyEvents),
-    ...Object.values(impersonationEvents),
     ...Object.values(workspaceEvents),
     ...Object.values(dataEvents),
     ...Object.values(incidentEvents),
@@ -97,7 +113,7 @@ const evidence = await audit.context.run(
   () => audit.evidence({ pack: 'soc2', control: 'CC6.3', period: '2026-03', sample: 1 }),
 );
 
-const answer = evidence.results[0]!;
+const answer = evidence.results[1]!;
 //    ^?
 ```
 
@@ -114,12 +130,19 @@ Here is the answer for Acme in March 2026, shortened. One role change went throu
     "id": "CC6.3",
     "title": "Least privilege, and every change to it",
     "asks": "Access is given, changed and removed based on roles and least privilege, and each change is authorized.",
-    "events": ["member.role_updated", "api_key.scopes_updated", "workspace.owner_transferred"],
+    "events": ["member.role_updated", "workspace.owner_transferred"],
+    "optional": ["api_key.scopes_updated", "agent.scopes_updated", "agent.tools_updated"],
     "limits": ["The log shows each change and who made it; whether a role was right for the person is a judgement it cannot make.", "…"]
   },
   "tenantId": "tenant_acme",
   "period": { "text": "2026-03", "from": "2026-03-01T00:00:00.000Z", "to": "2026-04-01T00:00:00.000Z" },
   "results": [
+    {
+      "question": "Every change to what an AI agent may do: its scopes and its tools",
+      "filter": "action:agent.scopes_updated action:agent.tools_updated outcome:allowed created:2026-03-01T00:00:00.000Z..2026-03-31T23:59:59.999Z",
+      "count": 0,
+      "entries": []
+    },
     {
       "question": "Every privilege change in the period",
       "filter": "action:member.role_updated action:api_key.scopes_updated action:workspace.owner_transferred outcome:allowed created:2026-03-01T00:00:00.000Z..2026-03-31T23:59:59.999Z",
@@ -172,10 +195,8 @@ large CSV is never held in memory. Write them wherever you like:
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
 import { auditeur, defaultAlerts } from 'auditeur';
 import { webhook } from 'auditeur/destinations';
-import * as apiKeyEvents from 'auditeur/events/api-keys';
 import * as authEvents from 'auditeur/events/auth';
 import * as dataEvents from 'auditeur/events/data';
-import * as impersonationEvents from 'auditeur/events/impersonation';
 import * as incidentEvents from 'auditeur/events/incident';
 import * as memberEvents from 'auditeur/events/members';
 import * as workspaceEvents from 'auditeur/events/workspace';
@@ -189,8 +210,6 @@ export const audit = auditeur({
   events: [
     ...Object.values(authEvents),
     ...Object.values(memberEvents),
-    ...Object.values(apiKeyEvents),
-    ...Object.values(impersonationEvents),
     ...Object.values(workspaceEvents),
     ...Object.values(dataEvents),
     ...Object.values(incidentEvents),
@@ -221,13 +240,14 @@ await audit.context.run(
 );
 ```
 
-The folder for CC6.3 in March holds four files:
+The folder for CC6.3 in March holds five files:
 
 ```text
 evidence/CC6.3/
 ├── README.md
-├── 01-every-privilege-change-in-the-period.csv
-├── 02-privilege-changes-that-were-refused.csv
+├── 01-every-change-to-what-an-ai-agent-may-do-its-scopes-and-its-t.csv
+├── 02-every-privilege-change-in-the-period.csv
+├── 03-privilege-changes-that-were-refused.csv
 └── bundle.ndjson
 ```
 
@@ -253,9 +273,11 @@ Access is given, changed and removed based on roles and least privilege, and eac
 
 ## Answers
 
-1. Every privilege change in the period: **1** entries
+1. Every change to what an AI agent may do: its scopes and its tools: **0** entries
+   Filter: `action:agent.scopes_updated action:agent.tools_updated outcome:allowed created:2026-03-01T00:00:00.000Z..2026-03-31T23:59:59.999Z`
+2. Every privilege change in the period: **1** entries
    Filter: `action:member.role_updated action:api_key.scopes_updated action:workspace.owner_transferred outcome:allowed created:2026-03-01T00:00:00.000Z..2026-03-31T23:59:59.999Z`
-2. Privilege changes that were refused: **1** entries
+3. Privilege changes that were refused: **1** entries
    Filter: `action:member.role_updated action:api_key.scopes_updated outcome:denied created:2026-03-01T00:00:00.000Z..2026-03-31T23:59:59.999Z`
 
 ## Where the log stops
@@ -279,8 +301,8 @@ starts with comment lines that say which filter ran, when, and by whom:
 # filter: action:member.role_updated action:api_key.scopes_updated action:workspace.owner_transferred outcome:allowed created:2026-03-01T00:00:00.000Z..2026-03-31T23:59:59.999Z
 # exported at: 2026-04-02T08:00:00.000Z
 # exported by: system sam (security)
-id,occurred_at,recorded_at,action,label,outcome,actor_type,actor_id,actor,target_type,target_id,target,affected_user_id,affected_user,changed_fields,denial_reason,request_id,country,sequence,description
-01M9G1YQDEW1NDAFHY3P2SHEV0,2026-03-04T10:12:00.000Z,2026-03-04T10:12:00.000Z,member.role_updated,Role changed,allowed,user,usr_ada,Ada Moreau,member,mem_lin,Lin Park,usr_lin,Lin Park,role,,,,4790,Ada Moreau changed the role of Lin Park to admin
+id,occurred_at,recorded_at,action,label,outcome,actor_type,actor_id,actor,target_type,target_id,target,affected_user_id,affected_user,changed_fields,denial_reason,request_id,call_id,agent_id,agent_verified,country,sequence,description
+01M9G1YQDEW1NDAFHY3P2SHEV0,2026-03-04T10:12:00.000Z,2026-03-04T10:12:00.000Z,member.role_updated,Role changed,allowed,user,usr_ada,Ada Moreau,member,mem_lin,Lin Park,usr_lin,Lin Park,role,,,,,,,4790,Ada Moreau changed the role of Lin Park to admin
 ```
 
 The file name is the question's number, then its English words in lower case with dashes, cut to 60 characters.
@@ -325,7 +347,7 @@ pack and its version, the control, the period, the counts, and for an export whe
     "packVersion": "1.0.0",
     "control": "CC6.3",
     "period": "2026-03",
-    "counts": [1, 1],
+    "counts": [0, 1, 1],
     "exported": true,
     "complete": true
   }

@@ -43,6 +43,7 @@ type AuditEntry = {
   origin: Origin | null;
 
   requestId: string | null;
+  callId: string | null; // the agent tool call during which the entry was written
   causedBy: string | null; // id of the entry that triggered this one
   batchId: string | null;
   idempotencyKey: string | null;
@@ -58,7 +59,13 @@ type Actor =
   | { type: 'user'; user: UserSnapshot }
   | { type: 'api_key'; key: ApiKeySnapshot; issuedBy: UserSnapshot }
   | { type: 'system'; name: string }
-  | { type: 'agent'; name: string; onBehalfOf: UserSnapshot | null }
+  | {
+      type: 'agent';
+      id: string | null; // stable: the connection, OAuth client or API key
+      name: string;
+      verified: boolean; // the name is proven, not only claimed
+      onBehalfOf: UserSnapshot | null;
+    }
   | { type: 'impersonation'; operator: UserSnapshot; subject: UserSnapshot }
   | { type: 'anonymous' }; // for example, a failed login with an unknown username
 
@@ -105,7 +112,7 @@ The body is a JSON object with exactly these members:
 
 - `format`: the number `1`.
 - `id`, `tenantId`, `action`, `eventVersion`, `source`, `actor`, `target`, `affectedUser`,
-  `outcome`, `denialReason`, `changes`, `metadata`, `origin`, `requestId`, `causedBy`,
+  `outcome`, `denialReason`, `changes`, `metadata`, `origin`, `requestId`, `callId`, `causedBy`,
   `batchId`, `idempotencyKey` and `tier`: as in section 2, with the privacy envelopes of
   section 4.
 - `occurredAt`: the caller's time when `source` is `'external'`, else `null`.

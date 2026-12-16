@@ -20,6 +20,7 @@ export function viewEntry(
     metadata: {},
     origin: { ip: '203.0.113.7', userAgent: 'curl', country: 'GB' },
     requestId: null,
+    callId: null,
     causedBy: null,
     batchId: null,
     idempotencyKey: null,

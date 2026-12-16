@@ -15,6 +15,7 @@ const BODY_MEMBERS = [
   'actor',
   'affectedUser',
   'batchId',
+  'callId',
   'causedBy',
   'changes',
   'denialReason',

@@ -42,7 +42,13 @@ export type ActorInput =
   | { type: 'user'; user: UserRef }
   | { type: 'api_key'; key: ApiKeyRef | ApiKeySnapshot; issuedBy: UserRef }
   | { type: 'system'; name: string }
-  | { type: 'agent'; name: string; onBehalfOf?: UserRef | null }
+  | {
+      type: 'agent';
+      name: string;
+      id?: string | null;
+      verified?: boolean;
+      onBehalfOf?: UserRef | null;
+    }
   | { type: 'impersonation'; operator: UserRef; subject: UserRef }
   | { type: 'anonymous' };
 
@@ -71,12 +77,33 @@ export interface OriginInput {
   country?: string | null;
 }
 
+/** The AI agent a request or run is for. */
+export interface AgentContext {
+  /** Stable: the connection, OAuth client or API key id. */
+  id: string;
+  /** What people read, such as `Claude`. */
+  name: string;
+  /** The name is proven (for example by a metadata host), not only claimed by the client. */
+  verified: boolean;
+  /** The person the agent acts for. */
+  onBehalfOf: UserRef | null;
+  model?: string;
+  /** The conversation or run id. */
+  session?: string;
+  clientId?: string;
+}
+
 /** What `audit.context.run()` carries. Each field can also be passed to a single call. */
 export interface AuditContext {
   tenantId?: string;
   actor?: ActorInput;
   requestId?: string | null;
   origin?: OriginInput | null;
+  /**
+   * While set, an entry whose actor is the user the agent acts for (`agent.onBehalfOf`) is
+   * stored as the agent acting for that user. Other users are left as they are.
+   */
+  agent?: AgentContext;
 }
 
 export interface ChangesInput<T> {

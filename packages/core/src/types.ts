@@ -18,11 +18,20 @@ export interface TargetSnapshot {
   name: string | null;
 }
 
+/** An AI agent as the actor. `verified`: its name is proven, not only claimed. */
+export interface AgentSnapshot {
+  type: 'agent';
+  id: string | null;
+  name: string;
+  verified: boolean;
+  onBehalfOf: UserSnapshot | null;
+}
+
 export type Actor =
   | { type: 'user'; user: UserSnapshot }
   | { type: 'api_key'; key: ApiKeySnapshot; issuedBy: UserSnapshot }
   | { type: 'system'; name: string }
-  | { type: 'agent'; name: string; onBehalfOf: UserSnapshot | null }
+  | AgentSnapshot
   | { type: 'impersonation'; operator: UserSnapshot; subject: UserSnapshot }
   | { type: 'anonymous' };
 
@@ -71,7 +80,7 @@ export type ActorView =
   | { type: 'user'; user: UserView }
   | { type: 'api_key'; key: ApiKeySnapshot; issuedBy: UserView }
   | { type: 'system'; name: string }
-  | { type: 'agent'; name: string; onBehalfOf: UserView | null }
+  | (Omit<AgentSnapshot, 'onBehalfOf'> & { onBehalfOf: UserView | null })
   | { type: 'impersonation'; operator: UserView; subject: UserView }
   | { type: 'anonymous' };
 
@@ -112,6 +121,8 @@ export interface AuditEntry {
   metadata: JsonObject;
   origin: OriginView | null;
   requestId: string | null;
+  /** The agent tool call during which the entry was written, if there was one. */
+  callId: string | null;
   causedBy: string | null;
   batchId: string | null;
   idempotencyKey: string | null;

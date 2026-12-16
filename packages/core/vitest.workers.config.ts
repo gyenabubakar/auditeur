@@ -17,5 +17,13 @@ export default defineConfig({
   ],
   test: {
     include: ['src/**/*.spec.ts'],
+    // These drive real agent SDKs over Node's HTTP server and streams, which workerd has not.
+    exclude: [
+      'src/integrations/mcp/**',
+      'src/integrations/ai-sdk.spec.ts',
+      'src/integrations/openai-agents.spec.ts',
+      'src/integrations/mastra.spec.ts',
+      'src/integrations/langgraph.spec.ts',
+    ],
   },
 });

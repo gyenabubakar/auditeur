@@ -471,6 +471,56 @@
     },
     {
       "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_events", "auditeur_events_call"],
+      "writes": [
+        "s|idx|public.auditeur_events_call",
+        "n|idx|public.auditeur_events_call",
+        "e|idx|public.auditeur_events_call",
+        "n|rel|public.auditeur_events_call"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_events",
+        "n|sch|public",
+        "n|col|public.auditeur_events.tenant_id",
+        "n|col|public.auditeur_events.call_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_events", "auditeur_events_agent_id"],
+      "writes": [
+        "s|idx|public.auditeur_events_agent_id",
+        "n|idx|public.auditeur_events_agent_id",
+        "e|idx|public.auditeur_events_agent_id",
+        "n|rel|public.auditeur_events_agent_id"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_events",
+        "n|sch|public",
+        "n|col|public.auditeur_events.tenant_id",
+        "n|col|public.auditeur_events.agent_id",
+        "n|col|public.auditeur_events.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "auditeur_events", "auditeur_events_agent_name"],
+      "writes": [
+        "s|idx|public.auditeur_events_agent_name",
+        "n|idx|public.auditeur_events_agent_name",
+        "e|idx|public.auditeur_events_agent_name",
+        "n|rel|public.auditeur_events_agent_name"
+      ],
+      "reads": [
+        "n|tbl|public.auditeur_events",
+        "n|sch|public",
+        "n|col|public.auditeur_events.tenant_id",
+        "n|col|public.auditeur_events.agent_name",
+        "n|col|public.auditeur_events.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
       "statementTarget": ["index", "public", "auditeur_events", "auditeur_events_changed_fields"],
       "writes": [
         "s|idx|public.auditeur_events_changed_fields",
@@ -1536,6 +1586,45 @@
       "schema": "public",
       "table": "auditeur_events",
       "name": "request_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "call_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "agent_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "agent_name",
       "type": "text",
       "typeSchema": null,
       "notNull": false,
@@ -2866,6 +2955,115 @@
       ],
       "isUnique": false,
       "where": "\"request_id\" is not null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "auditeur_events_call",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "call_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "\"call_id\" is not null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "auditeur_events_agent_id",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "agent_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "(coalesce(\"occurred_at\", \"recorded_at\")) desc",
+          "isExpression": true,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "id",
+          "isExpression": false,
+          "asc": false,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "\"agent_id\" is not null",
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "auditeur_events",
+      "name": "auditeur_events_agent_name",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "tenant_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "agent_name",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "(coalesce(\"occurred_at\", \"recorded_at\")) desc",
+          "isExpression": true,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "id",
+          "isExpression": false,
+          "asc": false,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "\"agent_name\" is not null",
       "with": "",
       "method": "btree",
       "entityType": "indexes"

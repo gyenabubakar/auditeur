@@ -44,8 +44,8 @@ A few of these need more than a `.log()` call:
   One success per session is enough; the failures are the signal.
 - **Acting as someone else** means everything Jon does while he works as Sam is logged with the impersonation actor,
   not only the start and the end. See [the actor types](/docs/getting-started/how-it-works/#actor-target-and-affected-user).
-- **AI agents** act with the `agent` actor, naming the person they act for in `onBehalfOf`. See
-  [AI agents](/docs/integrations/ai-agents/).
+- **AI agents** act with the `agent` actor, naming the person they act for in `onBehalfOf`. Put the agent in the
+  context and each of its tool calls is logged with what it changed. See [AI agents](/docs/ai-agents/).
 
 ## What does not belong in it
 

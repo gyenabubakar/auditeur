@@ -4,7 +4,7 @@ import type { DatabaseAdapter } from '~/adapter.ts';
 import type { Health } from '~/auditeur-types.ts';
 import type { EventHandle } from '~/events/types.ts';
 import type { AuditEntryView } from '~/query/view.ts';
-import { checkPacks } from './check.ts';
+import { actionsOf, checkPacks } from './check.ts';
 import type { PackCheck } from './check.ts';
 
 export interface CoverageOptions {
@@ -109,18 +109,23 @@ interface Written {
 }
 
 /**
- * An event a pack points at that was not written in the time looked at is an error: a call
- * site is likely missing, and the pack's evidence would be empty. Other events, and rare
- * ones, are warnings.
+ * An event a pack requires that was not written in the time looked at is an error: a call
+ * site is likely missing, and the pack's evidence would be empty. Optional events, other
+ * events and rare ones are warnings.
  */
 function notWritten(check: PackCheck, seen: Written): CoverageFinding[] {
   const { written, days } = seen;
-  const expected = new Map<string, string>();
+  const expected = new Map<string, { control: string; required: boolean }>();
 
   for (const pack of check.packs) {
     for (const control of pack.controls) {
-      for (const action of control.events) {
-        if (!expected.has(action)) expected.set(action, `${pack.id} ${control.id}`);
+      for (const action of actionsOf(control)) {
+        const required = control.events.includes(action);
+        const known = expected.get(action);
+
+        if (known === undefined || (required && !known.required)) {
+          expected.set(action, { control: `${pack.id} ${control.id}`, required });
+        }
       }
     }
   }
@@ -130,15 +135,16 @@ function notWritten(check: PackCheck, seen: Written): CoverageFinding[] {
   for (const action of check.events.keys()) {
     if (written.has(action) || seen.skip.has(action)) continue;
 
-    const control = expected.get(action);
+    const found = expected.get(action);
     const rare = seen.rare.has(action);
+    const error = found?.required === true && !rare;
 
     findings.push({
-      level: control === undefined || rare ? 'warning' : 'error',
+      level: error ? 'error' : 'warning',
       check: 'not_written',
       message: `${action} is defined but has no entries in ${counted(days, 'day')}${
-        control === undefined ? '' : ` (${control} expects it)`
-      }. Is a call site missing?${control !== undefined && !rare ? ' If it is rare, list it in rare.' : ''}`,
+        found === undefined ? '' : ` (${found.control} ${found.required ? 'expects' : 'lists'} it)`
+      }. Is a call site missing?${error ? ' If it is rare, list it in rare.' : ''}`,
     });
   }
 

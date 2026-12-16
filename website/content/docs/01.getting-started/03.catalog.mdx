@@ -208,6 +208,7 @@ extension could drop a privacy marker, the next entry would store in plain text 
 | `auditeur/events/impersonation` | `ImpersonationStarted`, `ImpersonationEnded`                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `auditeur/events/workspace`     | `WorkspaceCreated`, `WorkspaceRenamed`, `WorkspaceOwnerTransferred`, `WorkspaceSettingsUpdated`, `WorkspaceDeleted`                                                                                                                                                                                                                                                                                                                                                                                  |
 | `auditeur/events/data`          | `DataExported`, `DataImported`, and the built-in `DataErased`, `DataRedacted`                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `auditeur/events/agents`        | `AgentToolCalled`, `AgentToolRead`, `AgentConnected`, `AgentDisconnected`, `AgentScopesUpdated`, `AgentToolsUpdated`                                                                                                                                                                                                                                                                                                                                                                                 |
 | `auditeur/events/incident`      | `IncidentAcknowledged`, `IncidentResolved`                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 ### auth
@@ -278,6 +279,16 @@ roles a workspace defines itself; `permission` maps a resource to the actions th
 when it is one person's data. `data.erased` and `data.redacted` are written by [`audit.erase()`](/docs/privacy/requests/#erasing-a-person) and [`audit.redact()`](/docs/privacy/requests/#redacting-one-entry),
 and are always registered: the module exports them only so one import lists the group. An [export of the audit log](/docs/reading/describing/#exports)
 itself is `audit_log.exported`, which Auditeur writes.
+
+### agents
+
+`agent.tool_called` is one entry per tool call by an AI agent, and `agent.tool_read` is the same for tools that only
+read. Both are `standalone`. Log them with `auditToolCall()` or an adapter, which fill in the agent, the outcome and
+the time it took; do not call `.log()` yourself. Argument values are left out unless you name them, and the error
+message is `sensitive()`. A call that was refused is a denial with a reason. `agent.tool_read` coalesces by agent,
+person and tool past 10 an hour. `agent.connected`, `agent.disconnected`, `agent.scopes_updated` and
+`agent.tools_updated` are yours to log when an agent is connected, disconnected, or given other scopes or tools; the
+agent is the target. See [AI agents and MCP](/docs/ai-agents/) to learn how.
 
 ### incident
 

@@ -152,6 +152,7 @@ describe('what is stored', () => {
       'actor',
       'affectedUser',
       'batchId',
+      'callId',
       'causedBy',
       'changes',
       'denialReason',
@@ -380,6 +381,9 @@ describe('what is stored', () => {
       outcome: 'allowed',
       changedFields: ['role'],
       requestId: 'req_1',
+      callId: null,
+      agentId: null,
+      agentName: null,
       country: 'GH',
       occurredAt: null,
       idempotencyKey: 'k1',
@@ -488,7 +492,9 @@ describe('context and snapshots', () => {
       { type: 'system', name: 'nightly-cleanup' },
       {
         type: 'agent',
+        id: null,
         name: 'support-bot',
+        verified: false,
         onBehalfOf: { id: 'usr_ada', email: null, name: null },
       },
       {

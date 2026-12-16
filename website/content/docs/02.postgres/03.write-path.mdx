@@ -151,6 +151,9 @@ target_id        | usr_lin
 outcome          | allowed
 changed_fields   | {role}
 request_id       |
+call_id          |
+agent_id         |
+agent_name       |
 country          |
 occurred_at      |
 idempotency_key  |
@@ -184,6 +187,7 @@ Decoded, the `body` above reads like this (pretty-printed here; the stored bytes
     "name": { "$enc": { "alg": "A256GCM", "ct": "c1Wv…", "iv": "T5yb…", "kid": "sk_b70d3e51…", "v": 1 } }
   },
   "batchId": null,
+  "callId": null,
   "causedBy": null,
   "changes": { "after": { "role": "admin" }, "before": { "role": "member" }, "fields": ["role"] },
   "denialReason": null,

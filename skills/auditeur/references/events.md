@@ -18,6 +18,7 @@ The action name is the export name in snake case: `ApiKeyUsedDenied` is `api_key
 | `auditeur/events/impersonation` | `ImpersonationStarted`, `ImpersonationEnded`                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `auditeur/events/workspace`     | `WorkspaceCreated`, `WorkspaceRenamed`, `WorkspaceOwnerTransferred`, `WorkspaceSettingsUpdated`, `WorkspaceDeleted`                                                                                                                                                                                                                                                                                                                                                                                  |
 | `auditeur/events/data`          | `DataExported`, `DataImported`                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `auditeur/events/agents`        | `AgentToolCalled`, `AgentToolRead`, `AgentConnected`, `AgentDisconnected`, `AgentScopesUpdated`, `AgentToolsUpdated`                                                                                                                                                                                                                                                                                                                                                                                 |
 | `auditeur/events/incident`      | `IncidentAcknowledged`, `IncidentResolved`                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 An event's inputs (its `target`, `affectedUser`, `changes` and `metadata`) are in its type:
@@ -98,5 +99,19 @@ into the app instead.
   webhook event into `.log()` input. See
   [Stripe](https://auditeur.dev/docs/integrations/stripe/) and
   [Polar](https://auditeur.dev/docs/integrations/polar/).
-- **AI agents**: actions an agent takes use the `agent` actor. See
-  [AI agents](https://auditeur.dev/docs/integrations/ai-agents/).
+- **AI agents and MCP**: put the agent in the context, `audit.context.run({ agent: { id, name,
+verified, onBehalfOf }, ... })`. While it is set, an entry written as the user the agent acts for
+  is stored as the agent acting for that user. Register the events of `auditeur/events/agents`.
+  - `auditMcpServer(server)` and `auditMcpClient(client)` from `auditeur/integrations/mcp` log
+    each tool call (`agent.tool_called`, or `agent.tool_read` for a `readOnlyHint` tool) for the
+    MCP SDK v1 and v2. Call `auditMcpServer()` before you register tools. Entries written during
+    a call carry its `callId`: find them with `call:<id>`; find an agent with `agent:<id>` (its name: `agent_name:<name>`, a claim of the client).
+  - `auditTools(tools)` and `auditApprovals(result, { by, at })` from `auditeur/integrations/ai-sdk`;
+    `auditToolOptions(options)` from `auditeur/integrations/openai-agents`. For Mastra and
+    LangGraph, wrap the tool's function with `auditToolCall()`.
+  - `denyToolCall(reason)` (inside the tool's own `catch`) and `agentDenied({ reason, request })`
+    (before any tool) log a refusal. Argument values are never stored unless named in `keep`.
+  - Limits: the context does not cross into a Durable Object or stdio (pass `context` to
+    `auditMcpServer()`); without AsyncLocalStorage only `audit.bind({ agent })` works; no SDK
+    records who approved, so the app passes `by` and `at`.
+    See [AI agents](https://auditeur.dev/docs/ai-agents/).

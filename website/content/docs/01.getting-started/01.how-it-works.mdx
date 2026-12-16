@@ -153,6 +153,7 @@ This is the entry from Ada's change, as a reader with the right to see personal 
   "metadata": {},
   "origin": { "ip": "203.0.113.24", "userAgent": "Mozilla/5.0 (Macintosh)", "country": null },
   "requestId": "req_8f2c1a",
+  "callId": null,
   "causedBy": null,
   "batchId": null,
   "idempotencyKey": null,
@@ -214,7 +215,7 @@ The actor is not always a signed-in person. Auditeur has one actor type for each
 | --------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | `user`          | Ada changes a role                          | `{ type: 'user', user: { id: 'usr_ada', email, name } }`                                      |
 | `api_key`       | The `ci-deploy` key runs a deploy           | `{ type: 'api_key', key: { id: 'key_9f2', name: 'ci-deploy' }, issuedBy: { id: 'usr_ada' } }` |
-| `agent`         | `support-bot` resets a password for Sam     | `{ type: 'agent', name: 'support-bot', onBehalfOf: { id: 'usr_sam' } }`                       |
+| `agent`         | `support-bot` resets a password for Sam     | `{ type: 'agent', id: 'conn_1', name: 'support-bot', onBehalfOf: { id: 'usr_sam' } }`         |
 | `impersonation` | Jon, from support, works as Sam             | `{ type: 'impersonation', operator: { id: 'usr_jon' }, subject: { id: 'usr_sam' } }`          |
 | `system`        | A nightly job removes old invitations       | `{ type: 'system', name: 'nightly-cleanup' }`                                                 |
 | `anonymous`     | Someone fails to sign in as an unknown user | `{ type: 'anonymous' }`                                                                       |

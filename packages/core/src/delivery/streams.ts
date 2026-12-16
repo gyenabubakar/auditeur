@@ -379,6 +379,7 @@ function sampleBatch(stream: Stream, now: string): DeliveryBatch {
     metadata: { test: true },
     origin: null,
     requestId: null,
+    callId: null,
     causedBy: null,
     batchId: null,
     idempotencyKey: null,

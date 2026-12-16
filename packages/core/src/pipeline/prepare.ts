@@ -4,7 +4,14 @@ import { AuditTenantError, AuditValidationError } from '~/errors.ts';
 import { declaredKeys, hidePrivateIssues, issueKeys, validate } from '~/schema.ts';
 import { sha256Hex } from '~/seal-hash.ts';
 import type { JsonObject } from '~/canonicalize.ts';
-import type { ActorInput, EventHandle, OriginInput, TargetRef, UserRef } from '~/events/index.ts';
+import type {
+  ActorInput,
+  AgentContext,
+  EventHandle,
+  OriginInput,
+  TargetRef,
+  UserRef,
+} from '~/events/index.ts';
 import type { Changes } from '~/types.ts';
 import { missing, refOf } from './checks.ts';
 import type { Prepared, PrepareRequest } from './types.ts';
@@ -31,9 +38,12 @@ export async function prepare(request: PrepareRequest): Promise<Prepared> {
   const where = event.action;
   const tenantId = tenantOf(input.tenantId ?? context.tenantId ?? request.defaultTenant);
 
-  const actor = (input.actor ??
-    context.actor ??
-    missing(`${where}: no actor in the input or the context`)) as ActorInput;
+  const actor = actingAs(
+    (input.actor ??
+      context.actor ??
+      missing(`${where}: no actor in the input or the context`)) as ActorInput,
+    context.agent,
+  );
   const target = targetOf(event, input.target);
   const affectedUser = affectedUserOf(event, input.affectedUser);
   let idempotencyKey = optionalString(input.idempotencyKey ?? null, 'idempotencyKey');
@@ -58,8 +68,29 @@ export async function prepare(request: PrepareRequest): Promise<Prepared> {
     metadata: await metadataOf(event, input.metadata),
     origin: optionalObject<OriginInput>(input.origin ?? context.origin ?? null, 'origin'),
     requestId: optionalString(input.requestId ?? context.requestId ?? null, 'requestId'),
+    callId: request.store.call?.id ?? null,
     idempotencyKey,
     occurredAt: occurredAtOf(event, input.occurredAt),
+  };
+}
+
+/**
+ * While an agent acts for a person, an entry written as that person is stored as the agent
+ * acting for them. Any other user in the context is left alone.
+ */
+function actingAs(actor: ActorInput, agent: AgentContext | undefined): ActorInput {
+  if (agent?.onBehalfOf == null || !isPlainObject(actor) || actor.type !== 'user') return actor;
+
+  const user = 'user' in actor ? actor.user : { id: actor.id };
+
+  if (user.id !== agent.onBehalfOf.id) return actor;
+
+  return {
+    type: 'agent',
+    id: agent.id,
+    name: agent.name,
+    verified: agent.verified,
+    onBehalfOf: { ...agent.onBehalfOf, ...user },
   };
 }
 
@@ -95,8 +126,10 @@ function actorKey(actor: ActorInput): string {
       return `api_key:${actor.key.id}`;
 
     case 'system':
+      return `system:${actor.name}`;
+
     case 'agent':
-      return `${actor.type}:${actor.name}`;
+      return `agent:${actor.id ?? actor.name}`;
 
     case 'impersonation':
       return `impersonation:${actor.operator.id}:${actor.subject.id}`;

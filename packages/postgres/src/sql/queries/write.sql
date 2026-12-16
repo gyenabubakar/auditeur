@@ -13,8 +13,8 @@ with input as (
   from json_to_recordset($1::json) as x(
     ord int, tenant_id text, id text, format smallint, body text, body_hash text,
     action text, actor_type text, actor_id text, affected_user_id text, target_type text,
-    target_id text, outcome text, changed_fields text[], request_id text, country text,
-    occurred_at timestamptz, idempotency_key text, tier text, subjects json, directory json,
+    target_id text, outcome text, changed_fields text[], request_id text, call_id text,
+    agent_id text, agent_name text, country text, occurred_at timestamptz, idempotency_key text, tier text, subjects json, directory json,
     recorded_at timestamptz
   )
   where true{{fresh}}
@@ -35,12 +35,12 @@ chosen as (
 entries as (
   insert into {{events}} (
     tenant_id, recorded_at, id, format, body, body_hash, action, actor_type, actor_id,
-    affected_user_id, target_type, target_id, outcome, changed_fields, request_id, country,
-    occurred_at, idempotency_key, tier
+    affected_user_id, target_type, target_id, outcome, changed_fields, request_id, call_id,
+    agent_id, agent_name, country, occurred_at, idempotency_key, tier
   )
   select tenant_id, ts, id, format, decode(body, 'base64'), decode(body_hash, 'hex'), action,
     actor_type, actor_id, affected_user_id, target_type, target_id, outcome, changed_fields,
-    request_id, country, occurred_at, idempotency_key, tier
+    request_id, call_id, agent_id, agent_name, country, occurred_at, idempotency_key, tier
   from chosen
   order by ord
 ),

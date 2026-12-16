@@ -59,6 +59,7 @@ export { defineEvent, pii, secret, sensitive } from './events/index.ts';
 export type {
   ActorInput,
   AffectedUserMode,
+  AgentContext,
   CoalesceInput,
   CoalesceOptions,
   ApiKeyRef,
@@ -273,6 +274,7 @@ export type {
   Actor,
   ActorType,
   ActorView,
+  AgentSnapshot,
   ApiKeySnapshot,
   AuditEntry,
   Changes,

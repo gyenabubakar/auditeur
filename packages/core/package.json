@@ -102,6 +102,10 @@
       "types": "./dist/catalog/roles.d.ts",
       "import": "./dist/events/roles.js"
     },
+    "./events/agents": {
+      "types": "./dist/catalog/agents.d.ts",
+      "import": "./dist/events/agents.js"
+    },
     "./integrations/better-auth": {
       "types": "./dist/integrations/better-auth/index.d.ts",
       "import": "./dist/integrations/better-auth.js"
@@ -119,8 +123,20 @@
       "import": "./dist/integrations/polar.js"
     },
     "./integrations/agents": {
-      "types": "./dist/integrations/agents.d.ts",
+      "types": "./dist/integrations/agents/index.d.ts",
       "import": "./dist/integrations/agents.js"
+    },
+    "./integrations/mcp": {
+      "types": "./dist/integrations/mcp/index.d.ts",
+      "import": "./dist/integrations/mcp.js"
+    },
+    "./integrations/ai-sdk": {
+      "types": "./dist/integrations/ai-sdk.d.ts",
+      "import": "./dist/integrations/ai-sdk.js"
+    },
+    "./integrations/openai-agents": {
+      "types": "./dist/integrations/openai-agents.d.ts",
+      "import": "./dist/integrations/openai-agents.js"
     },
     "./packs/soc2": {
       "types": "./dist/packs/soc2.d.ts",
@@ -163,10 +179,34 @@
     "valibot": "^1.6.0"
   },
   "peerDependencies": {
+    "@ai-sdk/mcp": "^2.0.0",
+    "@modelcontextprotocol/client": "^2.5.0",
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "@modelcontextprotocol/server": "^2.5.0",
+    "@openai/agents": "^0.23.0",
+    "ai": "^7.1.0",
     "better-auth": "^1.5.0",
     "vitest": ">=3.0.0"
   },
   "peerDependenciesMeta": {
+    "@ai-sdk/mcp": {
+      "optional": true
+    },
+    "@modelcontextprotocol/client": {
+      "optional": true
+    },
+    "@modelcontextprotocol/sdk": {
+      "optional": true
+    },
+    "@modelcontextprotocol/server": {
+      "optional": true
+    },
+    "@openai/agents": {
+      "optional": true
+    },
+    "ai": {
+      "optional": true
+    },
     "better-auth": {
       "optional": true
     },
@@ -175,12 +215,20 @@
     }
   },
   "devDependencies": {
+    "@ai-sdk/mcp": "2.0.114",
     "@better-auth/api-key": "^1.7.30",
     "@better-auth/passkey": "^1.7.30",
     "@better-auth/sso": "^1.7.30",
     "@cloudflare/vitest-plugin": "~1.10.3",
+    "@langchain/core": "1.5.4",
+    "@langchain/langgraph": "1.7.9",
+    "@mastra/core": "1.89.0",
+    "@modelcontextprotocol/client": "2.5.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/server": "2.5.0",
+    "@openai/agents": "^0.23.2",
     "@types/pg": "^8.23.1",
+    "ai": "7.1.4",
     "arktype": "^3.0.4",
     "better-auth": "^1.7.30",
     "drizzle-orm": "1.0.0-rc.6",

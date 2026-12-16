@@ -48,6 +48,7 @@ export interface Prepared {
   metadata: JsonObject;
   origin: OriginInput | null;
   requestId: string | null;
+  callId: string | null;
   idempotencyKey: string | null;
   occurredAt: string | null;
 }

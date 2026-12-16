@@ -1,0 +1,334 @@
+---
+title: 'Audit log for the Vercel AI SDK'
+sidebarTitle: 'Vercel AI SDK'
+description: 'Log every tool call of generateText and streamText in the Vercel AI SDK, including parallel calls and tool approvals (toolApproval): who approved, when, and what the tool changed.'
+icon: ph-lightning
+---
+
+`auditTools(tools)` wraps the `execute` of each tool of the Vercel AI SDK (`ai`), so every call of `generateText()` or
+`streamText()` is logged with the agent from the context, and the entries the tool writes carry the call's ID.
+`auditApprovals()` logs tool approvals: who approved a call, and when. The ideas behind both are in
+[AI agents & MCP](/docs/ai-agents/).
+
+## Setup
+
+Register the agent events and your own event. `document.updated` is the event the tool writes:
+
+```ts twoslash title="audit.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const DocumentUpdated = defineEvent('document.updated', {
+  standalone: true,
+  target: 'document',
+  changes: z.object({ title: z.string() }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+## A worked example
+
+First, a tool that writes. Its `execute` logs `document.updated`, like any code of your app:
+
+```ts twoslash title="rename.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const DocumentUpdated = defineEvent('document.updated', {
+  standalone: true,
+  target: 'document',
+  changes: z.object({ title: z.string() }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: rename.ts
+// ---cut---
+import { tool } from 'ai';
+import * as z from 'zod';
+import { DocumentUpdated } from './audit';
+
+export const renameDocument = tool({
+  description: 'Rename a document',
+  inputSchema: z.object({ id: z.string(), title: z.string() }),
+  execute: async ({ id, title }) => {
+    await DocumentUpdated.log({
+      target: { id },
+      changes: { before: null, after: { title } },
+    });
+
+    return 'Renamed';
+  },
+});
+```
+
+Then wrap your tools with `auditTools()`. The second argument names the arguments to keep, and which tools only read:
+
+```ts twoslash title="tools.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const DocumentUpdated = defineEvent('document.updated', {
+  standalone: true,
+  target: 'document',
+  changes: z.object({ title: z.string() }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [AgentToolCalled, AgentToolRead, DocumentUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: rename.ts
+import { tool } from 'ai';
+import * as z from 'zod';
+import { DocumentUpdated } from './audit';
+
+export const renameDocument = tool({
+  description: 'Rename a document',
+  inputSchema: z.object({ id: z.string(), title: z.string() }),
+  execute: async ({ id, title }) => {
+    await DocumentUpdated.log({
+      target: { id },
+      changes: { before: null, after: { title } },
+    });
+
+    return 'Renamed';
+  },
+});
+// @filename: tools.ts
+// ---cut---
+import { tool } from 'ai';
+import { auditTools } from 'auditeur/integrations/ai-sdk';
+import * as z from 'zod';
+import { renameDocument } from './rename';
+
+export const tools = auditTools(
+  {
+    rename_document: renameDocument,
+    list_documents: tool({
+      description: 'List documents',
+      inputSchema: z.object({ folder: z.string().optional() }),
+      execute: async () => ['doc_1'],
+    }),
+  },
+  { keep: { rename_document: ['id'] }, readOnly: ['list_documents'] },
+);
+```
+
+Run the model inside the context that holds the agent, and pass the wrapped tools:
+
+```ts twoslash title="ask.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [AgentToolCalled, AgentToolRead],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: tools.ts
+export declare const tools: import('ai').ToolSet;
+// @filename: ask.ts
+// ---cut---
+import { generateText, isStepCount } from 'ai';
+import type { LanguageModel } from 'ai';
+import { audit } from './audit';
+import { tools } from './tools';
+
+declare const model: LanguageModel;
+
+const lin = { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' };
+
+export function ask(prompt: string) {
+  return audit.context.run(
+    {
+      tenantId: 'tenant_acme',
+      actor: { type: 'user', user: lin },
+      agent: { id: 'assistant', name: 'Assistant', verified: true, onBehalfOf: lin },
+    },
+    () => generateText({ model, tools, prompt, stopWhen: isStepCount(5) }),
+  );
+}
+```
+
+`streamText()` works the same way. When the model asks for several tools in one step, they run in parallel, and each
+gets its own call ID. The `document.updated` entry of each call carries the ID of that call.
+
+A tool that throws is logged as `tool_error`, with the message, and the AI SDK still gets the error. A tool without
+`execute` is left as it is. A tool whose `execute` is an async generator is refused with an error: return the final
+result instead.
+
+## MCP tools
+
+Tools from `@ai-sdk/mcp` carry the server's `readOnlyHint`, and `auditTools()` reads it. A plain AI SDK tool has no
+such flag, so you say which tools only read with `readOnly`. If you also audit the MCP client with `auditMcpClient()`,
+a call is still one entry: both are your own agent using one tool, so the inner call joins the outer one. You can audit
+only the tools:
+
+```ts twoslash title="mcp-tools.ts"
+import { createMCPClient } from '@ai-sdk/mcp';
+import { auditTools } from 'auditeur/integrations/ai-sdk';
+
+const client = await createMCPClient({
+  transport: { type: 'http', url: 'https://docs.example.com/mcp' },
+});
+
+export const tools = auditTools(await client.tools());
+```
+
+See [Audit log for an MCP client](/docs/ai-agents/mcp-client/) for `auditMcpClient()`.
+
+## Approvals
+
+With `toolApproval: 'user-approval'`, the AI SDK stops at the tool call and returns a `tool-approval-request`. The app
+asks a person, then calls `generateText()` again with their answer. No part of the AI SDK records who answered, so you
+pass `by`, and `at` if it is not now. First the tools and the approval rule, shared by both requests:
+
+```ts twoslash title="approvals.ts"
+import { tool } from 'ai';
+import { auditTools } from 'auditeur/integrations/ai-sdk';
+import * as z from 'zod';
+
+export const tools = auditTools({
+  delete_file: tool({
+    description: 'Delete a file',
+    inputSchema: z.object({ path: z.string() }),
+    execute: async ({ path }) => `Deleted ${path}`,
+  }),
+});
+
+export const toolApproval = { delete_file: 'user-approval' } as const;
+
+export const lin = { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' };
+
+export const context = {
+  tenantId: 'tenant_acme',
+  actor: { type: 'user' as const, user: lin },
+  agent: { id: 'assistant', name: 'Assistant', verified: true, onBehalfOf: lin },
+};
+```
+
+In the first request, the model asks to delete a file, and the call waits for a person. `auditApprovals()` logs each
+request that waits as `awaiting_approval`:
+
+```ts twoslash title="request-1.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [AgentToolCalled, AgentToolRead],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: approvals.ts
+import type { AuditContext, UserRef } from 'auditeur';
+export declare const tools: import('ai').ToolSet;
+export declare const toolApproval: { readonly delete_file: 'user-approval' };
+export declare const lin: UserRef;
+export declare const context: AuditContext;
+// @filename: request-1.ts
+// ---cut---
+import { generateText } from 'ai';
+import type { LanguageModel, ModelMessage } from 'ai';
+import { auditApprovals } from 'auditeur/integrations/ai-sdk';
+import { audit } from './audit';
+import { context, lin, toolApproval, tools } from './approvals';
+
+declare const model: LanguageModel;
+
+export async function ask(messages: ModelMessage[]) {
+  return audit.context.run(context, async () => {
+    const result = await generateText({ model, tools, toolApproval, messages });
+
+    await auditApprovals(result, { by: lin });
+
+    return result;
+  });
+}
+```
+
+In the second request, the person has answered. The tool runs here, so the agent is set in the context again.
+`auditApprovals()` logs who approved or denied, and when. It is safe to call with the whole conversation: a decision is
+written once.
+
+```ts twoslash title="request-2.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { AgentToolCalled, AgentToolRead } from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: [AgentToolCalled, AgentToolRead],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: approvals.ts
+import type { AuditContext, UserRef } from 'auditeur';
+export declare const tools: import('ai').ToolSet;
+export declare const toolApproval: { readonly delete_file: 'user-approval' };
+export declare const lin: UserRef;
+export declare const context: AuditContext;
+// @filename: request-2.ts
+// ---cut---
+import { generateText, isStepCount } from 'ai';
+import type { LanguageModel, ModelMessage } from 'ai';
+import { auditApprovals } from 'auditeur/integrations/ai-sdk';
+import { audit } from './audit';
+import { context, lin, toolApproval, tools } from './approvals';
+
+declare const model: LanguageModel;
+
+export async function resume(messages: ModelMessage[]) {
+  return audit.context.run(context, async () => {
+    await auditApprovals(messages, { by: lin, at: new Date() });
+
+    return generateText({ model, tools, toolApproval, messages, stopWhen: isStepCount(3) });
+  });
+}
+```
+
+For one tool, the log now holds the request that waited (`awaiting_approval`), the decision with who and when, and,
+if it was approved, the call itself, with the same `toolCallId` in each. A denial by the person is a denial entry with
+the reason `approval_denied`, and the tool never runs. The words of the person are in `approval.reason`, encrypted.
+
+An automatic decision, such as `toolApproval: 'approved'` or a policy function that returns `'denied'`, is logged with
+`via: 'policy'` and `by: null`.

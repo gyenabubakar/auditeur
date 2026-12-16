@@ -72,7 +72,8 @@ export const hipaa: CompliancePack = definePack({
       id: '164.312(a)(1)',
       title: 'Access control',
       asks: 'Only the people and programs that were given access can reach electronic health information.',
-      events: ['member.role_updated', 'member.removed', 'impersonation.started'],
+      events: ['member.role_updated', 'member.removed'],
+      optional: ['impersonation.started'],
       evidence: [
         {
           question: 'Every access that was refused',
@@ -140,6 +141,8 @@ export const hipaa: CompliancePack = definePack({
         'auth.login_failed',
         'auth.mfa_enabled',
         'auth.mfa_disabled',
+      ],
+      optional: [
         'auth.passkey_added',
         'auth.passkey_removed',
         'auth.sso_enabled',
@@ -235,7 +238,8 @@ export const hipaa: CompliancePack = definePack({
       id: '164.308(a)(3)(ii)(C)',
       title: 'Termination procedures',
       asks: 'Access ends when a person’s work ends or they no longer need it.',
-      events: ['member.removed', 'auth.sessions_revoked', 'api_key.revoked', 'api_key.expired'],
+      events: ['member.removed', 'auth.sessions_revoked'],
+      optional: ['api_key.revoked', 'api_key.expired'],
       evidence: [
         {
           question: 'Every removal of access',
@@ -265,7 +269,8 @@ export const hipaa: CompliancePack = definePack({
       id: '164.308(a)(4)(ii)(C)',
       title: 'Access establishment and modification',
       asks: 'A person’s access is set up, written down, reviewed and changed following policy.',
-      events: ['member.invited', 'member.joined', 'member.role_updated', 'api_key.updated'],
+      events: ['member.invited', 'member.joined', 'member.role_updated'],
+      optional: ['api_key.updated'],
       evidence: [
         {
           question: 'Every access given or changed',

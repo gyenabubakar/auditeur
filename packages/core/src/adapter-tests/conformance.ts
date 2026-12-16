@@ -13,7 +13,7 @@ import { describeRewrap } from './rewrap.ts';
 import { row } from './rows.ts';
 
 /** The version of the suite. An adapter states which version it passes. */
-export const CONFORMANCE_VERSION = 7;
+export const CONFORMANCE_VERSION = 8;
 
 export interface ConformanceHarness<Tx> {
   adapter: DatabaseAdapter<Tx>;

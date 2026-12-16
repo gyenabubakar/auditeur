@@ -28,26 +28,30 @@ Pass it to `auditeur({ packs: [soc2] })`. See [Compliance packs](/docs/complianc
 - **Alerts:** it expects the rules `admin-granted`, `mfa-disabled`, `api-key-scope-widened` and `impersonation-used`
   from `defaultAlerts()`. Startup fails without them. See [the default rules](/docs/delivery/alerts/#the-default-rules).
 - **Events:** from the [catalog](/docs/getting-started/catalog/) modules `auditeur/events/auth`, `members`,
-  `api-keys`, `workspace`, `data`, `impersonation` and `incident`, plus Auditeur's own `audit_log.exported` and
-  `audit_log.subject_exported`.
+  `workspace`, `data` and `incident`, plus Auditeur's own `audit_log.exported` and `audit_log.subject_exported`. The
+  optional events come from `api-keys`, `agents` and `impersonation`.
 - **Changes and refusals:** questions about changes count only changes that went through (`outcome:allowed`).
   Refused attempts have their own questions.
 
 ## Controls
 
-| Control | Title                                    | Events                                                                                                                                                                                                                                                                                               |
-| ------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| CC6.1   | Logical access security                  | `auth.login_succeeded`, `auth.login_failed`, `auth.login_blocked`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.sso_enabled`, `auth.sso_updated`, `auth.sso_disabled`, `auth.passkey_added`, `auth.passkey_removed`, `auth.password_changed`, `auth.username_changed`, `auth.phone_number_changed` |
-| CC6.2   | Giving and removing access               | `member.invited`, `member.joined`, `member.removed`, `api_key.created`, `api_key.updated`, `api_key.revoked`, `api_key.expired`, `auth.sessions_revoked`                                                                                                                                             |
-| CC6.3   | Least privilege, and every change to it  | `member.role_updated`, `api_key.scopes_updated`, `workspace.owner_transferred`                                                                                                                                                                                                                       |
-| CC6.4   | Physical access                          | none: no evidence in the log                                                                                                                                                                                                                                                                         |
-| CC6.5   | Disposing of physical assets             | none: no evidence in the log                                                                                                                                                                                                                                                                         |
-| CC6.6   | Access from outside the system           | `api_key.used_denied`, `auth.login_blocked`                                                                                                                                                                                                                                                          |
-| CC6.7   | Moving data out                          | `data.exported`, `audit_log.exported`, `audit_log.subject_exported`                                                                                                                                                                                                                                  |
-| CC7.1   | Watching for risky configuration changes | `workspace.settings_updated`, `auth.mfa_disabled`, `auth.sso_enabled`, `auth.sso_updated`, `auth.sso_disabled`                                                                                                                                                                                       |
-| CC7.2   | Watching for unusual activity            | `auth.login_failed`, `impersonation.started`                                                                                                                                                                                                                                                         |
-| CC7.3   | Deciding what is an incident             | `incident.acknowledged`                                                                                                                                                                                                                                                                              |
-| CC7.4   | Responding to incidents                  | `incident.resolved`, `auth.sessions_revoked`, `api_key.revoked`                                                                                                                                                                                                                                      |
+An event with <sup>∗</sup> after it is optional: it counts only if your app uses the feature behind it (SSO, passkeys,
+a username or phone number, API keys, AI agents, impersonation). Startup does not require it, but it must be an event of the catalog, and the
+control's questions include it when you register it. The other events are required.
+
+| Control | Title                                    | Events                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CC6.1   | Logical access security                  | `auth.login_succeeded`, `auth.login_failed`, `auth.login_blocked`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.sso_enabled`<sup>∗</sup>, `auth.sso_updated`<sup>∗</sup>, `auth.sso_disabled`<sup>∗</sup>, `auth.passkey_added`<sup>∗</sup>, `auth.passkey_removed`<sup>∗</sup>, `auth.password_changed`, `auth.username_changed`<sup>∗</sup>, `auth.phone_number_changed`<sup>∗</sup> |
+| CC6.2   | Giving and removing access               | `member.invited`, `member.joined`, `member.removed`, `api_key.created`<sup>∗</sup>, `api_key.updated`<sup>∗</sup>, `api_key.revoked`<sup>∗</sup>, `api_key.expired`<sup>∗</sup>, `agent.connected`<sup>∗</sup>, `agent.disconnected`<sup>∗</sup>, `auth.sessions_revoked`                                                                                                                |
+| CC6.3   | Least privilege, and every change to it  | `member.role_updated`, `api_key.scopes_updated`<sup>∗</sup>, `agent.scopes_updated`<sup>∗</sup>, `agent.tools_updated`<sup>∗</sup>, `workspace.owner_transferred`                                                                                                                                                                                                                        |
+| CC6.4   | Physical access                          | none: no evidence in the log                                                                                                                                                                                                                                                                                                                                                             |
+| CC6.5   | Disposing of physical assets             | none: no evidence in the log                                                                                                                                                                                                                                                                                                                                                             |
+| CC6.6   | Access from outside the system           | `api_key.used_denied`<sup>∗</sup>, `auth.login_blocked`, `agent.tool_called`<sup>∗</sup>                                                                                                                                                                                                                                                                                                 |
+| CC6.7   | Moving data out                          | `data.exported`, `audit_log.exported`, `audit_log.subject_exported`                                                                                                                                                                                                                                                                                                                      |
+| CC7.1   | Watching for risky configuration changes | `workspace.settings_updated`, `auth.mfa_disabled`, `auth.sso_enabled`<sup>∗</sup>, `auth.sso_updated`<sup>∗</sup>, `auth.sso_disabled`<sup>∗</sup>                                                                                                                                                                                                                                       |
+| CC7.2   | Watching for unusual activity            | `auth.login_failed`, `impersonation.started`<sup>∗</sup>                                                                                                                                                                                                                                                                                                                                 |
+| CC7.3   | Deciding what is an incident             | `incident.acknowledged`                                                                                                                                                                                                                                                                                                                                                                  |
+| CC7.4   | Responding to incidents                  | `incident.resolved`, `auth.sessions_revoked`, `api_key.revoked`<sup>∗</sup>                                                                                                                                                                                                                                                                                                              |
 
 ## Questions and limits, control by control
 
@@ -70,6 +74,7 @@ New users are registered and approved before they get access, and access is remo
 
 | Question                                                                         | Filter                                                                                                             |
 | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Every AI agent connected or disconnected in the period                           | `action:agent.connected action:agent.disconnected outcome:allowed`                                                 |
 | Every person or key given access in the period                                   | `action:member.invited action:member.joined action:api_key.created outcome:allowed`                                |
 | Every removal of access in the period                                            | `action:member.removed action:api_key.revoked action:api_key.expired action:auth.sessions_revoked outcome:allowed` |
 | Every API key changed in the period: its end date, its name, or turned on or off | `action:api_key.updated outcome:allowed`                                                                           |
@@ -82,10 +87,11 @@ New users are registered and approved before they get access, and access is remo
 
 Access is given, changed and removed based on roles and least privilege, and each change is authorized.
 
-| Question                             | Filter                                                                                                        |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| Every privilege change in the period | `action:member.role_updated action:api_key.scopes_updated action:workspace.owner_transferred outcome:allowed` |
-| Privilege changes that were refused  | `action:member.role_updated action:api_key.scopes_updated outcome:denied`                                     |
+| Question                                                          | Filter                                                                                                        |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Every change to what an AI agent may do: its scopes and its tools | `action:agent.scopes_updated action:agent.tools_updated outcome:allowed`                                      |
+| Every privilege change in the period                              | `action:member.role_updated action:api_key.scopes_updated action:workspace.owner_transferred outcome:allowed` |
+| Privilege changes that were refused                               | `action:member.role_updated action:api_key.scopes_updated outcome:denied`                                     |
 
 - The log shows each change and who made it; whether a role was right for the person is a judgement it cannot make.
 
@@ -108,10 +114,11 @@ removing data, which the confidentiality criteria cover; this pack does not map 
 
 Access from outside the system boundary is restricted, and attempts that are not allowed are stopped.
 
-| Question                             | Filter                                                 |
-| ------------------------------------ | ------------------------------------------------------ |
-| Calls and sign-ins that were refused | `action:api_key.used_denied action:auth.login_blocked` |
-| Everything refused in the period     | `outcome:denied`                                       |
+| Question                                  | Filter                                                 |
+| ----------------------------------------- | ------------------------------------------------------ |
+| Tool calls by AI agents that were refused | `action:agent.tool_called outcome:denied`              |
+| Calls and sign-ins that were refused      | `action:api_key.used_denied action:auth.login_blocked` |
+| Everything refused in the period          | `outcome:denied`                                       |
 
 - Network controls such as firewalls and rate limits log elsewhere; this log shows only what reached the application.
 

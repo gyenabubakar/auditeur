@@ -88,12 +88,15 @@ it.
 
 ## The filter language
 
-A filter is a list of `key:value` terms with spaces between them. There are eleven keys:
+A filter is a list of `key:value` terms with spaces between them. There are fourteen keys:
 
 | Key              | What it matches                                                                       | Example                 |
 | ---------------- | ------------------------------------------------------------------------------------- | ----------------------- |
 | `actor:`         | who did it: a user id, an API key id, or an email                                     | `actor:usr_ada`         |
 | `actor_type:`    | the kind of actor: `user`, `api_key`, `system`, `agent`, `impersonation`, `anonymous` | `actor_type:agent`      |
+| `agent:`         | one AI agent: its ID                                                                  | `agent:conn_8f2c91`     |
+| `agent_name:`    | an AI agent's name, which can be a claim of the client: use `agent:` to be sure       | `agent_name:Claude`     |
+| `call:`          | every entry written during one agent tool call, and the call's own entry              | `call:01M9XRTZP2GBF1TK` |
 | `action:`        | one action, or a whole category with `.*`                                             | `action:member.*`       |
 | `outcome:`       | `allowed` or `denied`                                                                 | `outcome:denied`        |
 | `affected_user:` | the person it was done to: a user id or an email                                      | `affected_user:usr_lin` |
@@ -119,6 +122,9 @@ tamper-evident yet.
 | `actor:ada@acme.dev`         | the same, found by her email                                                               |
 | `actor:ci-deploy`            | what the API key with the id `ci-deploy` did                                               |
 | `actor_type:agent`           | what AI agents such as `support-bot` did                                                   |
+| `agent:conn_8f2c91`          | what the agent with the ID `conn_8f2c91` did                                               |
+| `agent_name:Claude`          | what agents that call themselves `Claude` did                                              |
+| `call:01M9XRTZP2GBF1TK…`     | one agent tool call and everything it wrote. See [AI agents and MCP](/docs/ai-agents/)     |
 | `outcome:denied`             | every attempt that was refused                                                             |
 | `affected_user:lin@acme.dev` | everything done to Lin                                                                     |
 | `target:member`              | every entry whose target is a member                                                       |

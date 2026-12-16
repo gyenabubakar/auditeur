@@ -29,12 +29,14 @@ export const soc2: CompliancePack = definePack({
         'auth.login_blocked',
         'auth.mfa_enabled',
         'auth.mfa_disabled',
+        'auth.password_changed',
+      ],
+      optional: [
         'auth.sso_enabled',
         'auth.sso_updated',
         'auth.sso_disabled',
         'auth.passkey_added',
         'auth.passkey_removed',
-        'auth.password_changed',
         'auth.username_changed',
         'auth.phone_number_changed',
       ],
@@ -87,17 +89,33 @@ export const soc2: CompliancePack = definePack({
       id: 'CC6.2',
       title: 'Giving and removing access',
       asks: 'New users are registered and approved before they get access, and access is removed when it is no longer needed.',
-      events: [
-        'member.invited',
-        'member.joined',
-        'member.removed',
+      events: ['member.invited', 'member.joined', 'member.removed', 'auth.sessions_revoked'],
+      optional: [
         'api_key.created',
         'api_key.updated',
         'api_key.revoked',
         'api_key.expired',
-        'auth.sessions_revoked',
+        'agent.connected',
+        'agent.disconnected',
       ],
       evidence: [
+        {
+          question: 'Every AI agent connected or disconnected in the period',
+          translations: {
+            de: 'Jeder im Zeitraum verbundene oder getrennte KI-Agent',
+            fr: 'Chaque agent d’IA connecté ou déconnecté sur la période',
+            es: 'Todos los agentes de IA conectados o desconectados en el período',
+            'pt-BR': 'Todos os agentes de IA conectados ou desconectados no período',
+            it: 'Ogni agente IA connesso o disconnesso nel periodo',
+            nl: 'Elke AI-agent die in de periode is verbonden of losgekoppeld',
+            ja: '期間内に接続または切断されたすべてのAIエージェント',
+            'zh-CN': '期间内每一个被连接或断开的 AI 代理',
+            ko: '해당 기간에 연결되거나 연결 해제된 모든 AI 에이전트',
+            ar: 'كل وكيل ذكاء اصطناعي رُبط أو فُصل خلال الفترة',
+            he: 'כל סוכן בינה מלאכותית שחובר או נותק במהלך התקופה',
+          },
+          filter: 'action:agent.connected action:agent.disconnected outcome:allowed',
+        },
         {
           question: 'Every person or key given access in the period',
           translations: {
@@ -164,8 +182,27 @@ export const soc2: CompliancePack = definePack({
       id: 'CC6.3',
       title: 'Least privilege, and every change to it',
       asks: 'Access is given, changed and removed based on roles and least privilege, and each change is authorized.',
-      events: ['member.role_updated', 'api_key.scopes_updated', 'workspace.owner_transferred'],
+      events: ['member.role_updated', 'workspace.owner_transferred'],
+      optional: ['api_key.scopes_updated', 'agent.scopes_updated', 'agent.tools_updated'],
       evidence: [
+        {
+          question: 'Every change to what an AI agent may do: its scopes and its tools',
+          translations: {
+            de: 'Jede Änderung dessen, was ein KI-Agent darf: seine Berechtigungen und seine Tools',
+            fr: 'Chaque modification de ce qu’un agent d’IA peut faire : ses autorisations et ses outils',
+            es: 'Todos los cambios en lo que puede hacer un agente de IA: sus permisos y sus herramientas',
+            'pt-BR':
+              'Todas as alterações no que um agente de IA pode fazer: suas permissões e suas ferramentas',
+            it: 'Ogni modifica a ciò che un agente IA può fare: le sue autorizzazioni e i suoi strumenti',
+            nl: 'Elke wijziging in wat een AI-agent mag doen: zijn machtigingen en zijn tools',
+            ja: 'AIエージェントができることに対するすべての変更: スコープとツール',
+            'zh-CN': 'AI 代理可执行操作的每一次变更：其权限和工具',
+            ko: 'AI 에이전트가 할 수 있는 일에 대한 모든 변경: 권한과 도구',
+            ar: 'كل تغيير فيما يمكن لوكيل الذكاء الاصطناعي فعله: صلاحياته وأدواته',
+            he: 'כל שינוי במה שסוכן בינה מלאכותית רשאי לעשות: ההרשאות והכלים שלו',
+          },
+          filter: 'action:agent.scopes_updated action:agent.tools_updated outcome:allowed',
+        },
         {
           question: 'Every privilege change in the period',
           translations: {
@@ -232,8 +269,26 @@ export const soc2: CompliancePack = definePack({
       id: 'CC6.6',
       title: 'Access from outside the system',
       asks: 'Access from outside the system boundary is restricted, and attempts that are not allowed are stopped.',
-      events: ['api_key.used_denied', 'auth.login_blocked'],
+      events: ['auth.login_blocked'],
+      optional: ['api_key.used_denied', 'agent.tool_called'],
       evidence: [
+        {
+          question: 'Tool calls by AI agents that were refused',
+          translations: {
+            de: 'Abgelehnte Tool-Aufrufe von KI-Agenten',
+            fr: 'Appels d’outils d’agents d’IA refusés',
+            es: 'Llamadas a herramientas de agentes de IA que fueron rechazadas',
+            'pt-BR': 'Chamadas de ferramentas de agentes de IA que foram recusadas',
+            it: 'Chiamate a strumenti da parte di agenti IA che sono state rifiutate',
+            nl: 'Geweigerde tool-aanroepen van AI-agenten',
+            ja: '拒否されたAIエージェントのツール呼び出し',
+            'zh-CN': '被拒绝的 AI 代理工具调用',
+            ko: '거부된 AI 에이전트의 도구 호출',
+            ar: 'استدعاءات الأدوات من وكلاء الذكاء الاصطناعي التي رُفضت',
+            he: 'קריאות לכלים מצד סוכני בינה מלאכותית שנדחו',
+          },
+          filter: 'action:agent.tool_called outcome:denied',
+        },
         {
           question: 'Calls and sign-ins that were refused',
           translations: {
@@ -326,13 +381,8 @@ export const soc2: CompliancePack = definePack({
       id: 'CC7.1',
       title: 'Watching for risky configuration changes',
       asks: 'Changes to configuration that could weaken security are detected and monitored.',
-      events: [
-        'workspace.settings_updated',
-        'auth.mfa_disabled',
-        'auth.sso_enabled',
-        'auth.sso_updated',
-        'auth.sso_disabled',
-      ],
+      events: ['workspace.settings_updated', 'auth.mfa_disabled'],
+      optional: ['auth.sso_enabled', 'auth.sso_updated', 'auth.sso_disabled'],
       evidence: [
         {
           question: 'Every security setting change in the period',
@@ -362,7 +412,8 @@ export const soc2: CompliancePack = definePack({
       id: 'CC7.2',
       title: 'Watching for unusual activity',
       asks: 'System components are monitored for unusual activity that may be an attack, a mistake or a fault, and that activity is looked at.',
-      events: ['auth.login_failed', 'impersonation.started'],
+      events: ['auth.login_failed'],
+      optional: ['impersonation.started'],
       evidence: [
         {
           question: 'Failed sign-ins in the period',
@@ -437,7 +488,8 @@ export const soc2: CompliancePack = definePack({
       id: 'CC7.4',
       title: 'Responding to incidents',
       asks: 'Incidents are responded to with a defined process: contained, fixed and communicated.',
-      events: ['incident.resolved', 'auth.sessions_revoked', 'api_key.revoked'],
+      events: ['auth.sessions_revoked', 'incident.resolved'],
+      optional: ['api_key.revoked'],
       evidence: [
         {
           question: 'Every incident closed in the period',
