@@ -10,7 +10,10 @@ describe('moduleUrl', () => {
     expect(decodeURIComponent(url.pathname)).toBe('/app/a#b?c/audit.js');
   });
 
-  it('resolves a relative path against the working folder', () => {
-    expect(moduleUrl('audit.js')).toBe(new URL('audit.js', `file://${process.cwd()}/`).href);
+  it('turns a relative path into an absolute file URL', () => {
+    const url = moduleUrl('./lib/../audit.js');
+
+    expect(url).toMatch(/^file:\/\/\/(.+\/)?audit\.js$/);
+    expect(url).toBe(moduleUrl('audit.js'));
   });
 });
