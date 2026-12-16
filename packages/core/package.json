@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "description": "Product audit logs for JS/TS apps: typed events, written in your own transaction, tamper-evident and privacy-aware.",
   "license": "MIT",
-  "homepage": "https://github.com/gyenabubakar/auditeur#readme",
+  "homepage": "https://auditeur.gyen.dev",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/gyenabubakar/auditeur.git",

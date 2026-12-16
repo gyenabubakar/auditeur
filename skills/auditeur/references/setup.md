@@ -1,8 +1,8 @@
 # Installing Auditeur
 
-Full guides: [setup](https://auditeur.dev/docs/getting-started/setup/),
-[sealer](https://auditeur.dev/docs/postgres/sealer/),
-[signing](https://auditeur.dev/docs/integrity/signing/).
+Full guides: [setup](https://auditeur.gyen.dev/docs/getting-started/setup/),
+[sealer](https://auditeur.gyen.dev/docs/postgres/sealer/),
+[signing](https://auditeur.gyen.dev/docs/integrity/signing/).
 
 ```bash
 npm install auditeur @auditeur/postgres

@@ -1,7 +1,7 @@
 {
   "$schema": "https://shadcn-svelte.com/schema/registry.json",
   "name": "auditeur",
-  "homepage": "https://auditeur.dev",
+  "homepage": "https://auditeur.gyen.dev",
   "aliases": {
     "ui": "$lib/components/ui",
     "utils": "$lib/utils"

@@ -63,7 +63,7 @@ function filesOf(name: string) {
 const registry = {
   $schema: 'https://shadcn-svelte.com/schema/registry.json',
   name: 'auditeur',
-  homepage: 'https://auditeur.dev',
+  homepage: 'https://auditeur.gyen.dev',
   // The build turns these paths into tokens that `shadcn-svelte add` swaps for the app's own aliases.
   aliases: { ui: '$lib/components/ui', utils: '$lib/utils' },
   items: items.map((item) => ({

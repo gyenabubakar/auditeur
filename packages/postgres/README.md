@@ -24,17 +24,17 @@ await db.transaction(async (tx) => {
 });
 ```
 
-- [Setting up Postgres](https://auditeur.dev/docs/getting-started/setup/)
-- [Drizzle](https://auditeur.dev/docs/postgres/drizzle/)
-- [node-postgres](https://auditeur.dev/docs/postgres/node-postgres/)
-- [The write path](https://auditeur.dev/docs/postgres/write-path/)
-- [Running the sealer](https://auditeur.dev/docs/postgres/sealer/)
-- [Hardening with roles](https://auditeur.dev/docs/postgres/roles/)
-- [Backups and crypto-shredding](https://auditeur.dev/docs/postgres/backups/)
-- [Rotating the KEK](https://auditeur.dev/docs/postgres/rotating-the-kek/)
-- [Performance](https://auditeur.dev/docs/postgres/performance/)
-- [Erasure and access requests](https://auditeur.dev/docs/privacy/requests/)
-- [Legal holds](https://auditeur.dev/docs/privacy/holds/)
-- [Retention and purge](https://auditeur.dev/docs/privacy/retention/)
+- [Setting up Postgres](https://auditeur.gyen.dev/docs/getting-started/setup/)
+- [Drizzle](https://auditeur.gyen.dev/docs/postgres/drizzle/)
+- [node-postgres](https://auditeur.gyen.dev/docs/postgres/node-postgres/)
+- [The write path](https://auditeur.gyen.dev/docs/postgres/write-path/)
+- [Running the sealer](https://auditeur.gyen.dev/docs/postgres/sealer/)
+- [Hardening with roles](https://auditeur.gyen.dev/docs/postgres/roles/)
+- [Backups and crypto-shredding](https://auditeur.gyen.dev/docs/postgres/backups/)
+- [Rotating the KEK](https://auditeur.gyen.dev/docs/postgres/rotating-the-kek/)
+- [Performance](https://auditeur.gyen.dev/docs/postgres/performance/)
+- [Erasure and access requests](https://auditeur.gyen.dev/docs/privacy/requests/)
+- [Legal holds](https://auditeur.gyen.dev/docs/privacy/holds/)
+- [Retention and purge](https://auditeur.gyen.dev/docs/privacy/retention/)
 
 Postgres 15 to 18, through `pg` or Drizzle's own driver (`drizzle-orm/postgres`).

@@ -1,6 +1,6 @@
 # Events
 
-Full guide: [the event catalog](https://auditeur.dev/docs/getting-started/catalog/).
+Full guide: [the event catalog](https://auditeur.gyen.dev/docs/getting-started/catalog/).
 
 ## The catalog
 
@@ -94,11 +94,11 @@ into the app instead.
   `auditeurClient()` from `auditeur/integrations/better-auth/client`) gives a signed-in person their
   own entries through `authorize`; allow it with `readsOwnActivity(request)`. The entry is written
   after better-auth commits, never in its transaction. See
-  [better-auth](https://auditeur.dev/docs/integrations/better-auth/).
+  [better-auth](https://auditeur.gyen.dev/docs/integrations/better-auth/).
 - **Stripe** and **Polar**: `fromStripeEvent(event)` and `fromPolarEvent(event, { id })` turn a
   webhook event into `.log()` input. See
-  [Stripe](https://auditeur.dev/docs/integrations/stripe/) and
-  [Polar](https://auditeur.dev/docs/integrations/polar/).
+  [Stripe](https://auditeur.gyen.dev/docs/integrations/stripe/) and
+  [Polar](https://auditeur.gyen.dev/docs/integrations/polar/).
 - **AI agents and MCP**: put the agent in the context, `audit.context.run({ agent: { id, name,
 verified, onBehalfOf }, ... })`. While it is set, an entry written as the user the agent acts for
   is stored as the agent acting for that user. Register the events of `auditeur/events/agents`.
@@ -114,4 +114,4 @@ verified, onBehalfOf }, ... })`. While it is set, an entry written as the user t
   - Limits: the context does not cross into a Durable Object or stdio (pass `context` to
     `auditMcpServer()`); without AsyncLocalStorage only `audit.bind({ agent })` works; no SDK
     records who approved, so the app passes `by` and `at`.
-    See [AI agents](https://auditeur.dev/docs/ai-agents/).
+    See [AI agents](https://auditeur.gyen.dev/docs/ai-agents/).

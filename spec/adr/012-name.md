@@ -12,7 +12,7 @@ The name is **auditeur** (French for "auditor"):
 
 - GitHub repo: `gyenabubakar/auditeur`
 - npm: `auditeur` for core, and the `@auditeur` scope for the other packages
-- Docs: `auditeur.dev`
+- Docs: `auditeur.gyen.dev`
 
 ## Consequences
 

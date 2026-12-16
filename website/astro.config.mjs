@@ -24,7 +24,7 @@ let buildCache;
 export default defineConfig({
   // Set SITE_URL in the Workers Builds variables (the workers.dev address until the domain exists).
   // Sitemap, robots.txt, canonical links and share-card image URLs are all built from it.
-  site: process.env.SITE_URL ?? 'https://auditeur.dev',
+  site: process.env.SITE_URL ?? 'https://auditeur.gyen.dev',
   integrations: [
     svelte(),
     // Docs pages are MDX so they can place figures (src/components/docs/) between paragraphs. MDX takes its
