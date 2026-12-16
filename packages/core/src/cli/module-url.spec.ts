@@ -7,7 +7,8 @@ describe('moduleUrl', () => {
 
     expect(url.hash).toBe('');
     expect(url.search).toBe('');
-    expect(decodeURIComponent(url.pathname)).toBe('/app/a#b?c/audit.js');
+    // On Windows the path gets the current drive in front: /C:/app/...
+    expect(decodeURIComponent(url.pathname)).toMatch(/^(\/[A-Za-z]:)?\/app\/a#b\?c\/audit\.js$/);
   });
 
   it('turns a relative path into an absolute file URL', () => {

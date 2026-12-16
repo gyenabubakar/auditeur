@@ -76,9 +76,14 @@ export function checkS3Place(owner: string, place: S3Place): void {
   }
 }
 
-/** The host S3 uses for a bucket when there is no custom endpoint. */
+/**
+ * Where S3 serves a bucket when there is no custom endpoint. A bucket name with dots goes in the
+ * path, as S3's certificate covers only one name before `.s3.`; China regions use `amazonaws.com.cn`.
+ */
 export function s3Origin(bucket: string, region: string): string {
-  return `https://${bucket}.s3.${region}.amazonaws.com`;
+  const host = `s3.${region}.amazonaws.com${region.startsWith('cn-') ? '.cn' : ''}`;
+
+  return bucket.includes('.') ? `https://${host}/${bucket}` : `https://${bucket}.${host}`;
 }
 
 /** A tenant or stream ID as exactly one key segment: `/` is encoded, `.` and `..` are refused. */

@@ -146,7 +146,7 @@ limit $2::int
 -- $1: tenant, $2: action, $3: key hash, $4: window start, $5: count.
 delete from {{coalesce}}
 where tenant_id = $1 and action = $2 and key_hash = $3 and window_start = $4::timestamptz
-  and count = $5::int
+  and count = $5::bigint
 returning count::text as count
 
 -- name: forward_lock

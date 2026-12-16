@@ -42,10 +42,19 @@
     {#if data.canRead}
     <div class="flex flex-wrap items-center gap-2 text-sm">
       {#if data.verified.ok && data.verified.notes.length > 0}
-        <Badge variant="outline" title={data.verified.notes.join(' ')}>
-          Chain checked, not fully verified: {data.verified.notes.length}
-          {data.verified.notes.length === 1 ? 'note' : 'notes'}
-        </Badge>
+        <details class="max-w-md">
+          <summary class="cursor-pointer">
+            <Badge variant="outline">
+              Chain checked, not fully verified: {data.verified.notes.length}
+              {data.verified.notes.length === 1 ? 'note' : 'notes'}
+            </Badge>
+          </summary>
+          <ul class="text-muted-foreground mt-2 list-disc ps-5">
+            {#each data.verified.notes as note, index (index)}
+              <li>{note}</li>
+            {/each}
+          </ul>
+        </details>
       {:else if data.verified.ok}
         <Badge variant="secondary">
           Chain verified: {data.verified.checked} entries, {data.verified.checkpoints} signed checkpoints

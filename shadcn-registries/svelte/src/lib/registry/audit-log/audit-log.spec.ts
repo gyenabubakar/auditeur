@@ -505,8 +505,10 @@ describe('the audit log blocks', () => {
 
     await expect.element(row).toHaveTextContent('doc');
     await expect.element(row).toHaveTextContent('→ null');
+    expect(row.getByText(en.log.hidden.erased, { exact: true }).elements()).toHaveLength(2);
     expect(document.body.textContent).not.toContain('[object Object]');
     expect(document.body.textContent).not.toContain('custom target');
+
     expect(document.body.textContent).not.toContain('custom user');
   });
 

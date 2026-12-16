@@ -461,6 +461,12 @@ describe('destinationUrls', () => {
     const base = { ...S3_KEYS, bucket: 'logs', region: 'eu-west-1' };
 
     expect(destinationUrls(s3(base).spec)).toEqual(['https://logs.s3.eu-west-1.amazonaws.com']);
+    expect(destinationUrls(s3({ ...base, bucket: 'acme.logs' }).spec)).toEqual([
+      'https://s3.eu-west-1.amazonaws.com/acme.logs',
+    ]);
+    expect(destinationUrls(s3({ ...base, region: 'cn-north-1' }).spec)).toEqual([
+      'https://logs.s3.cn-north-1.amazonaws.com.cn',
+    ]);
     expect(destinationUrls(s3({ ...base, endpoint: 'http://localhost:9000' }).spec)).toEqual([
       'http://localhost:9000',
     ]);

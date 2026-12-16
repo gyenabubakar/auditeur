@@ -13,8 +13,8 @@
     locale?: string | undefined;
     /**
      * Renders a person everywhere the blocks show one, such as a link to them: actors, the
-     * people behind keys, agents and impersonation, and affected users. An erased person always
-     * shows as Hidden instead.
+     * people behind keys, agents and impersonation, and affected users. A person whose name
+     * and email are both hidden or erased shows as Hidden instead.
      */
     user?: Snippet<[UserView]>;
     /**

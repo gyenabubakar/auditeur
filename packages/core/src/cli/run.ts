@@ -159,7 +159,7 @@ function program(io: CliIo, exit: Exit): Command {
     .option('--keys <file>', 'a JWKS file of the public keys you trust (from publicKeys())')
     .option(
       '--anchor <url>',
-      'compare the checkpoints with this anchor: s3://bucket/prefix/, r2://bucket/prefix/, file:path or https://… (repeatable). S3 credentials come from AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN',
+      'compare the checkpoints with this anchor: s3://bucket/prefix/, r2://bucket/prefix/, file:path or https://… (repeatable). S3 credentials come from AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, plus AWS_SESSION_TOKEN for temporary credentials',
       (value: string, previous: string[] = []) => [...previous, value],
     )
     .option(
