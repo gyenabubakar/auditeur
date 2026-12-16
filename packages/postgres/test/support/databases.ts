@@ -55,6 +55,8 @@ export interface ScratchOptions extends SchemaOptions {
   migrate?: boolean;
   /** Connect as this role, as `-c role=...` does. */
   role?: string;
+  /** The most connections the app's pool opens. Defaults to 10. */
+  poolSize?: number;
 }
 
 /** A fresh Postgres schema with Auditeur's tables, and a driver on it. Dropped by `close()`. */
@@ -79,7 +81,10 @@ export async function scratch(database: Database, options: ScratchOptions): Prom
   ]
     .filter((part) => part !== '')
     .join(' ');
-  const { driver, transaction, end } = connect(database, options.binding, connection);
+  const { driver, transaction, end } = connect(database, options.binding, {
+    options: connection,
+    size: options.poolSize ?? 10,
+  });
 
   return {
     schema,
@@ -102,11 +107,19 @@ interface Connected {
   end(): Promise<void>;
 }
 
-function connect(database: Database, binding: Binding, options: string): Connected {
+interface PoolSetup {
+  /** The `options` of the connection string: `-c` settings. */
+  options: string;
+  size: number;
+}
+
+function connect(database: Database, binding: Binding, setup: PoolSetup): Connected {
+  const { options, size } = setup;
+
   if (binding === 'pg') {
     const pool = new pg.Pool({
       connectionString: database.url,
-      max: 10,
+      max: size,
       ...(options === '' ? {} : { options }),
     });
 
@@ -136,7 +149,7 @@ function connect(database: Database, binding: Binding, options: string): Connect
   }
 
   const db = drizzle({
-    connection: { url: database.url, max: 10, ...(options === '' ? {} : { options }) },
+    connection: { url: database.url, max: size, ...(options === '' ? {} : { options }) },
   });
 
   return {

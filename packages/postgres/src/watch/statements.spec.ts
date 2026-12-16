@@ -68,7 +68,9 @@ describe('statementsOf', () => {
   it("sees Auditeur's own writes of entries and of the outbox", () => {
     const n = namesFor('audit');
 
-    expect(changes(WRITE(n, 'insert', { fresh: '' }))).toContain('insert auditeur_events');
+    expect(changes(WRITE(n, 'insert', { fresh: '', erased: '' }))).toContain(
+      'insert auditeur_events',
+    );
     expect(changes(DELIVERY(n, 'insert_intake'))).toEqual(['insert auditeur_intake']);
     expect(changes(DELIVERY(n, 'coalesce'))).toEqual(['insert auditeur_coalesce']);
   });

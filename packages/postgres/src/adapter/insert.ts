@@ -1,5 +1,5 @@
 import type { InsertResult, IntakeEntry, NewEntry, StoredEntry } from 'auditeur';
-import { DELIVERY, READ, WRITE } from '~/sql/query-files.ts';
+import { DELIVERY, KEYS, READ, WRITE } from '~/sql/query-files.ts';
 import { appendSeals, lockHead } from './seal.ts';
 import { toBase64, toStoredEntry } from './sql.ts';
 import type { Ctx } from './sql.ts';
@@ -19,11 +19,19 @@ export async function insertEntries(
 ): Promise<InsertResult[]> {
   if (rows.length === 0) return [];
 
-  const written = await ctx.exec.query(
-    // Inline entries are sealed below and never enter the sealer's queue.
-    seal ? WRITE(ctx.n, 'insert', { queue: '', fresh: '' }) : WRITE(ctx.n, 'insert', { fresh: '' }),
-    [JSON.stringify(rows.map(toInput))],
-  );
+  // Inline sealing holds each tenant's chain head until commit. Taking the tenants' key locks
+  // first, in order, keeps that wait and the waits of key creation from forming a cycle.
+  if (seal) {
+    await ctx.exec.query(KEYS(ctx.n, 'lock'), [
+      JSON.stringify([...new Set(rows.map((row) => row.tenantId))]),
+    ]);
+  }
+
+  // Inline entries are sealed below and never enter the sealer's queue.
+  const parts = { fresh: '', erased: '', ...(seal ? { queue: '' } : {}) };
+  const written = await ctx.exec.query(WRITE(ctx.n, 'insert', parts), [
+    JSON.stringify(rows.map(toInput)),
+  ]);
 
   const recordedAt = new Map(written.map((row) => [Number(row.ord), row.recorded_at!]));
   const results: (InsertResult | null)[] = rows.map((row, ord) => {
@@ -56,6 +64,7 @@ export async function insertForwarded(ctx: Ctx, items: readonly IntakeEntry[]): 
   const written = await ctx.exec.query(
     WRITE(ctx.n, 'insert', {
       fresh: ` and not exists (select 1 from ${ctx.n.events} e where e.tenant_id = x.tenant_id and e.id = x.id)`,
+      erased: ` and not exists (select 1 from ${ctx.n.erasures} x where x.tenant_id = c.tenant_id and x.subject_id = d.subject_id and x.erased_at >= c.ts)`,
     }),
     [
       JSON.stringify(

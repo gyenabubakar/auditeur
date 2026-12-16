@@ -94,7 +94,7 @@ In your config:
   },
 ```
 
-- The **key id** defaults to `sig_` plus the year and month (UTC). Pass `--id` to choose one: 1 to 64 letters,
+- The **key ID** defaults to `sig_` plus the year and month (UTC). Pass `--id` to choose one: 1 to 64 letters,
   digits, `_`, `.` or `-`.
 - The **private key** is the key in PKCS#8 form, base64url. Store it in your secret manager right away, as
   `AUDITEUR_SIGNING_KEY`. Nothing else keeps a copy: the command does not save it anywhere.
@@ -159,7 +159,7 @@ result. The sealer is a small process with one job, so it is much easier to prot
 
 ### Other ways to run the signer
 
-- **The CLI.** Put the key in the environment, and pass the key id:
+- **The CLI.** Put the key in the environment, and pass the key ID:
 
   ```bash
   AUDITEUR_SIGNING_KEY=… npx auditeur seal --watch --key-id sig_2026_12
@@ -227,6 +227,11 @@ The time between a seal and its checkpoint is a window: entries in it are chaine
 stay unsigned for **twice** the policy (2000 entries, or 10 minutes by default), `verify()` reports
 `checkpoint_overdue`: the signer is not running, or it is broken.
 
+`verify()` can only judge this with the sealer's policy. If your sealer sets `checkpoints`, give the same value to
+the instance that verifies. An instance with neither `checkpoints` nor `signing.current` does not know the policy: it
+does not check for overdue checkpoints, and a note says so. Without that rule, a verifier on the defaults would call a
+healthy chain overdue when the sealer signs less often.
+
 ## Rotate a key
 
 Change keys on a schedule you choose (once a year is common), and at once if a key may have leaked. Make a new key,
@@ -248,12 +253,12 @@ Every checkpoint names its `keyId`, so `verify()` finds the right public key for
 new key. Old checkpoints keep verifying with the old public key. You do not need to re-sign anything.
 
 Give the web app the new public key too (`publicKeys: { sig_2026_12: '…', sig_2027_06: '…' }`), and publish it. The
-current key's public half is added for you on the sealer. If `publicKeys` lists the current key id with a different
+current key's public half is added for you on the sealer. If `publicKeys` lists the current key ID with a different
 key, the instance throws an `AuditConfigError` the first time it needs its keys.
 
-:::warning[A leaked key still signs as its old id]
+:::warning[A leaked key still signs as its old ID]
 Rotating stops the thief from signing with the new key. But `verify()` still accepts checkpoints signed by the old
-key, so the thief can still sign a rewritten chain under the old key id. What protects you here is an
+key, so the thief can still sign a rewritten chain under the old key ID. What protects you here is an
 [anchor](/docs/integrity/anchors/): history that was copied out before the leak cannot be rewritten without the
 copies disagreeing. This is one more reason to add an anchor.
 :::
@@ -281,6 +286,8 @@ export async function GET() {
   return Response.json(await audit.publicKeys());
 }
 ```
+
+The route answers like this:
 
 ```json title="GET /.well-known/audit-keys.json"
 {

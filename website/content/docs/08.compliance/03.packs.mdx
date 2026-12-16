@@ -90,6 +90,8 @@ const control = soc2.controls.find((c) => c.id === 'CC6.3');
 //    ^?
 ```
 
+The control is this data:
+
 ```json
 {
   "id": "CC6.3",
@@ -145,7 +147,7 @@ framework's title and a note on how it is written), and two optional fields: `re
 | A control's `optional` action is neither registered nor in the catalog       | It is most likely a typo, and the question would always answer 0.                                                                                                                 |
 | A control has no `events`, and none of its `optional` actions is registered  | The control would have no evidence at all.                                                                                                                                        |
 | A question asks about an action that its control does not list               | The startup check and coverage only look at `events` and `optional`, so the question would not be checked. Patterns such as `member.*` are allowed.                               |
-| The pack expects an alert rule id that is not in `alerts`                    | The control is about watching for something, and nothing is watching.                                                                                                             |
+| The pack expects an alert rule ID that is not in `alerts`                    | The control is about watching for something, and nothing is watching.                                                                                                             |
 | Two packs have the same `id`, or two controls in one pack have the same `id` | `evidence()` could not tell them apart.                                                                                                                                           |
 | `retention.minimum` is not a duration such as `90d`, `12w`, `18m` or `7y`    | Startup could not compare it with your retention tiers.                                                                                                                           |
 
@@ -165,7 +167,7 @@ auditeur: soc2: member.role_updated is kept 90d (tier short), but the pack asks 
 ```
 
 It is a warning because how long to keep data is your policy's choice, and the GDPR asks you to keep personal data
-no longer than you need. [Coverage](/docs/compliance/coverage/) reports the same warnings, so they also show up in CI.
+no longer than you need. The same warnings are reported by [Coverage](/docs/compliance/coverage/), so they also show up in CI.
 
 ## Write your own pack
 
@@ -243,7 +245,7 @@ export const ourSoc2 = definePack({
 ```
 
 For larger changes, copy the pack's file from `node_modules/auditeur/dist/packs/` into your app and edit it there.
-The [HIPAA page](/docs/compliance/hipaa/) shows a common case: adding the read events of your own health records.
+A common case, adding the read events of your own health records, is shown in the [HIPAA page](/docs/compliance/hipaa/).
 
 :::warning[Removing a control does not remove the duty]
 A control you take out of the pack still exists in the framework. Taking it out only means the evidence for it comes

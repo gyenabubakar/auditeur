@@ -50,9 +50,34 @@ export class AuditTenantError extends AuditError {
   override name = 'AuditTenantError';
 }
 
-/** The database adapter failed or cannot provide what was asked of it. */
+/**
+ * The database adapter failed or cannot provide what was asked of it. When the database
+ * failed, `code` is its error code (with Postgres, the SQLSTATE: `40001` for a serialization
+ * failure, `40P01` for a deadlock), so retry code can tell these from other errors.
+ */
 export class AuditAdapterError extends AuditError {
   override name = 'AuditAdapterError';
+  readonly code: string | null;
+
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.code = codeOf(options?.cause);
+  }
+}
+
+/** The first `code` in a chain of causes: a driver may wrap the database's error once or twice. */
+function codeOf(cause: unknown): string | null {
+  let current = cause;
+
+  for (let depth = 0; depth < 5 && typeof current === 'object' && current !== null; depth++) {
+    const { code, cause: next } = current as { code?: unknown; cause?: unknown };
+
+    if (typeof code === 'string') return code;
+
+    current = next;
+  }
+
+  return null;
 }
 
 /** `authorize` refused a read, or the read is for another tenant without `crossTenant`. */

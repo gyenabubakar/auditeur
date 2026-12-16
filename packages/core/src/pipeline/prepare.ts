@@ -339,23 +339,34 @@ function occurredAtOf(event: EventHandle, value: unknown): string | null {
 
   const time = timeOf(value);
 
-  // Years past 9999 would not fit the stored format (spec section 3.3).
+  // Years past 9999 would not fit the stored format (spec section 3.3), and Postgres has no year 0.
   if (Number.isNaN(time) || time < MIN_TIME || time > MAX_TIME) {
-    missing(`${event.action} needs occurredAt as a Date or an RFC 3339 string, in years 0000-9999`);
+    missing(`${event.action} needs occurredAt as a Date or an RFC 3339 string, in years 0001-9999`);
   }
 
   return new Date(time).toISOString();
 }
 
 const RFC_3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
-const MIN_TIME = Date.parse('0000-01-01T00:00:00.000Z');
+const MIN_TIME = Date.parse('0001-01-01T00:00:00.000Z');
 const MAX_TIME = Date.parse('9999-12-31T23:59:59.999Z');
 
 /** Only RFC 3339 text: `new Date()` would also accept loose text like "March 3 2020". */
 function timeOf(value: unknown): number {
   if (value instanceof Date) return value.getTime();
 
-  return typeof value === 'string' && RFC_3339.test(value) ? Date.parse(value) : NaN;
+  if (typeof value !== 'string' || !RFC_3339.test(value) || !realDay(value)) return NaN;
+
+  return Date.parse(value);
+}
+
+/** `Date.parse` moves 2026-02-30 to March 2: a day the month does not have is not a date. */
+function realDay(value: string): boolean {
+  const [year, month, day] = value.slice(0, 10).split('-').map(Number) as [number, number, number];
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+
+  return days !== undefined && day >= 1 && day <= days;
 }
 
 function optionalString(value: unknown, where: string): string | null {

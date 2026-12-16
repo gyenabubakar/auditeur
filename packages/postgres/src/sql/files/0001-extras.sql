@@ -174,6 +174,7 @@ begin
   delete from {{idempotency}} k using auditeur_gone g
   where k.tenant_id = p_tenant and k.event_id = g.id;
 
+{{lock_keys}}
   -- Only people no remaining entry mentions.
   delete from auditeur_gone_subjects g
   where exists (

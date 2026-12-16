@@ -38,27 +38,41 @@ export const securityChannel: Destination = {
 };
 ```
 
-Then the rules, on the instance:
+Then the rules: the default ones, and two of your own:
+
+```ts twoslash title="alerts.ts"
+import type { Destination } from 'auditeur/destinations';
+declare const securityChannel: Destination;
+// ---cut---
+import { defaultAlerts } from 'auditeur';
+import type { AlertRule } from 'auditeur';
+
+export const rules: AlertRule[] = [
+  ...defaultAlerts({ destination: securityChannel }),
+  {
+    id: 'support-note-added',
+    filter: 'action:member.support_note_added actor_type:user',
+    throttle: '1h',
+    destination: securityChannel,
+  },
+  {
+    id: 'big-refund',
+    filter: 'action:billing.refunded',
+    when: (entry) => Number(entry.metadata.amount) >= 100_000,
+    throttle: '10m',
+    destination: securityChannel,
+  },
+];
+```
+
+Pass them to the instance:
 
 ```ts twoslash title="audit.ts"
-import type { Destination } from 'auditeur/destinations';
-
-export const securityChannel: Destination = {
-  type: 'slack',
-  async send(batch) {
-    const lines = batch.entries.map((entry) => `• ${entry.label} in ${batch.tenantId} (${entry.id})`);
-    const response = await fetch(process.env.SLACK_SECURITY_WEBHOOK!, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text: `Audit alert \`${batch.streamId}\`\n${lines.join('\n')}` }),
-    });
-
-    if (!response.ok) throw new Error(`Slack answered HTTP ${response.status}`);
-  },
-};
+import type { AlertRule } from 'auditeur';
+declare const rules: AlertRule[];
 // ---cut---
 import { pgAdapter } from '@auditeur/postgres/pg';
-import { auditeur, defaultAlerts } from 'auditeur';
+import { auditeur } from 'auditeur';
 import { Pool } from 'pg';
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -67,22 +81,7 @@ export const audit = auditeur({
   database: pgAdapter(pool),
   events: [],
   keys: { kek: process.env.AUDITEUR_KEK! },
-  alerts: [
-    ...defaultAlerts({ destination: securityChannel }),
-    {
-      id: 'support-note-added',
-      filter: 'action:member.support_note_added actor_type:user',
-      throttle: '1h',
-      destination: securityChannel,
-    },
-    {
-      id: 'big-refund',
-      filter: 'action:billing.refunded',
-      when: (entry) => Number(entry.metadata.amount) >= 100_000,
-      throttle: '10m',
-      destination: securityChannel,
-    },
-  ],
+  alerts: rules,
 });
 ```
 
@@ -95,7 +94,7 @@ every match since the rule's last run in that tenant, and its `streamId` is `ale
 
 | Field         | What it does                                                                                                                                                                                                  |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`          | The rule's name: lowercase letters, digits, `-` and `_`, unique on the instance. Auditeur keeps the rule's place in each tenant's log under this id. Renaming a rule makes a new rule, which starts from now. |
+| `id`          | The rule's name: lowercase letters, digits, `-` and `_`, unique on the instance. Auditeur keeps the rule's place in each tenant's log under this ID. Renaming a rule makes a new rule, which starts from now. |
 | `filter`      | Which entries it looks at, in the [filter language](/docs/reading/querying/). Several values of one key mean "any of them"; different keys must all match.                                                    |
 | `when`        | An extra check in code, on the entry as a reader with personal data masked sees it. If it throws, the entry counts as no match, and the error goes to the run's `errors`.                                     |
 | `throttle`    | At most one send per tenant in this time: `30s`, `5m`, `1h`, `1d`. Matches in between are **dropped**, not queued. No limit by default.                                                                       |
@@ -113,19 +112,22 @@ Two workers that run at the same moment can both send the same alert. If that ma
 place only. See [Several workers](/docs/delivery/workers/#several-workers).
 :::
 
+A rule whose send fails keeps its place and tries again, later each time, as a stream does (about 1 second, then 2,
+4, and so on, up to 15 minutes), so a destination that is down is not called on every run.
+
 ### The default rules
 
 `defaultAlerts({ destination, throttle })` returns six rules most teams want. Each has a 5-minute throttle unless you
 pass another.
 
-| Rule id                 | Fires on                                                                                                                                                     |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `admin-granted`         | A role raised to `admin` or `owner`: `member.role_updated`, `member.role_changed` or `user.role_updated` entries whose `changes.after.role` is one of those. |
-| `mfa-disabled`          | `auth.mfa_disabled` or `user.mfa_disabled`.                                                                                                                  |
-| `api-key-scope-widened` | `api_key.scopes_updated` where the new scopes include one the key did not have.                                                                              |
-| `impersonation-used`    | Any entry whose actor is an impersonation (support staff acting as a user).                                                                                  |
-| `audit-log-exported`    | `audit_log.exported`: someone downloaded the log.                                                                                                            |
-| `stream-failing`        | `audit_log.stream_failing`: a tenant's [log stream](/docs/delivery/streams/#failures) failed 5 times in a row.                                               |
+| Rule ID                 | Fires on                                                                                                                                                                                                              |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `admin-granted`         | A role raised to `admin` or `owner`: `member.role_updated`, `member.role_changed` or `user.role_updated` entries whose `changes.after.role` is one of those, or a list of roles that has one, such as `member,admin`. |
+| `mfa-disabled`          | `auth.mfa_disabled` or `user.mfa_disabled`.                                                                                                                                                                           |
+| `api-key-scope-widened` | `api_key.scopes_updated` where the new scopes include one the key did not have.                                                                                                                                       |
+| `impersonation-used`    | Any entry whose actor is an impersonation (support staff acting as a user).                                                                                                                                           |
+| `audit-log-exported`    | `audit_log.exported`: someone downloaded the log.                                                                                                                                                                     |
+| `stream-failing`        | `audit_log.stream_failing`: a tenant's [log stream](/docs/delivery/streams/#failures) failed 5 times in a row.                                                                                                        |
 
 The rules match the action names of Auditeur's [event catalog](/docs/getting-started/catalog/). If your events have
 other names, such as `team.member_promoted`, write rules of your own for them: the defaults will not see them.
@@ -220,7 +222,7 @@ What each part of the system sees:
 | Attempt     | `audit.log()` returns                                                                          | Stored in the log                                                    | Counter in `auditeur_coalesce` |
 | ----------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------ |
 | 1 to 5      | The entry                                                                                      | Yes, a full entry, sealed and sent to streams like any other         | 1 to 5                         |
-| 6 to 8      | An entry object, but with `seal: null`, and it is never stored: its id will not be found later | No                                                                   | 6 to 8                         |
+| 6 to 8      | An entry object, but with `seal: null`, and it is never stored: its ID will not be found later | No                                                                   | 6 to 8                         |
 | After 10:10 |                                                                                                | One `audit_log.coalesced` entry, written by the next `deliver()` run | Deleted                        |
 
 The summary entry's `metadata` holds the numbers:

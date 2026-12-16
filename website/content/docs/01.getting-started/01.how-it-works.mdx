@@ -16,8 +16,8 @@ come back here when a word is new to you.
 Acme is a customer of your app. Ada Moreau is an admin at Acme. She opens the members page and makes Lin Park an
 admin. Your app changes Lin's role, and Auditeur writes down that it happened.
 
-This is the setup the examples on this page use. [Install and log your first entry](/docs/getting-started/setup/)
-explains each line.
+This is the setup the examples on this page use. Each line is explained in
+[Install and log your first entry](/docs/getting-started/setup/).
 
 ```ts twoslash title="src/server/audit.ts"
 import { drizzleAdapter } from '@auditeur/postgres/drizzle';
@@ -35,7 +35,17 @@ export const members = pgTable('members', {
 });
 
 export const db = drizzle(process.env.DATABASE_URL!);
+```
 
+Then the adapter and the `audit` object, which the rest of your app imports:
+
+```ts twoslash title="src/server/audit.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+const db = drizzle(process.env.DATABASE_URL!);
+// ---cut---
 const database = drizzleAdapter(db);
 
 export const audit = auditeur({
@@ -92,8 +102,20 @@ export async function makeAdmin(memberId: string) {
     });
   });
 }
+```
 
-// Once per request: who is acting, and in which customer's workspace.
+Your request handler sets the context once per request: who is acting, and in which customer's workspace.
+
+```ts twoslash title="src/server/request.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+const audit = auditeur({ database, events: [MemberRoleUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
+declare function makeAdmin(memberId: string): Promise<void>;
+// ---cut---
 await audit.context.run(
   {
     tenantId: 'tenant_acme',
@@ -220,26 +242,26 @@ The actor is not always a signed-in person. Auditeur has one actor type for each
 | `system`        | A nightly job removes old invitations       | `{ type: 'system', name: 'nightly-cleanup' }`                                                 |
 | `anonymous`     | Someone fails to sign in as an unknown user | `{ type: 'anonymous' }`                                                                       |
 
-Auditeur stores a **snapshot** of each person: their id, email and name as they were at that moment. If Lin changes
+Auditeur stores a **snapshot** of each person: their ID, email and name as they were at that moment. If Lin changes
 her name next year, this entry still says "Lin Park". That is what an auditor wants: the facts at the time.
 
 ### Tenant
 
 A tenant is one customer's space in your app: a company, a workspace, an organization. Acme is one tenant, with the
-id `tenant_acme`. Every entry belongs to exactly one tenant.
+ID `tenant_acme`. Every entry belongs to exactly one tenant.
 
 Tenants are kept apart all the way down. Each tenant has its own hash chain and its own data keys, and a reader
 working for Acme [sees only Acme's entries](/docs/reading/querying/#tenants). If your app has no customers in this sense, use
-one fixed tenant id for everything.
+one fixed tenant ID for everything.
 
 :::warning[Take the tenant from the session]
-Read the tenant id from the signed-in session, never from the request body or the URL. A tenant id that a user can
-type is a tenant id that a user can change.
+Read the tenant ID from the signed-in session, never from the request body or the URL. A tenant ID that a user can
+type is a tenant ID that a user can change.
 :::
 
 ### Context
 
-The context is what every entry in a request has in common: the tenant, the actor, the request id and where the
+The context is what every entry in a request has in common: the tenant, the actor, the request ID and where the
 request came from. You set it once per request with `audit.context.run()`, and every `.log()` inside it uses it. That
 is why the `log()` call in `makeAdmin()` names neither Ada nor Acme.
 
@@ -450,7 +472,7 @@ The signing key is an Ed25519 key pair. A key pair has two halves:
 - The **public key** checks signatures. It cannot sign, so it is safe to give to anyone: your web app, an auditor, a
   customer. You can [publish it](/docs/integrity/signing/#publish-the-public-keys) as a JWKS file, the standard format for public keys.
 
-`npx auditeur keys generate` makes a pair. Each key has an id, such as `sig_2026_12`, which every checkpoint names.
+`npx auditeur keys generate` makes a pair. Each key has an ID, such as `sig_2026_12`, which every checkpoint names.
 When you replace the key, you keep the old public key, so old checkpoints still check. See
 [signing](/docs/integrity/signing/).
 
@@ -482,7 +504,7 @@ Audit entries are full of personal data: names, emails, IP addresses. Auditeur e
   without the KEK.
 - The KEK is 32 random bytes that you keep in your secret store, as `AUDITEUR_KEK`. It never goes into the database.
 
-This is part of the stored body of Ada's entry. The ids stay readable, so you can search by them. The emails, names,
+This is part of the stored body of Ada's entry. The IDs stay readable, so you can search by them. The emails, names,
 IP address and user agent are encrypted (`$enc`), and `kid` names the data key that can open each one:
 
 ```json title="Part of the stored body"
@@ -539,8 +561,8 @@ affected user, and the IP address and user agent of the request. The data your o
 | `sensitive()`  | Free text that may need to be hidden later              | Encrypted with the entry's own key. Masked for most readers, and can be redacted entry by entry. |
 | `secret()`     | Passwords, tokens, signing secrets                      | Never stored. Replaced by a mask, or by a short keyed fingerprint that shows it changed.         |
 
-`pii` means "personally identifiable information". The [catalog page](/docs/getting-started/catalog/#privacy-markers)
-shows each marker on a real event, with what ends up in the database.
+`pii` means "personally identifiable information". Each marker is shown on a real event in the [catalog page](/docs/getting-started/catalog/#privacy-markers), with what
+ends up in the database.
 
 ### Erasure (crypto-shredding)
 
@@ -576,7 +598,7 @@ changing them would change their hashes. Destroying a key changes no stored byte
 any number of erasures. Erasure also writes a `data.erased` entry, and the sealer signs an [erasure certificate](/docs/privacy/requests/#the-erasure-certificate) you
 can hand to the person.
 
-What stays, on purpose: Lin's id, what happened, when, and the outcome. The id is a pseudonym, not an anonymous
+What stays, on purpose: Lin's ID, what happened, when, and the outcome. The ID is a pseudonym, not an anonymous
 value: if your own tables still map `usr_lin` to Lin, erase that too. Data you stored in a field with no
 [marker](#personal-data-markers) stays readable, and a database backup taken before the erasure still holds the key.
 See [privacy requests](/docs/privacy/requests/) and [backups](/docs/postgres/backups/).
@@ -650,6 +672,6 @@ Auditeur makes the change show up. And some things no log can prove:
 - **That nothing happened before the seal.** An entry is protected once it is sealed, and signed once a checkpoint
   covers it. Keep the sealer running.
 
-The [threat model](/docs/integrity/threat-model/) goes through each kind of attacker and what stops them.
+Each kind of attacker, and what stops them, is covered in the [threat model](/docs/integrity/threat-model/).
 
 Next: [install Auditeur and log your first entry](/docs/getting-started/setup/).

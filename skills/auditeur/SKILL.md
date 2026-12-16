@@ -147,7 +147,9 @@ await db.transaction(async (tx) => {
 - **Read `before` inside the transaction**, with `for update` when the row may change
   concurrently, so `before` is what this change really replaced.
 - **A refused action** (no permission) is logged with `Event.deny({ ..., reason })`, outside any
-  transaction: it commits on its own, even when the request fails.
+  transaction: it commits on its own, even when the request fails. It takes a second
+  connection: with a pool of one connection, call it after the transaction ends. Writes with
+  `tx` need no second connection.
 - **An event with no write of its own**, such as a failed sign-in, is defined with
   `standalone: true` and logged without `tx`.
 - **With node-postgres**, `tx` is the `pool.connect()` client between `begin` and `commit`.

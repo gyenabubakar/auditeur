@@ -164,6 +164,8 @@ export interface LifecycleDeps {
   keyStore(): Promise<KeyStore<unknown>>;
   /** With split storage, the app's database, where the keys are: `db` then has none. */
   app: DatabaseAdapter<unknown> | null;
+  /** With split storage, copies the whole outbox to the log database. Else does nothing. */
+  drainOutbox(): Promise<void>;
   keyring(): Promise<Keyring>;
   retention: RetentionOptions | undefined;
   read: ReadDeps;
@@ -326,6 +328,10 @@ export async function erase(deps: LifecycleDeps, options: EraseOptions): Promise
 
   const request = { ...recorded, tenantId, subjectId, requestRef };
 
+  // Entries still in the outbox mention the person too: they must be in the log database for
+  // the holds check, the count in the receipt, and the directory to know the person is erased.
+  await deps.drainOutbox();
+
   // With split storage, the log database destroys them in the app database before it commits.
   if (deps.app !== null) return (await deps.db.erase({ ...request, destroyKeys })).receipt;
 
@@ -458,7 +464,7 @@ export async function purge(deps: LifecycleDeps, options: PurgeOptions = {}): Pr
     });
 
     report.deleted = result.deleted;
-    report.purgeId = record.purgeId;
+    report.purgeId = result.entry === null ? null : record.purgeId;
   }
 
   let cleanedUp = 0;

@@ -2,6 +2,7 @@ import { AuditConfigError } from 'auditeur';
 import extras0001 from './files/0001-extras.sql?raw';
 import tables0001 from './files/0001-tables.sql?raw';
 import forgetKeys from './files/forget-keys.sql?raw';
+import lockKeys from './files/lock-keys.sql?raw';
 import partitions from './files/partitions.sql?raw';
 import rolesApp from './files/roles-app.sql?raw';
 import rolesInline from './files/roles-inline.sql?raw';
@@ -307,6 +308,7 @@ export const MIGRATIONS: readonly Migration[] = [
         ...placeholders(names),
         partitions: options.partition === 'monthly' ? render(partitions, placeholders(names)) : '',
         forget_keys: storage === 'log' ? '' : render(forgetKeys, placeholders(names)),
+        lock_keys: storage === 'log' ? '' : render(lockKeys, placeholders(names)),
         storage_row: storage === null ? '' : `,\n  ('storage', '${storage}')`,
       });
 

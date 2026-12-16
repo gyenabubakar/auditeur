@@ -43,7 +43,7 @@
     },
     {
       title: 'Query 1: read the data keys',
-      note: 'The keys of Ada, Lin and the tenant. A person seen for the first time gets a key in one more query.',
+      note: 'The keys of Ada, Lin and the tenant. A person seen for the first time gets a key in two more queries: a lock, then the insert.',
       packet: { label: 'select keys', back: '3 keys', kind: 'auditeur' },
       reads: ['keys'],
     },

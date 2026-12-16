@@ -14,8 +14,8 @@ section shows how to ask those questions, who gets to see what, and how to show 
 ## The idea
 
 Every read has a reader: the person or program asking, taken from the
-[context](/docs/getting-started/how-it-works/#context). Before anything is read, your [`authorize` function](/docs/reading/querying/#who-may-read-what) looks
-at the reader and decides three things: may they read at all, may they see personal data, and may they see values
+[context](/docs/getting-started/how-it-works/#context). Before anything is read, your `authorize` function (see
+[who may read what](/docs/reading/querying/#who-may-read-what)) looks at the reader and decides three things: may they read at all, may they see personal data, and may they see values
 marked `sensitive()`. The same entry then comes back in a different form for each reader:
 
 <Figure plain caption="Acme's log, running on a real Auditeur in your browser. Read it as Ada, an admin, and names and emails are decrypted. Read it as Jon, an editor, and personal data comes back hidden. Read it as Sam, a member, and the read is refused before anything is read.">

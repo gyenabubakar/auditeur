@@ -103,7 +103,7 @@ You choose what a hold covers with `subjectId`, `filter`, both, or neither:
 | neither     | the whole tenant                                                                                                                                              | `{ reason: 'tax audit 2026' }`                        |
 
 A filter can name a person by email, such as `affected_user:sam@acme.dev`. Auditeur turns the
-email into the person's id before it stores the hold, so the hold still works after the email
+email into the person's ID before it stores the hold, so the hold still works after the email
 is erased. An email that matches nobody is refused: a hold that covers nothing would let a purge
 delete what you meant to keep.
 
@@ -147,6 +147,8 @@ try {
 }
 ```
 
+The two `console.log` calls print the message, then the hold ID:
+
 ```text title="output"
 Hold hold_01JN4Q7Z3K8M2B5D9F1H6J0TXW covers usr_sam: release it before erasing
 hold_01JN4Q7Z3K8M2B5D9F1H6J0TXW
@@ -171,8 +173,8 @@ respects it, or comes after, and finds the purge done.
 
 ## What is logged
 
-Placing a hold writes `audit_log.hold_placed`, with the hold id, the subject, the filter and the
-reason. Releasing it writes `audit_log.hold_released`, with the hold id. The actor is whoever is
+Placing a hold writes `audit_log.hold_placed`, with the hold ID, the subject, the filter and the
+reason. Releasing it writes `audit_log.hold_released`, with the hold ID. The actor is whoever is
 in the current context.
 
 :::warning[Put a case number in the reason, not a name]
@@ -186,9 +188,13 @@ and erasure does not reach that list. Write `case 2026-17`, not `Sam Okafor's la
 AUDITEUR_KEK=… npx auditeur hold --tenant tenant_acme --subject usr_sam --reason "case 2026-17" --by legal:ada
 ```
 
+To hold a whole kind of entry instead of one person, pass a filter:
+
 ```bash
 AUDITEUR_KEK=… npx auditeur hold --tenant tenant_acme --filter "action:billing.*" --reason "tax audit 2026" --by legal:ada
 ```
+
+To release a hold, pass its ID:
 
 ```bash
 AUDITEUR_KEK=… npx auditeur release --tenant tenant_acme --hold hold_01JN4Q7Z3K8M2B5D9F1H6J0TXW --by legal:ada

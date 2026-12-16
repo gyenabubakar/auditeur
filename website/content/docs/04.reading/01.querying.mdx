@@ -83,8 +83,8 @@ view: decrypted as far as this reader may see, brought to the event's current ve
 ```
 
 The `description` is a list of parts, so a UI can turn the actor into a link. As plain text it reads "Ada Moreau
-changed the role of Lin Park to admin". [Descriptions, versions and exports](/docs/reading/describing/) explains
-it.
+changed the role of Lin Park to admin". It is explained in
+[Descriptions, versions and exports](/docs/reading/describing/).
 
 ## The filter language
 
@@ -92,15 +92,15 @@ A filter is a list of `key:value` terms with spaces between them. There are four
 
 | Key              | What it matches                                                                       | Example                 |
 | ---------------- | ------------------------------------------------------------------------------------- | ----------------------- |
-| `actor:`         | who did it: a user id, an API key id, or an email                                     | `actor:usr_ada`         |
+| `actor:`         | who did it: a user ID, an API key ID, or an email                                     | `actor:usr_ada`         |
 | `actor_type:`    | the kind of actor: `user`, `api_key`, `system`, `agent`, `impersonation`, `anonymous` | `actor_type:agent`      |
 | `agent:`         | one AI agent: its ID                                                                  | `agent:conn_8f2c91`     |
 | `agent_name:`    | an AI agent's name, which can be a claim of the client: use `agent:` to be sure       | `agent_name:Claude`     |
 | `call:`          | every entry written during one agent tool call, and the call's own entry              | `call:01M9XRTZP2GBF1TK` |
 | `action:`        | one action, or a whole category with `.*`                                             | `action:member.*`       |
 | `outcome:`       | `allowed` or `denied`                                                                 | `outcome:denied`        |
-| `affected_user:` | the person it was done to: a user id or an email                                      | `affected_user:usr_lin` |
-| `target:`        | the target's type, or the target's id                                                 | `target:member`         |
+| `affected_user:` | the person it was done to: a user ID or an email                                      | `affected_user:usr_lin` |
+| `target:`        | the target's type, or the target's ID                                                 | `target:member`         |
 | `changed:`       | a field that changed                                                                  | `changed:role`          |
 | `country:`       | where the request came from, two capital letters                                      | `country:DE`            |
 | `request_id:`    | every entry of one request                                                            | `request_id:req_8f2c91` |
@@ -120,7 +120,7 @@ tamper-evident yet.
 | `action:audit_log.*`         | the log's own entries: who read it and who exported it                                     |
 | `actor:usr_ada`              | what Ada did, also what an agent did for her, and what she did while impersonating someone |
 | `actor:ada@acme.dev`         | the same, found by her email                                                               |
-| `actor:ci-deploy`            | what the API key with the id `ci-deploy` did                                               |
+| `actor:ci-deploy`            | what the API key with the ID `ci-deploy` did                                               |
 | `actor_type:agent`           | what AI agents such as `support-bot` did                                                   |
 | `agent:conn_8f2c91`          | what the agent with the ID `conn_8f2c91` did                                               |
 | `agent_name:Claude`          | what agents that call themselves `Claude` did                                              |
@@ -128,7 +128,7 @@ tamper-evident yet.
 | `outcome:denied`             | every attempt that was refused                                                             |
 | `affected_user:lin@acme.dev` | everything done to Lin                                                                     |
 | `target:member`              | every entry whose target is a member                                                       |
-| `target:usr_lin`             | every entry whose target has the id `usr_lin`                                              |
+| `target:usr_lin`             | every entry whose target has the ID `usr_lin`                                              |
 | `changed:role`               | entries where the `role` field changed                                                     |
 | `country:DE`                 | what came from Germany                                                                     |
 | `sealed:false`               | entries the sealer has not sealed yet                                                      |
@@ -154,13 +154,13 @@ A value with spaces goes in double quotes, such as `target:"Q3 report"`. Inside 
 
 ### What `actor:` matches
 
-`actor:` compares one id per entry. Which id depends on the kind of actor:
+`actor:` compares one ID per entry. Which ID depends on the kind of actor:
 
 | Actor type            | `actor:` matches                                       |
 | --------------------- | ------------------------------------------------------ |
-| `user`                | the user's id                                          |
-| `api_key`             | the key's id (not the user who issued it)              |
-| `agent`               | the id of the user it acted for (`onBehalfOf`), if any |
+| `user`                | the user's ID                                          |
+| `api_key`             | the key's ID (not the user who issued it)              |
+| `agent`               | the ID of the user it acted for (`onBehalfOf`), if any |
 | `impersonation`       | the operator: the person who did the impersonating     |
 | `system`, `anonymous` | nothing                                                |
 
@@ -256,9 +256,9 @@ same `AuditFilterError`.
 
 `actor:ada@acme.dev` works, yet Auditeur never stores Ada's email in clear and never compares it in clear. When an
 entry names a person with an email, Auditeur also keeps a keyed hash of that email (an HMAC under the tenant's own
-index key) next to the person's id. This list of hashes is the subject directory.
+index key) next to the person's ID. This list of hashes is the subject directory.
 
-A query with an email hashes it the same way, looks up the ids, and searches by id. Emails are trimmed and
+A query with an email hashes it the same way, looks up the IDs, and searches by ID. Emails are trimmed and
 lowercased first, so `Ada@Acme.dev` finds Ada too. The hash cannot be turned back into the email, and it is
 useless without the tenant's key.
 
@@ -303,7 +303,8 @@ There are two orders:
 - `order: 'sequence'`: only [sealed](/docs/getting-started/how-it-works/#sealing-and-the-sealer) entries, in the
   order of the chain, oldest first. This is how an auditor walks the chain.
 
-A cursor only works with the order it came from. A cursor from the other order throws `AuditValidationError`.
+A cursor only works with the order it came from. A cursor from the other order throws `AuditValidationError`, and so does a cursor that was not made by
+`query()` (a made-up position, not a time and an ID).
 
 To fetch every entry for a file, use [`export()`](/docs/reading/describing/#exports) instead of a loop: it pages
 for you and streams the result.
@@ -346,7 +347,7 @@ By default, every read is allowed. Personal data comes back decrypted, values ma
 hidden, and a reader can only read their own tenant. Most apps need more than that: an admin sees everything, a
 support person sees what happened but not who it was, a member sees nothing.
 
-You decide this in one place, the `authorize` option. It runs inside every read, before anything is read:
+You decide this in one place, the `authorize` option. It runs inside every read, before anything is read. First, the setup, with your app's own lookup of the reader's role:
 
 ```ts twoslash title="audit.ts"
 import { auditeur } from 'auditeur';
@@ -358,7 +359,18 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
 // Your app's own lookup: the reader's role in a workspace, or null.
 declare function roleIn(tenantId: string, userId: string): Promise<'admin' | 'member' | 'support' | null>;
+```
 
+The rule goes in `authorize`. It allows admins, and masks personal data for support:
+
+```ts twoslash title="audit.ts"
+import { auditeur } from 'auditeur';
+import { MemberRemoved, MemberRoleUpdated } from 'auditeur/events/members';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+declare function roleIn(tenantId: string, userId: string): Promise<'admin' | 'member' | 'support' | null>;
+// ---cut---
 export const audit = auditeur({
   database: pgAdapter(pool),
   events: [MemberRoleUpdated, MemberRemoved],
@@ -391,8 +403,8 @@ that). It returns a `ReadPermission`:
 | `sensitive`   | `'decrypt'`, `'mask'` | `'mask'`    | fields marked `sensitive()`, such as a free-text reason               |
 | `crossTenant` | `true`, `false`       | `false`     | may this reader read a tenant other than the one in their context     |
 
-[Personal data markers](/docs/getting-started/how-it-works/#personal-data-markers) explains `pii()` and
-`sensitive()`.
+`pii()` and `sensitive()` are explained in
+[Personal data markers](/docs/getting-started/how-it-works/#personal-data-markers).
 
 The operations are `query` (`query()`), `export` (`export()`, `exportStream()` and `exportBundle()`),
 `subject_export` (`exportForSubject()`, a person's own data for their [access request](/docs/privacy/requests/#access-requests)) and `evidence`
@@ -413,6 +425,8 @@ Here is the role change from above, read by Ada (an admin, `pii: 'decrypt'`) and
 }
 ```
 
+Jon reads the same entry with the personal data hidden:
+
 ```json title="Jon reads it"
 {
   "actor": { "type": "user", "user": { "id": "usr_ada", "email": { "$redacted": "pii" }, "name": { "$redacted": "pii" } } },
@@ -424,9 +438,9 @@ Here is the role change from above, read by Ada (an admin, `pii: 'decrypt'`) and
 ```
 
 Ada's description reads "Ada Moreau changed the role of Lin Park to admin". Jon's reads "usr_ada changed the role
-of usr_lin to admin": with the name and email hidden, a person shows as their id.
+of usr_lin to admin": with the name and email hidden, a person shows as their ID.
 
-Ids, the action, the outcome, the country and the times are never encrypted, so a masked reader still sees what
+IDs, the action, the outcome, the country and the times are never encrypted, so a masked reader still sees what
 happened and when. A hidden value is never `null`. It is a small object that says why:
 
 | Value                          | Meaning                                                                                                                          |
@@ -497,7 +511,8 @@ This is the entry Jon's query above wrote:
 
 Look at the filter. Jon searched for `actor:ada@acme.dev`, but the log keeps `email:` and the first 16 hex
 characters of the email's keyed hash. An email stored here could never be erased, and the hash is the one the
-subject directory already holds.
+subject directory already holds. This is so for an email in any filter key, such as `target:ada@acme.dev`, and in
+`audit_log.exported` entries too.
 
 Paging through results would flood the log, so `query()` writes one `audit_log.viewed` entry per reader, filter
 and order every 10 minutes, however many pages they read. An export that stops early, or fails, is still logged,

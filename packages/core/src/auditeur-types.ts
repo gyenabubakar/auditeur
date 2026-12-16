@@ -112,7 +112,12 @@ export interface AuditeurOptions<Tx> extends Resolvers {
    * just database access. Without it, the log is unsigned and `health()` says so.
    */
   signing?: SigningOptions;
-  /** When the sealer signs a checkpoint. Defaults to every 1000 entries or 5 minutes. */
+  /**
+   * When the sealer signs a checkpoint. Defaults to every 1000 entries or 5 minutes. `verify()`
+   * reports `checkpoint_overdue` against this policy, so an instance that only verifies must
+   * get the same value as the sealer. An instance with neither this nor `signing.current` does
+   * not check for overdue checkpoints.
+   */
   checkpoints?: Partial<CheckpointPolicy>;
   /**
    * Places outside the database that keep a copy of every checkpoint, so even whoever holds
@@ -274,7 +279,11 @@ export interface AuditWriter<Tx> {
   log<D extends EventDef>(event: AuditEvent<D>, input: LogInput<D, Tx>): Promise<AuditEntry>;
   deny<D extends EventDef>(event: AuditEvent<D>, input: DenyInput<D>): Promise<AuditEntry>;
   stage<D extends EventDef>(event: AuditEvent<D>, input: StageInput<D>): Promise<StagedEntry>;
-  /** Writes a cause and its effects in one insert. Each effect's `causedBy` is the cause's id. */
+  /**
+   * Writes a cause and its effects in one insert. Each effect's `causedBy` is the cause's id.
+   * If the cause has an `idempotencyKey` that was already written (a retry), the effects are
+   * not written again, and only the original cause is returned.
+   */
   logLinked(input: LinkedInput<Tx>): Promise<AuditEntry[]>;
   /** Writes entries in one insert, all or none, with a shared `batchId`. */
   logBatch(input: BatchInput<Tx>): Promise<AuditEntry[]>;

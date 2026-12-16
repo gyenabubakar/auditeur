@@ -63,14 +63,16 @@ export function checkAlerts(rules: readonly AlertRule[]): void {
   }
 }
 
-function roleOf(value: unknown): string | null {
-  return typeof value === 'string' ? value.toLowerCase() : null;
-}
-
+/** A role field can hold several roles, such as `member,admin`. */
 function grantsAdmin(entry: AuditEntryView): boolean {
-  const role = roleOf(entry.changes?.after?.role);
+  const roles = entry.changes?.after?.role;
 
-  return role === 'admin' || role === 'owner';
+  if (typeof roles !== 'string') return false;
+
+  return roles
+    .split(',')
+    .map((role) => role.trim().toLowerCase())
+    .some((role) => role === 'admin' || role === 'owner');
 }
 
 function widensScopes(entry: AuditEntryView): boolean {

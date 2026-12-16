@@ -225,7 +225,7 @@ extension could drop a privacy marker, the next entry would store in plain text 
 - `password_changed` never holds the password. `metadata.reset` says if a reset link was used.
 - `email_changed` marks both emails `pii`. `account_linked` names the provider (`github`), never its tokens.
 - `username_changed` and `phone_number_changed` mark both values `pii`. `passkey_added` and `passkey_removed` keep
-  the passkey's id, and its name as `pii`, since a name such as "Ada's phone" can name its owner. `passkey_renamed`
+  the passkey's ID, and its name as `pii`, since a name such as "Ada's phone" can name its owner. `passkey_renamed`
   keeps the old and the new name in `changes`, both `pii`.
 - `login_succeeded` and `logout` take the account as an optional `affectedUser`, so `affected_user:` finds
   everything about one account, its sign-ins included.
@@ -469,6 +469,8 @@ export const PlanChanged = defineEvent('billing.plan_changed', {
 });
 ```
 
+With Valibot, wrap the schema in `toStandardJsonSchema()`:
+
 ```ts twoslash title="Valibot"
 import { toStandardJsonSchema } from '@valibot/to-json-schema';
 import { defineEvent } from 'auditeur';
@@ -479,6 +481,8 @@ export const PlanChanged = defineEvent('billing.plan_changed', {
   changes: toStandardJsonSchema(v.object({ plan: v.string(), seats: v.number() })),
 });
 ```
+
+ArkType needs no wrapper:
 
 ```ts twoslash title="ArkType"
 import { defineEvent } from 'auditeur';
@@ -526,13 +530,13 @@ so a whole database row passed by mistake never ends up in the log.
 
 [`defaultAlerts()`](/docs/delivery/alerts/) is a set of alert rules written for the catalog's action names:
 
-| Rule                    | Fires on                                                                                     |
-| ----------------------- | -------------------------------------------------------------------------------------------- |
-| `admin-granted`         | `member.role_updated` or `user.role_updated` when `changes.after.role` is `admin` or `owner` |
-| `mfa-disabled`          | `auth.mfa_disabled`                                                                          |
-| `api-key-scope-widened` | `api_key.scopes_updated` when the new scopes have one the old ones lack                      |
-| `impersonation-used`    | any entry with an impersonation actor, so `impersonation.started` and everything after it    |
-| `audit-log-exported`    | `audit_log.exported`, which Auditeur writes when someone exports the log                     |
-| `stream-failing`        | `audit_log.stream_failing`, which Auditeur writes when a log stream keeps failing            |
+| Rule                    | Fires on                                                                                                                                  |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `admin-granted`         | `member.role_updated` or `user.role_updated` when `changes.after.role` is `admin` or `owner`, or a list with one of them (`member,admin`) |
+| `mfa-disabled`          | `auth.mfa_disabled`                                                                                                                       |
+| `api-key-scope-widened` | `api_key.scopes_updated` when the new scopes have one the old ones lack                                                                   |
+| `impersonation-used`    | any entry with an impersonation actor, so `impersonation.started` and everything after it                                                 |
+| `audit-log-exported`    | `audit_log.exported`, which Auditeur writes when someone exports the log                                                                  |
+| `stream-failing`        | `audit_log.stream_failing`, which Auditeur writes when a log stream keeps failing                                                         |
 
 If you copy one of these events, keep its action name and field names, or write a rule of your own.

@@ -85,9 +85,9 @@ returns it:
 | Part       | Made from                                    | As text (`toText`)                                                 |
 | ---------- | -------------------------------------------- | ------------------------------------------------------------------ |
 | `text`     | the words of the template                    | the words                                                          |
-| `actor`    | `e.actor`                                    | the name, else the email, else the id; `API key …` for a key       |
-| `user`     | `e.affectedUser`, or any person in the entry | the name, else the email, else the id; `erased user` after erasure |
-| `target`   | `e.target`                                   | the target's name, else `member usr_lin` (type and id)             |
+| `actor`    | `e.actor`                                    | the name, else the email, else the ID; `API key …` for a key       |
+| `user`     | `e.affectedUser`, or any person in the entry | the name, else the email, else the ID; `erased user` after erasure |
+| `target`   | `e.target`                                   | the target's name, else `member usr_lin` (type and ID)             |
 | `redacted` | a value this reader may not see              | `hidden`, or `erased`                                              |
 | `value`    | anything else                                | the value; JSON for objects                                        |
 
@@ -251,9 +251,7 @@ Events change. A `project.renamed` event first stored the new name as `changes.n
 So you leave stored entries alone, bump the event's `version`, and say how an older entry becomes the new shape:
 
 ```ts twoslash title="events.ts"
-import { defineEvent } from 'auditeur';
 import type { JsonObject } from 'auditeur';
-import { z } from 'zod';
 
 function nameToTitle(side: JsonObject | null): JsonObject | null {
   if (side === null) return null;
@@ -262,6 +260,16 @@ function nameToTitle(side: JsonObject | null): JsonObject | null {
 
   return name === undefined ? rest : { ...rest, title: name };
 }
+```
+
+The `upcast` for version 1 uses it on the `before` and `after` sides of `changes`:
+
+```ts twoslash title="events.ts"
+import type { JsonObject } from 'auditeur';
+declare function nameToTitle(side: JsonObject | null): JsonObject | null;
+// ---cut---
+import { defineEvent } from 'auditeur';
+import { z } from 'zod';
 
 export const ProjectRenamed = defineEvent('project.renamed', {
   version: 2,
@@ -352,6 +360,7 @@ handler:
   export throws `AuditPermissionError`, a bad filter `AuditValidationError`, while you can still answer 403 or 400.
 
 ```ts twoslash title="routes/audit-export.ts"
+import { auditeur } from 'auditeur';
 import { MemberRoleUpdated } from 'auditeur/events/members';
 import { pgAdapter } from '@auditeur/postgres/pg';
 import pg from 'pg';
@@ -362,12 +371,27 @@ export const audit = auditeur({
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 // ---cut---
-import { auditeur } from 'auditeur';
 import { AuditPermissionError, AuditValidationError } from 'auditeur';
 
 // Your app's session: who is signed in, and in which workspace.
 declare function sessionOf(request: Request): Promise<{ userId: string; orgId: string }>;
+```
 
+The route reads the filter from the URL, and turns each error into the right status:
+
+```ts twoslash title="routes/audit-export.ts"
+import { auditeur, AuditPermissionError, AuditValidationError } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberRoleUpdated],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+declare function sessionOf(request: Request): Promise<{ userId: string; orgId: string }>;
+// ---cut---
 export async function GET(request: Request): Promise<Response> {
   const session = await sessionOf(request);
   const filter = new URL(request.url).searchParams.get('filter') ?? '';

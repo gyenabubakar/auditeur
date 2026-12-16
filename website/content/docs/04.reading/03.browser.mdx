@@ -27,7 +27,18 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 
 // Your app's own lookup: the reader's role in a workspace, or null.
 declare function roleIn(tenantId: string, userId: string): Promise<'admin' | 'member' | 'support' | null>;
+```
 
+The `authorize` option decrypts personal data for admins and masks it for support:
+
+```ts twoslash title="audit.ts"
+import { auditeur } from 'auditeur';
+import { MemberRemoved, MemberRoleUpdated } from 'auditeur/events/members';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+declare function roleIn(tenantId: string, userId: string): Promise<'admin' | 'member' | 'support' | null>;
+// ---cut---
 export const audit = auditeur({
   database: pgAdapter(pool),
   events: [MemberRoleUpdated, MemberRemoved],
@@ -46,6 +57,8 @@ export const audit = auditeur({
   },
 });
 ```
+
+The route needs the error class, the input schema, and your app's session lookup:
 
 ```ts twoslash title="routes/audit-query.ts"
 import { auditeur } from 'auditeur';
@@ -73,7 +86,34 @@ import { QueryInput } from 'auditeur/schemas';
 
 // Your app's session: who is signed in, and in which workspace.
 declare function sessionOf(request: Request): Promise<{ userId: string; orgId: string }>;
+```
 
+The route checks the body, reads as the person from the session, and sends back the page:
+
+```ts twoslash title="routes/audit-query.ts"
+import { auditeur } from 'auditeur';
+import { MemberRemoved, MemberRoleUpdated } from 'auditeur/events/members';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+declare function roleIn(tenantId: string, userId: string): Promise<'admin' | 'member' | 'support' | null>;
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [MemberRoleUpdated, MemberRemoved],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  authorize: async ({ reader, tenantId }) => {
+    const actor = reader?.actor;
+    if (actor?.type !== 'user') return { allow: false };
+    const role = await roleIn(tenantId, 'id' in actor ? actor.id : actor.user.id);
+    if (role === 'admin') return { allow: true, pii: 'decrypt' };
+    if (role === 'support') return { allow: true, pii: 'mask' };
+    return { allow: false };
+  },
+});
+import { AuditPermissionError, toDTOPage } from 'auditeur';
+import { QueryInput } from 'auditeur/schemas';
+declare function sessionOf(request: Request): Promise<{ userId: string; orgId: string }>;
+// ---cut---
 export async function POST(request: Request): Promise<Response> {
   const session = await sessionOf(request);
   const checked = await QueryInput['~standard'].validate(await request.json());
@@ -184,8 +224,6 @@ the server will:
 import {
   AuditFilterError,
   FILTER_ERROR_TEXTS,
-  FILTER_KEYS,
-  FILTER_VALUES,
   filterErrorText,
   parseFilter,
 } from 'auditeur/filter';
@@ -202,7 +240,15 @@ export function check(text: string): { ast: FilterAst } | { error: string } {
     throw error;
   }
 }
+```
 
+Use it with a wrong key, and read the lists the filter language is made from:
+
+```ts twoslash title="filter-box.ts"
+import { FILTER_KEYS, FILTER_VALUES } from 'auditeur/filter';
+import type { FilterAst } from 'auditeur/filter';
+declare function check(text: string): { ast: FilterAst } | { error: string };
+// ---cut---
 check('land:DE');
 // { error: 'Es gibt keinen Filter „land:“' }
 

@@ -1,4 +1,5 @@
 import type { Checkpoint, DatabaseAdapter } from '~/adapter.ts';
+import { ANCHOR_RUN_MS, ANCHOR_TIMEOUT_MS } from './anchor.ts';
 import { sameCheckpoint, signCheckpoint } from './checkpoint.ts';
 import type { Anchor } from './anchor.ts';
 import type { SigningKey } from './signing.ts';
@@ -61,6 +62,15 @@ export async function checkpointTenant(
 export interface AnchorRun {
   published: number;
   errors: Error[];
+  /** `true` when an anchor may have more copies to send right away. */
+  more: boolean;
+}
+
+export interface PublishOptions {
+  /** The most checkpoints to send to each anchor. */
+  limit: number;
+  /** Ends the run early. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -70,19 +80,34 @@ export interface AnchorRun {
  * An anchor that already holds a different copy keeps it: that is what anchors are for. The
  * receipt records the disagreement, health() and verify() report it, and the anchor goes on
  * with the next checkpoint, so later copies are not blocked.
+ *
+ * A slow anchor cannot hold the caller for long: each request has a time limit, and a run stops
+ * sending after a time and leaves the rest to the next run. `signal` ends the run early.
  */
 export async function publishToAnchors(
   db: DatabaseAdapter<unknown>,
   anchors: readonly Anchor[],
-  limit: number,
+  options: PublishOptions,
 ): Promise<AnchorRun> {
-  const run: AnchorRun = { published: 0, errors: [] };
+  const { limit, signal } = options;
+  const run: AnchorRun = { published: 0, errors: [], more: false };
+  const deadline = Date.now() + ANCHOR_RUN_MS;
 
   await Promise.all(
     anchors.map(async (anchor) => {
-      for (const checkpoint of await db.unanchored(anchor.name, { limit })) {
+      const batch = await db.unanchored(anchor.name, { limit });
+
+      for (const [index, checkpoint] of batch.entries()) {
+        if (signal?.aborted === true) return;
+
+        if (Date.now() > deadline) {
+          run.more = true;
+
+          return;
+        }
+
         try {
-          const sent = await publishOnce(anchor, checkpoint);
+          const sent = await withTimeout(publishOnce(anchor, checkpoint), signal);
 
           await db.insertAnchorReceipt({
             anchor: anchor.name,
@@ -100,6 +125,8 @@ export async function publishToAnchors(
           } else {
             run.published += 1;
           }
+
+          if (index === batch.length - 1 && batch.length === limit) run.more = true;
         } catch (error) {
           run.errors.push(
             new Error(
@@ -115,6 +142,28 @@ export async function publishToAnchors(
   );
 
   return run;
+}
+
+const REQUEST_LIMIT_MS = ANCHOR_TIMEOUT_MS * 3;
+
+/** Waits for `work`, but not past the time limit, and not past `signal`. Covers custom anchors too. */
+function withTimeout<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`The anchor did not answer in ${REQUEST_LIMIT_MS} ms`)),
+      REQUEST_LIMIT_MS,
+    );
+    onAbort = () => reject(new Error('The sealer was stopped'));
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+
+  return Promise.race([work, limit]).finally(() => {
+    clearTimeout(timer);
+
+    if (onAbort !== undefined) signal?.removeEventListener('abort', onAbort);
+  });
 }
 
 /**

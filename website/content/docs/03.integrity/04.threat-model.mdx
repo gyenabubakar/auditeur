@@ -53,7 +53,7 @@ or a search column. The chain catches it: `body_mismatch`, `hash_mismatch`, `cha
 **Someone with database owner rights who rewrites the whole chain**, computing every hash again after their
 change. The chain looks fine. Signed checkpoints catch it (`checkpoint_mismatch`), but only in part: they can
 delete the signed checkpoints too, and then the sealer signs the rewritten chain as if it were new. Until it does,
-`verify()` reports `checkpoint_overdue`. With an anchor, the new checkpoints disagree with the copies already sent
+`verify()` reports `checkpoint_overdue` (when it knows the sealer's policy). With an anchor, the new checkpoints disagree with the copies already sent
 out (`anchor_disagrees`), and copies the database lost show as `checkpoint_missing`.
 
 **Someone with database owner rights and the signing key.** They can rewrite the chain and sign it properly.
@@ -89,6 +89,8 @@ disagrees with the anchored copy, and the auditor's check reports it:
 npx auditeur verify --bundle acme.ndjson --keys audit-keys.json --anchor s3://acme-audit-anchors/
 ```
 
+The check prints:
+
 ```text
 Checked 3 entries and 1 checkpoint of tenant_acme, sequences 1 to 3.
 Problem: {"kind":"anchor_disagrees","anchor":"s3://acme-audit-anchors/","sequence":3}
@@ -101,14 +103,15 @@ See [checking against an anchor](/docs/integrity/verify/#what-a-bundle-proves-an
 ## What Auditeur cannot prove
 
 - **That everything was logged.** A code path that changes data and never calls `log()` leaves no trace. How
-  complete the log is depends on your code. [Unaudited changes](/docs/postgres/unaudited-changes/) helps you find
-  such paths in development.
+  complete the log is depends on your code. To find such paths in development, see
+  [Unaudited changes](/docs/postgres/unaudited-changes/).
 - **That an entry was true when it was written.** The log proves entries were not changed after they were written.
   An app that writes a false entry gets a correctly signed false entry. A hacked web app can do this too.
 - **That nothing happened between commit and seal.** An entry is tamper-evident once it is
   [sealed](/docs/getting-started/how-it-works/#sealing-and-the-sealer), and signed once a checkpoint covers it.
   Before that, a database owner can remove it without a trace. Keep the sealer running: `health()` shows the
-  backlog, and `verify()` reports `unsealed_too_old` and `checkpoint_overdue`.
+  backlog, and `verify()` reports `unsealed_too_old` and `checkpoint_overdue` (the second one only when it knows the
+  sealer's `checkpoints` policy).
 - **The order things happened in.** `sequence` proves the order of sealing. A transaction that started first but
   committed later gets a later sequence. The entry's `occurredAt` and `recordedAt` carry time, and they are only as
   true as the clocks that wrote them.
@@ -125,7 +128,7 @@ Auditeur uses two different keys. They protect different things, so keep them ap
 | What to do   | [Rotate it](/docs/integrity/signing/#rotate-a-key).                                                          | [Rotate it](/docs/postgres/rotating-the-kek/).                                              |
 
 Keep both in a secret manager, never in code or in the database. A leaked signing key keeps working as its old key
-id even after a rotation (old checkpoints must keep verifying), so after a leak the anchors are what protect you.
+ID even after a rotation (old checkpoints must keep verifying), so after a leak the anchors are what protect you.
 
 ## Backups
 

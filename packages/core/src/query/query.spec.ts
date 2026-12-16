@@ -3,7 +3,7 @@ import * as z from 'zod';
 import { MemberRoleUpdated, SupportNoteAdded } from '~/_test/events.ts';
 import { createInstance } from '~/auditeur.ts';
 import { diff } from '~/diff.ts';
-import { AuditPermissionError } from '~/errors.ts';
+import { AuditPermissionError, AuditValidationError } from '~/errors.ts';
 import { defineEvent, sensitive } from '~/events/index.ts';
 import { memoryAdapter } from '~/memory/adapter.ts';
 import { TEST_KEK } from '~/testing/index.ts';
@@ -212,6 +212,50 @@ describe('audit.query()', () => {
     expect(filters[0]).toMatch(/^affected_user:"?email:[0-9a-f]{16}"?$/);
     expect(filters[1]).toContain('actor:usr_zoe');
     expect(filters[1]).toContain(filters[0]!.replace('affected_user:', ''));
+  });
+
+  it('hides an email in any filter key, not only actor and affected_user', async () => {
+    const t = setup();
+
+    await t.roleChange('usr_ada', 'ada@example.com');
+    await inContext(t, () => t.audit.query({ filter: 'target:ada@example.com' }));
+    await inContext(t, async () => {
+      for await (const _line of t.audit.export({
+        format: 'ndjson',
+        filter: 'request_id:ada@example.com',
+      }));
+    });
+
+    const bodies = t.database
+      .entries()
+      .filter((entry) => entry.index.action.startsWith('audit_log.'))
+      .map((entry) => new TextDecoder().decode(entry.body));
+
+    expect(bodies).toHaveLength(2);
+
+    for (const body of bodies) expect(body.toLowerCase()).not.toContain('ada@example.com');
+
+    expect(bodies[0]).toMatch(/target:email:[0-9a-f]{16}/);
+  });
+
+  it('refuses a cursor that is not a time and an ID, and a cursor from the other order', async () => {
+    const t = setup();
+    function forge(position: unknown): string {
+      return Buffer.from(JSON.stringify(position)).toString('base64url');
+    }
+
+    await t.roleChange('usr_ada', 'ada@example.com');
+
+    for (const bad of [
+      { t: 'not a date', i: 'x' },
+      { t: '2026-03-01T00:00:00.000Z', i: '' },
+      { t: 5, i: 'x' },
+      { s: 1 },
+    ]) {
+      await expect(inContext(t, () => t.audit.query({ cursor: forge(bad) }))).rejects.toThrow(
+        AuditValidationError,
+      );
+    }
   });
 
   it('writes an email in a filter as a keyed hash in the CSV too, like the export entry', async () => {

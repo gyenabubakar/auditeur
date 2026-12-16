@@ -93,7 +93,7 @@ import pg from 'pg';
 
 const pool = new pg.Pool({ connectionString: process.env.RETENTION_DATABASE_URL });
 
-const audit = auditeur({
+export const audit = auditeur({
   database: pgAdapter(pool),
   events: [],
   keys: { kek: process.env.AUDITEUR_KEK! },
@@ -105,7 +105,23 @@ const audit = auditeur({
     default: 'standard',
   },
 });
+```
 
+The job then purges each tenant:
+
+```ts twoslash title="jobs/purge.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.RETENTION_DATABASE_URL });
+const audit = auditeur({
+  database: pgAdapter(pool),
+  events: [],
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  signing: { current: { keyId: 'sig_2026_01', privateKey: process.env.AUDITEUR_SIGNING_KEY! } },
+  retention: { tiers: { critical: '7y', standard: '1y', noisy: '90d' }, default: 'standard' },
+});
+// ---cut---
 // Your tenants, from your own tables.
 declare const tenantIds: string[];
 
@@ -191,7 +207,7 @@ behind Auditeur's back can't make such a record without the signing key, so `ver
 Exported bundles carry the records too, so `verifyBundle()` works the same way. See
 [verify](/docs/integrity/verify/).
 
-Each tier's delete also writes an `audit_log.purged` entry with the purge id, the tier, the
+Each tier's delete also writes an `audit_log.purged` entry with the purge ID, the tier, the
 cutoff and the count.
 
 ### Cleanup
@@ -200,6 +216,13 @@ After the delete, the purge cleans up what only the deleted entries needed: thei
 references, idempotency keys and own entry keys, then the keys and email directory rows of people
 no remaining entry mentions. It runs in batches of 10 000 entries, each in its own short
 transaction, so it blocks nothing. On a large purge it takes longer than the delete.
+
+A key is never deleted while a write is using it. If a person who has no entries left is written again at the same
+moment, the cleanup waits for that write to commit, sees the new entry, and keeps the key. A write that starts after the
+key is deleted creates a new one.
+
+If two purge jobs overlap, the second one may find that the first already deleted its entries. It then stores no
+purge record and writes no `audit_log.purged` entry, and its report shows `deleted: 0` and `purgeId: null`.
 
 To keep the nightly job short, delete now and clean up later:
 
@@ -267,6 +290,8 @@ const audit = auditeur({
 const report = await audit.retentionReport({ tenantId: 'tenant_acme' });
 ```
 
+The report lists each tier with how many entries it holds:
+
 ```json title="report"
 {
   "tenantId": "tenant_acme",
@@ -290,6 +315,8 @@ AUDITEUR_KEK=… AUDITEUR_SIGNING_KEY=… AUDITEUR_SIGNING_KEY_ID=sig_2026_01 \
   npx auditeur purge --tenant tenant_acme --retention critical=7y,standard=1y,noisy=90d \
   --default-tier standard --by job:retention
 ```
+
+The command prints one line for each tier, then the cleanup:
 
 ```text title="output"
 critical: deleted 0 (before 2019-12-10T03:00:00.000Z)

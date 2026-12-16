@@ -32,14 +32,14 @@ and can be encrypted.
 
 ## The pages, in reading order
 
-| Page                                                    | Read it when                                                                                                            |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| [Drizzle](/docs/postgres/drizzle/)                      | Your app uses Drizzle. The instance, a full transaction, the limits.                                                    |
-| [node-postgres](/docs/postgres/node-postgres/)          | Your app uses `pg`. The instance, the `begin`/`commit` pattern, the limits.                                             |
-| [The write path](/docs/postgres/write-path/)            | You want to know what one `log()` call does in your database, what it stores, and why nobody can update it.             |
-| [Running the sealer](/docs/postgres/sealer/)            | Before you go to production. What sealing is, the three ways to run it, and what to alert on.                           |
-| [Hardening with roles](/docs/postgres/roles/)           | You want database roles with the least rights each job needs.                                                           |
-| [Unaudited changes](/docs/postgres/unaudited-changes/)  | You want your tests to fail when new code changes data without logging it.                                              |
-| [Performance](/docs/postgres/performance/)              | You want measured numbers: write cost, sealing speed, queries on 10 million entries.                                    |
-| [Backups and crypto-shredding](/docs/postgres/backups/) | You back up the database. [Erasure](/docs/getting-started/how-it-works/#erasure-crypto-shredding) and backups interact. |
-| [Rotating the KEK](/docs/postgres/rotating-the-kek/)    | The key that protects every data key must change.                                                                       |
+| Page                                                    | Read it when                                                                                                                     |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| [Drizzle](/docs/postgres/drizzle/)                      | Your app uses Drizzle. The instance, a full transaction, the limits.                                                             |
+| [node-postgres](/docs/postgres/node-postgres/)          | Your app uses `pg`. The instance, the `begin`/`commit` pattern, the limits.                                                      |
+| [The write path](/docs/postgres/write-path/)            | You want to know what one `log()` call does in your database, what it stores, and why nobody can update it.                      |
+| [Running the sealer](/docs/postgres/sealer/)            | Before you go to production. What sealing is, the three ways to run it, and what to alert on.                                    |
+| [Hardening with roles](/docs/postgres/roles/)           | You want database roles with the least rights each job needs.                                                                    |
+| [Unaudited changes](/docs/postgres/unaudited-changes/)  | You want your tests to fail when new code changes data without logging it.                                                       |
+| [Performance](/docs/postgres/performance/)              | You want measured numbers: write cost, sealing speed, queries on 10 million entries.                                             |
+| [Backups and crypto-shredding](/docs/postgres/backups/) | You back up the database. See how backups interact with [erasure](/docs/getting-started/how-it-works/#erasure-crypto-shredding). |
+| [Rotating the KEK](/docs/postgres/rotating-the-kek/)    | The key that protects every data key must change.                                                                                |

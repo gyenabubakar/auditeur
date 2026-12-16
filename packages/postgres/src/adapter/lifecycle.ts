@@ -300,6 +300,15 @@ export async function purge(inTx: InTransaction, request: PurgeRequest): Promise
       throw new AuditHoldError('The holds changed since the purge was planned: run it again', null);
     }
 
+    // Another purge may have deleted these entries since this one was planned, under the same
+    // lock: no record, so the log never lists the same deletion twice.
+    const [pending] = await ctx.exec.query(LIFECYCLE(ctx.n, 'purge_pending'), [
+      tenantId,
+      JSON.stringify(purgeRecord.ranges),
+    ]);
+
+    if (pending!.pending !== 'true') return null;
+
     await ctx.exec.query(LIFECYCLE(ctx.n, 'insert_purge'), [
       JSON.stringify({
         tenant_id: tenantId,
@@ -321,6 +330,8 @@ export async function purge(inTx: InTransaction, request: PurgeRequest): Promise
 
     return { entry, ...result };
   });
+
+  if (first === null) return { entry: null, deleted: 0, partitionsDropped: 0 };
 
   // Its own short transaction: dropping a partition locks the whole table while it runs. It
   // always runs, even with nothing to drop: it marks the delete done, which lets cleanup start.
@@ -394,10 +405,11 @@ export async function cleanUpPurges(inTx: InTransaction, request: CleanUpRequest
   return pending.length;
 }
 
-/** In the app database of split storage: see `KEYS` `forget`. */
+/** In the app database of split storage, in a transaction: see `KEYS` `forget`. */
 export async function forgetKeys(ctx: Ctx, tenantId: string, gone: PurgedKeys): Promise<void> {
   if (gone.entryIds.length === 0 && gone.subjectIds.length === 0) return;
 
+  await ctx.exec.query(KEYS(ctx.n, 'lock_forgotten'), [tenantId, JSON.stringify(gone.subjectIds)]);
   await ctx.exec.query(KEYS(ctx.n, 'forget'), [
     tenantId,
     JSON.stringify(gone.entryIds),

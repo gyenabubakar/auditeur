@@ -4,7 +4,7 @@ description: 'Create least-privilege Postgres roles for the app, the sealer, pri
 ---
 
 Many apps connect to Postgres as one user that owns every table. Supabase, Neon and PlanetScale set it up this way by
-default. The [insert-only triggers](/docs/postgres/write-path/#insert-only) still apply to that user, but an owner can
+default. The triggers that make entries [insert-only](/docs/postgres/write-path/#insert-only) still apply to that user, but an owner can
 drop a trigger and then change rows. Separate roles close that gap: each process gets only the rights its job needs,
 and none of them owns the tables. Do this before production.
 
@@ -13,6 +13,8 @@ and none of them owns the tables. Do this before production.
 ```bash
 npx auditeur generate --roles --out migrations
 ```
+
+It writes the roles file next to the init file:
 
 ```text
 Wrote migrations/auditeur-0001-init.sql
@@ -48,9 +50,15 @@ grant select, insert on auditeur_events, auditeur_pending, auditeur_subjects, au
   auditeur_idempotency to auditeur_writer;
 grant select on auditeur_seals, auditeur_chain_heads, auditeur_checkpoints, auditeur_anchor_receipts,
   auditeur_holds, auditeur_purges, auditeur_certificates to auditeur_writer;
+-- Copying entries from an outbox leaves out the email of a person erased since.
+grant select (tenant_id, subject_id, erased_at) on auditeur_erasures to auditeur_writer;
 grant select, insert, update, delete on auditeur_streams to auditeur_writer;
 grant select, insert, update on auditeur_alert_states to auditeur_writer;
+```
 
+Next, the sealer and the privacy requests:
+
+```sql title="migrations/auditeur-roles.sql (excerpt)"
 -- The sealer: reads the queue and entries, writes seals, moves chain heads, signs.
 grant select on auditeur_events, auditeur_seals, auditeur_meta, auditeur_erasures to auditeur_sealer;
 grant select, delete on auditeur_pending to auditeur_sealer;
@@ -62,7 +70,11 @@ grant select, insert on auditeur_checkpoints, auditeur_anchor_receipts, auditeur
 grant insert, update (released_by, released_at) on auditeur_holds to auditeur_eraser;
 grant delete on auditeur_subjects to auditeur_eraser;
 grant select, insert on auditeur_erasures to auditeur_eraser;
+```
 
+Last, the purge job and what every write needs:
+
+```sql title="migrations/auditeur-roles.sql (excerpt)"
 -- The purge job: deletes entries only through the purge functions, with a signed record.
 grant insert on auditeur_purges to auditeur_purger;
 grant execute on function auditeur_purge(text, text), auditeur_drop_purged(text, text, jsonb),
@@ -71,6 +83,7 @@ grant select on auditeur_purge_steps to auditeur_purger;
 
 -- What every write needs: data keys, coalescing counts and the outbox.
 grant select, insert on auditeur_keys to auditeur_writer;
+grant update (destroyed_at) on auditeur_keys to auditeur_writer;
 grant select, insert, update, delete on auditeur_coalesce to auditeur_writer;
 grant select, insert, delete on auditeur_intake to auditeur_writer;
 -- Privacy requests destroy keys (erase, redact) and rewrap them after a KEK rotation.
@@ -78,7 +91,13 @@ grant update (kek_id, wrapped, destroyed_at) on auditeur_keys to auditeur_eraser
 ```
 
 Note the column lists. The eraser can update only `kek_id`, `wrapped` and `destroyed_at` of a key, which is what
-destroying or rewrapping a key needs, and only `released_by` and `released_at` of a hold.
+destroying or rewrapping a key needs, and only `released_by` and `released_at` of a hold. The writer can read only
+who was erased and when, not the request references of erasures.
+
+The writer can update `destroyed_at` of a key, but this lets it destroy nothing. Postgres wants the update right to
+lock a row, and a write locks the keys it uses, so the cleanup after a purge, which deletes the keys of people with no
+entries left, waits for a write that is about to use one. A change to `destroyed_at` alone breaks the table's check
+constraint, so no update can come of it.
 
 ## Give the roles to your logins
 
@@ -151,6 +170,8 @@ npx auditeur generate --roles --storage app --out migrations/app
 npx auditeur generate --roles --storage log --out migrations/log
 ```
 
+Each command writes an init file and a roles file for its database:
+
 ```text
 Wrote migrations/app/auditeur-0001-init-app.sql
 Wrote migrations/app/auditeur-roles-app.sql
@@ -178,6 +199,6 @@ compromised app. They do not stop a hostile database administrator.
 
 What catches that is the [hash chain](/docs/getting-started/how-it-works/#hash-chain): a changed or deleted entry
 breaks it. And because an administrator could rebuild the whole chain, the sealer signs
-[checkpoints](/docs/getting-started/how-it-works/#checkpoint) with a key the database never holds, and
-[anchors](/docs/getting-started/how-it-works/#anchor) copy them outside the database. See
+[checkpoints](/docs/getting-started/how-it-works/#checkpoint) with a key the database never holds, and copies them
+outside the database to [anchors](/docs/getting-started/how-it-works/#anchor). See
 [the threat model](/docs/integrity/threat-model/).

@@ -63,17 +63,12 @@ import {
   watchMutations,
 } from './startup.ts';
 import type { DatabaseAdapter, KeyStore } from './adapter.ts';
-import type {
-  Auditeur,
-  AuditeurOptions,
-  SealRun,
-  SealRunOptions,
-  Streams,
-} from './auditeur-types.ts';
+import type { Auditeur, AuditeurOptions, SealRun, Streams } from './auditeur-types.ts';
 import type { PackCheck } from './compliance/index.ts';
 import type { StreamDeps } from './delivery/index.ts';
 import type { AuditEvent, EventRunner } from './events/index.ts';
 import type { CheckpointPolicy, Keyring } from './integrity/index.ts';
+import type { SealPass } from './integrity/seal.ts';
 import type { LifecycleDeps } from './lifecycle/index.ts';
 import type { QueryOptions, ReadDeps } from './query/index.ts';
 import type { ReaderDeps } from './query/reader.ts';
@@ -134,6 +129,7 @@ export function createInstance<Tx>(
   let keyringPromise: Promise<Keyring> | undefined;
   const anchors = options.anchors ?? [];
   const policy: CheckpointPolicy = { ...DEFAULT_CHECKPOINTS, ...options.checkpoints };
+  const policyKnown = options.checkpoints !== undefined || options.signing?.current !== undefined;
 
   checkKeys(options);
   checkSealing(sealing, database.capabilities);
@@ -199,6 +195,13 @@ export function createInstance<Tx>(
     db,
     keyStore,
     app: split ? app : null,
+    async drainOutbox() {
+      if (!split) return;
+
+      let more = true;
+
+      while (more) more = (await forward(forwardDeps(), {})).more;
+    },
     keyring,
     retention: options.retention,
     read: readDeps,
@@ -225,7 +228,7 @@ export function createInstance<Tx>(
     return { intake: app, log: db };
   }
 
-  async function sealOnce(runOptions: SealRunOptions = {}): Promise<SealRun> {
+  async function sealOnce(runOptions: SealPass = {}): Promise<SealRun> {
     if (!retentionWarned) {
       retentionWarned = true;
       console.warn(`auditeur: ${NO_RETENTION}`);
@@ -254,8 +257,8 @@ export function createInstance<Tx>(
       get: () => currentStore()?.context,
     },
     bind: (context) => ({ ...writes.bind(context), ...readerFor(readerDeps, context) }),
-    seal: sealOnce,
-    startSealer: (sealerOptions = {}) => startSealer(sealOnce, sealerOptions),
+    seal: (runOptions) => sealOnce({ ...runOptions, anchor: true }),
+    startSealer: (sealerOptions = {}) => startSealer({ db, anchors, sealOnce }, sealerOptions),
     health: () =>
       health({
         db,
@@ -269,7 +272,11 @@ export function createInstance<Tx>(
     async verify(verifyOptions) {
       const ring = await keyring();
 
-      return verifyChain(db, verifyOptions, { keys: ring.verifiers, anchors, policy });
+      return verifyChain(db, verifyOptions, {
+        keys: ring.verifiers,
+        anchors,
+        policy: policyKnown ? policy : null,
+      });
     },
     async *exportBundle(bundleOptions) {
       const { verifiers } = await keyring();

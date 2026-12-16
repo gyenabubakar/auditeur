@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createInstance } from '~/auditeur.ts';
 import { importKek } from '~/crypto.ts';
 import { AuditConfigError } from '~/errors.ts';
@@ -119,6 +119,87 @@ describe('many streams', () => {
     await audit.deliver();
 
     expect(sent).toEqual(['t100']);
+  });
+});
+
+describe('a destination that hangs', () => {
+  it('does not keep the streams of other tenants waiting', async () => {
+    const sent: string[] = [];
+    const audit = createInstance(
+      {
+        database: memoryAdapter(),
+        events: [Pinged],
+        keys: { kek: TEST_KEK },
+        destinations: {
+          hung: () => ({ type: 'hung', send: () => new Promise<void>(() => {}) }),
+          tap: () => ({
+            type: 'tap',
+            send: async (batch: DeliveryBatch) => void sent.push(batch.tenantId),
+          }),
+        },
+      },
+      true,
+    );
+    function stored(type: string): StorableDestination {
+      return { type, spec: { type, config: {} }, send: async () => undefined };
+    }
+
+    await audit.context.run({ ...CONTEXT, tenantId: 'a' }, () =>
+      audit.streams.create({ destination: stored('hung'), filter: 'target:x' }),
+    );
+    await audit.context.run({ ...CONTEXT, tenantId: 'b' }, () =>
+      audit.streams.create({ destination: stored('tap'), filter: 'target:x' }),
+    );
+    await audit.context.run({ ...CONTEXT, tenantId: 'a' }, () =>
+      Pinged.log({ target: { id: 'x' } }),
+    );
+    await audit.context.run({ ...CONTEXT, tenantId: 'b' }, () =>
+      Pinged.log({ target: { id: 'x' } }),
+    );
+    await audit.seal();
+
+    void audit.deliver();
+
+    await vi.waitFor(() => expect(sent).toEqual(['b']));
+  });
+
+  it('backs off a failing alert instead of sending it again on every run', async () => {
+    let now = new Date('2026-03-01T00:00:00.000Z');
+    let attempts = 0;
+    const audit = createInstance(
+      {
+        database: memoryAdapter({ clock: () => now }),
+        events: [Pinged],
+        keys: { kek: TEST_KEK },
+        alerts: [
+          {
+            id: 'pings',
+            filter: 'action:probe.pinged',
+            destination: {
+              type: 'down',
+              send: async () => {
+                attempts += 1;
+                throw new Error('HTTP 500');
+              },
+            },
+          },
+        ],
+      },
+      true,
+    );
+
+    await audit.deliver();
+    await audit.context.run(CONTEXT, () => Pinged.log({ target: { id: 'x' } }));
+    await audit.seal();
+
+    for (let run = 0; run < 5; run++) await audit.deliver();
+
+    expect(attempts).toBe(1);
+
+    now = new Date(now.getTime() + 20 * 60_000);
+    await audit.deliver();
+
+    expect(attempts).toBe(2);
   });
 });
 
@@ -454,6 +535,10 @@ describe('alert rules', () => {
 
     expect(admin.when!(entry({ after: { role: 'Admin' } }))).toBe(true);
     expect(admin.when!(entry({ after: { role: 'viewer' } }))).toBe(false);
+
+    expect(admin.when!(entry({ after: { role: 'member,admin' } }))).toBe(true);
+    expect(admin.when!(entry({ after: { role: 'Member, Owner' } }))).toBe(true);
+    expect(admin.when!(entry({ after: { role: 'member,administrator' } }))).toBe(false);
     expect(
       scopes.when!(entry({ before: { scopes: ['read'] }, after: { scopes: ['read', 'write'] } })),
     ).toBe(true);

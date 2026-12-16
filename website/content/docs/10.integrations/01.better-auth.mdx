@@ -42,6 +42,8 @@ import { organization, twoFactor } from 'better-auth/plugins';
 export const plugins = [twoFactor(), organization()];
 ```
 
+Give the list to your Auditeur instance, so it knows the events the plugin may write:
+
 ```ts twoslash title="audit.ts"
 // @filename: auth-plugins.ts
 import { organization, twoFactor } from 'better-auth/plugins';
@@ -63,6 +65,8 @@ export const audit = auditeur({
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
 ```
+
+Then give the same list to better-auth, and add the Auditeur plugin to it:
 
 ```ts twoslash title="auth.ts"
 // @filename: auth-plugins.ts
@@ -127,7 +131,7 @@ standalone and do not use it.
 
 ### Tenants
 
-Every entry belongs to one tenant: the workspace or customer whose log it is in. `tenantId` is either one fixed id
+Every entry belongs to one tenant: the workspace or customer whose log it is in. `tenantId` is either one fixed ID
 (for an app with a single tenant) or a function. The function gets:
 
 | Field            | What it holds                                                                                        |
@@ -148,7 +152,7 @@ change the session. For example, `twoFactor()` deletes the session that a passwo
 If `auditeur()` ran before it, it would log a sign-in that did not happen.
 
 So `auditeur()` goes **after every plugin that has `after` hooks**. The one exception is a cookie plugin
-(`sveltekitCookies`, `nextCookies` and so on, any plugin whose id ends in `cookies`). better-auth wants that one last,
+(`sveltekitCookies`, `nextCookies` and so on, any plugin whose ID ends in `cookies`). better-auth wants that one last,
 and it only copies cookies.
 
 ### Errors when better-auth starts
@@ -383,6 +387,8 @@ Here is a failed sign-in and a password change, as `audit.query()` returns them 
 }
 ```
 
+And this is the password change:
+
 ```json title="auth.password_changed"
 {
   "action": "auth.password_changed",
@@ -400,7 +406,7 @@ Here is a failed sign-in and a password change, as `audit.query()` returns them 
 | `affectedUser`     | The person the entry is about: on a sign-in or sign-out, the account itself. On a failed sign-in, the account whose email was tried, found with better-auth's own user lookup. So `affected_user:` finds everything about one account.                                                                                                           |
 | `origin.ip`        | From better-auth's `getIP()`, which follows your `advanced.ipAddress` settings and trusted proxies.                                                                                                                                                                                                                                              |
 | `origin.userAgent` | The request's `User-Agent` header.                                                                                                                                                                                                                                                                                                               |
-| `requestId`        | Not set. The session id would stay the same across many requests, so it is not a request id.                                                                                                                                                                                                                                                     |
+| `requestId`        | Not set. The session ID would stay the same across many requests, so it is not a request ID.                                                                                                                                                                                                                                                     |
 
 The IP address, the user agent and every email and name are personal data. Auditeur stores them encrypted under the
 person's own key, so erasing that person hides them. See

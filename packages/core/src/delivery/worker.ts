@@ -42,6 +42,7 @@ export interface DeliveryDeps {
 
 const DEFAULT_BATCH = 500;
 const STREAMS_PER_RUN = 100;
+const STREAM_CONCURRENCY = 10;
 /**
  * How long a run holds the streams it claimed. Each send times out after 30 s, so a run
  * usually ends within it; a worker that dies leaves its streams to others after this time. A
@@ -107,11 +108,23 @@ function readOf(tenantId: string, pii: 'mask' | 'decrypt'): PreparedRead {
   return { tenantId, filter: {}, reader: undefined, permission: { pii, sensitive: 'mask' } };
 }
 
+/** How long to wait after this many failures in a row. */
+function retryDelayMs(failures: number): number {
+  const backoff = Math.min(FIRST_RETRY_MS * 2 ** (failures - 1), LONGEST_RETRY_MS);
+
+  // Jitter, so streams that failed together do not all retry together.
+  return backoff * (0.5 + Math.random() * 0.5);
+}
+
+/**
+ * Alert failures in a row, by tenant and rule. Kept in memory, per database: a loop that restarts
+ * tries again at once, and a cron job runs at its own pace.
+ */
+const alertFailures = new WeakMap<object, Map<string, { count: number; retryAt: number }>>();
+
 async function streamFailed(run: Run, stream: Stream, error: unknown): Promise<void> {
   const failures = stream.failures + 1;
-  const backoff = Math.min(FIRST_RETRY_MS * 2 ** (failures - 1), LONGEST_RETRY_MS);
-  // Jitter, so streams that failed together do not all retry together.
-  const delay = backoff * (0.5 + Math.random() * 0.5);
+  const delay = retryDelayMs(failures);
   const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
   let recorded: Recorded | null = null;
 
@@ -288,6 +301,17 @@ async function runAlerts(run: Run): Promise<void> {
   }
 }
 
+function alertFailuresOf(db: object): Map<string, { count: number; retryAt: number }> {
+  let failures = alertFailures.get(db);
+
+  if (failures === undefined) {
+    failures = new Map();
+    alertFailures.set(db, failures);
+  }
+
+  return failures;
+}
+
 async function eachTenant(run: Run, rules: CompiledRule[]): Promise<void> {
   let after: string | null = null;
 
@@ -296,9 +320,18 @@ async function eachTenant(run: Run, rules: CompiledRule[]): Promise<void> {
 
     for (const tenantId of tenants) {
       for (const rule of rules) {
+        const key = `${tenantId}\n${rule.rule.id}`;
+        const failures = alertFailuresOf(run.deps.db);
+
+        if ((failures.get(key)?.retryAt ?? 0) > Date.parse(run.now)) continue;
+
         try {
           await runRule(run, rule, tenantId);
+          failures.delete(key);
         } catch (error) {
+          const count = (failures.get(key)?.count ?? 0) + 1;
+
+          failures.set(key, { count, retryAt: Date.parse(run.now) + retryDelayMs(count) });
           run.report.errors.push(
             new Error(`Alert ${rule.rule.id} for ${tenantId} failed`, { cause: error }),
           );
@@ -341,15 +374,22 @@ export async function deliver(
     limit: STREAMS_PER_RUN,
   });
 
-  for (const stream of claimed) {
-    try {
-      await deliverStream(run, stream);
-    } catch (error) {
-      run.report.errors.push(
-        new Error(`Stream ${stream.streamId} of ${stream.tenantId} failed`, { cause: error }),
-      );
-    }
-  }
+  // A few at a time: one destination that hangs must not keep the other tenants waiting.
+  const queue = [...claimed];
+
+  await Promise.all(
+    Array.from({ length: Math.min(STREAM_CONCURRENCY, queue.length) }, async () => {
+      for (let stream = queue.shift(); stream !== undefined; stream = queue.shift()) {
+        try {
+          await deliverStream(run, stream);
+        } catch (error) {
+          run.report.errors.push(
+            new Error(`Stream ${stream.streamId} of ${stream.tenantId} failed`, { cause: error }),
+          );
+        }
+      }
+    }),
+  );
 
   if (deps.alerts.length > 0) await runAlerts(run);
 

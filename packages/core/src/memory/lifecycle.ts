@@ -25,6 +25,8 @@ export interface MemoryState {
   refs: Map<string, readonly SubjectRef[]>;
   /** `tenant \0 email HMAC \0 subject`. */
   directory: Set<string>;
+  /** When each person was last erased, by `tenant \0 subject`. */
+  erasedAt: Map<string, string>;
   /** Idempotency keys, by `tenant \0 key`. */
   byIdempotencyKey: Map<string, StoredEntry>;
   keyStores(): MemoryKeyStore[];
@@ -191,6 +193,7 @@ export function memoryLifecycle(state: MemoryState): MemoryLifecycle {
         };
 
         erasures.set(key(receipt.tenantId, receipt.eventId), receipt);
+        state.erasedAt.set(key(receipt.tenantId, receipt.subjectId), receipt.erasedAt);
 
         return { entry, receipt: structuredClone(receipt) };
       }),
@@ -271,10 +274,13 @@ export function memoryLifecycle(state: MemoryState): MemoryLifecycle {
           throw new AuditValidationError(`Purge ${record.purgeId} already exists`);
         }
 
-        const entry = await state.record(request);
         const gone = entriesOf(record.tenantId).filter(
           (stored) => stored.seal !== null && inRanges(stored.seal.sequence, record.ranges),
         );
+
+        if (gone.length === 0) return { entry: null, deleted: 0, partitionsDropped: 0 };
+
+        const entry = await state.record(request);
         const subjects = new Set<string>();
 
         purges.set(key(record.tenantId, record.purgeId), { ...record });

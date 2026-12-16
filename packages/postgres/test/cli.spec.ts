@@ -192,6 +192,12 @@ describe.skipIf(DATABASES.length === 0)('the CLI on Postgres', () => {
       expect(await run(args, cli)).toBe(0);
       expect(cli.lines).toContain('Chain: ok');
       expect(cli.lines[0]).toMatch(/^Checked 2 seals and 2 checkpoints/);
+      expect(cli.lines).toContainEqual(expect.stringContaining('checkpoint policy was not given'));
+      cli.lines.length = 0;
+
+      expect(await run([...args, '--checkpoint-every', '1'], cli)).toBe(0);
+      expect(cli.lines).toContain('Chain: ok');
+      expect(cli.lines.join('\n')).not.toContain('checkpoint policy was not given');
 
       await db.admin.query(
         `set session_replication_role = replica; update ${db.schema}.auditeur_events set body = 'x'`,

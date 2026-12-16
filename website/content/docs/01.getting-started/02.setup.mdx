@@ -4,11 +4,11 @@ description: 'Install Auditeur, make the KEK, create the tables in Postgres, log
 ---
 
 This page takes an app with no audit log to a first sealed entry. It uses Drizzle in the examples. With
-node-postgres, the steps are the same, and the [node-postgres page](/docs/postgres/node-postgres/) shows the two
-lines that differ.
+node-postgres, the steps are the same. The two lines that differ are shown in the
+[node-postgres page](/docs/postgres/node-postgres/).
 
-If a word here is new, such as "seal" or "KEK", the [How it works](/docs/getting-started/how-it-works/) page explains
-it.
+If a word here is new, such as "seal" or "KEK", it is explained in
+[How it works](/docs/getting-started/how-it-works/).
 
 ## What you need
 
@@ -37,6 +37,8 @@ personal data in the log. It is 32 random bytes, written as base64url text:
 ```bash
 node -e "import('auditeur').then((m) => console.log(m.generateKek()))"
 ```
+
+The command prints the KEK:
 
 ```text
 kq3J0rX9cZ4mVb7yH2tLwP8eN5uA1sD6fG0jK4oQx-E
@@ -91,6 +93,8 @@ npx drizzle-kit generate --custom --name=auditeur-triggers
 npx auditeur generate --orm drizzle --out drizzle/<the folder it made>/migration.sql
 ```
 
+The second command tells you where it wrote the SQL:
+
 ```text
 Wrote drizzle/20261210094107_auditeur-triggers/migration.sql
 ```
@@ -113,6 +117,8 @@ Write the migration files and apply them with the migrator you already use:
 npx auditeur generate --out migrations
 ```
 
+It names the file it wrote:
+
 ```text
 Wrote migrations/auditeur-0001-init.sql
 ```
@@ -123,6 +129,8 @@ same migration at once:
 ```bash
 npx auditeur migrate --url "$DATABASE_URL"
 ```
+
+It reports the schema version it reached:
 
 ```text
 Migrated from schema version 0 to 1.
@@ -215,7 +223,7 @@ export async function handle(request: Request): Promise<Response> {
 ```
 
 - Take `tenantId` from the session, never from the request body or the URL.
-- A single-tenant app uses one fixed id, such as `'main'`.
+- A single-tenant app uses one fixed ID, such as `'main'`.
 - Background jobs need a [context](/docs/getting-started/how-it-works/#context) too, with a `system` actor: `{ type: 'system', name: 'nightly-cleanup' }`. The
   other actor types are listed on the [How it works](/docs/getting-started/how-it-works/#actor-target-and-affected-user) page.
 
@@ -267,7 +275,45 @@ export async function changeRole(memberId: string, role: string) {
     });
   });
 }
+```
 
+Now call it inside a context, and look at the `seal` of the entry it returns:
+
+```ts twoslash title="src/server/members.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { pgTable, text } from 'drizzle-orm/pg-core';
+import { drizzle } from 'drizzle-orm/postgres';
+import { eq } from 'drizzle-orm';
+const members = pgTable('members', {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  email: text().notNull(),
+  role: text().notNull(),
+});
+const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+const audit = auditeur({ database, events: [MemberRoleUpdated], keys: { kek: process.env.AUDITEUR_KEK! } });
+declare module 'auditeur' {
+  interface Register {
+    database: typeof database;
+  }
+}
+async function changeRole(memberId: string, role: string) {
+  return db.transaction(async (tx) => {
+    const [member] = await tx.select().from(members).where(eq(members.id, memberId)).for('update');
+    if (member === undefined) throw new Error(`No member ${memberId}`);
+    await tx.update(members).set({ role }).where(eq(members.id, member.id));
+    return MemberRoleUpdated.log({
+      tx,
+      target: { id: member.id, name: member.name },
+      affectedUser: { id: member.id, email: member.email, name: member.name },
+      changes: { before: { role: member.role }, after: { role } },
+    });
+  });
+}
+// ---cut---
 const entry = await audit.context.run(
   {
     tenantId: 'tenant_acme',
@@ -303,6 +349,8 @@ once from the command line:
 npx auditeur seal --url "$DATABASE_URL"
 ```
 
+It says how many entries it sealed:
+
 ```text
 Sealed 1 entry.
 ```
@@ -322,6 +370,8 @@ The sealer needs no KEK: it reads hashes and never decrypts. It does need the
 npx auditeur keys generate
 ```
 
+It prints the key ID, both keys and the config to use:
+
 ```text
 Key id: sig_2026_12
 
@@ -340,7 +390,7 @@ In your config:
   },
 ```
 
-[Give the private key to the sealer only](/docs/integrity/signing/#give-the-private-key-to-the-sealer-only), as `AUDITEUR_SIGNING_KEY`, with the key id as `AUDITEUR_SIGNING_KEY_ID`:
+[Give the private key to the sealer only](/docs/integrity/signing/#give-the-private-key-to-the-sealer-only), as `AUDITEUR_SIGNING_KEY`, with the key ID as `AUDITEUR_SIGNING_KEY_ID`:
 
 ```bash
 AUDITEUR_SIGNING_KEY=… AUDITEUR_SIGNING_KEY_ID=sig_2026_12 npx auditeur seal --watch --url "$DATABASE_URL"
@@ -378,7 +428,7 @@ Other ways to run the sealer:
 - **An app that can run nothing outside requests**: `sealing: 'inline'`. Each write seals its own entries, and writes
   for one tenant then run one at a time. Checkpoints still need a process with the signing key.
 
-[Running the sealer](/docs/postgres/sealer/) covers each one. One thing the command cannot do is send checkpoints to
+Each one is covered in [Running the sealer](/docs/postgres/sealer/). One thing the command cannot do is send checkpoints to
 [anchors](/docs/getting-started/how-it-works/#anchor). When you add anchors, run the sealer from your own script
 with `audit.startSealer()` and the `anchors` option.
 
@@ -387,6 +437,8 @@ with `audit.startSealer()` and the `anchors` option.
 ```bash
 npx auditeur health --url "$DATABASE_URL"
 ```
+
+When all is well, it prints this:
 
 ```text
 Unsealed entries: 0

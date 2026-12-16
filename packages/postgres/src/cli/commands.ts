@@ -9,7 +9,7 @@ import {
   importVerifyingKey,
   verifyChain,
 } from 'auditeur';
-import type { Anchor, Jwks, Signer, VerifyingKey } from 'auditeur';
+import type { Anchor, CheckpointPolicy, Jwks, Signer, VerifyingKey } from 'auditeur';
 import type { CommandOptions, DatabaseCli } from 'auditeur/cli';
 import { checkSchema } from '~/adapter/health.ts';
 import { postgresAdapter, WrongStorageSideError } from '~/adapter/postgres-adapter.ts';
@@ -57,6 +57,8 @@ interface VerifyCommandOptions extends DatabaseOptions {
   keys?: string;
   /** From `--anchor`: the core CLI makes the anchors. */
   anchor?: Anchor[];
+  checkpointEvery?: number;
+  checkpointMaxAge?: number;
   json?: boolean;
 }
 
@@ -72,6 +74,7 @@ interface SealOptions extends DatabaseOptions {
   tenant?: string;
   keyId?: string;
   checkpointEvery?: number;
+  checkpointMaxAge?: number;
 }
 
 const ROLES_FILE = 'auditeur-roles.sql';
@@ -405,6 +408,7 @@ async function signerOf(options: SealOptions, io: Io): Promise<Signer | null> {
     policy: {
       ...DEFAULT_CHECKPOINTS,
       ...(options.checkpointEvery === undefined ? {} : { every: options.checkpointEvery }),
+      ...(options.checkpointMaxAge === undefined ? {} : { maxAgeMs: options.checkpointMaxAge }),
     },
   };
 }
@@ -490,6 +494,16 @@ async function health(options: DatabaseOptions, db: Connection, io: Io): Promise
   return report.problems.length === 0 ? 0 : 1;
 }
 
+/** The sealer's policy, when the user gave any part of it: without it, lateness is not judged. */
+function verifierPolicy(options: VerifyCommandOptions): CheckpointPolicy | null {
+  if (options.checkpointEvery === undefined && options.checkpointMaxAge === undefined) return null;
+
+  return {
+    every: options.checkpointEvery ?? DEFAULT_CHECKPOINTS.every,
+    maxAgeMs: options.checkpointMaxAge ?? DEFAULT_CHECKPOINTS.maxAgeMs,
+  };
+}
+
 async function verify(options: VerifyCommandOptions, db: Connection, io: Io): Promise<number> {
   const keys = new Map<string, VerifyingKey>();
 
@@ -507,7 +521,7 @@ async function verify(options: VerifyCommandOptions, db: Connection, io: Io): Pr
       ...(options.to === undefined ? {} : { to: options.to }),
       anchors: options.anchor !== undefined,
     },
-    { keys, anchors: options.anchor ?? [], policy: DEFAULT_CHECKPOINTS },
+    { keys, anchors: options.anchor ?? [], policy: verifierPolicy(options) },
   );
 
   if (options.json === true) {

@@ -29,6 +29,7 @@ import { sha256Hex } from './seal-hash.ts';
 import type { NewEntry } from './adapter.ts';
 import type { AuditeurOptions } from './auditeur-types.ts';
 import type { MemoryTx } from './memory/tx.ts';
+import type { AuditEntry } from './types.ts';
 
 const TENANT = 'tenant_acme';
 const ZOE = { id: 'usr_zoe', email: 'zoe@example.com', name: 'Zoë' };
@@ -528,6 +529,16 @@ describe('validation', () => {
     await expect(attempt(input)).rejects.toThrow(/NUL character/);
   });
 
+  it.each<[string, Record<string, unknown>]>([
+    ['the target id', { target: { id: 't'.repeat(513) } }],
+    ['the affected user id', { affectedUser: { id: 'u'.repeat(513) } }],
+    ['the request id', { requestId: 'r'.repeat(513) }],
+    ['the idempotency key', { idempotencyKey: 'k'.repeat(513) }],
+    ['the tenant id', { tenantId: 't'.repeat(513) }],
+  ])('rejects %s over 512 characters, which an index cannot hold', async (_name, input) => {
+    await expect(attempt(input)).rejects.toThrow(/at most 512 characters/);
+  });
+
   it.each<[string, Record<string, unknown>, RegExp]>([
     [
       'a value the schema rejects',
@@ -731,6 +742,9 @@ describe('validation', () => {
     ['loose text', 'March 3 2020'],
     ['a date with no time', '2026-01-31'],
     ['a year past 9999', new Date(Date.UTC(12000, 0, 1))],
+    ['a day the month does not have', '2026-02-30T10:00:00Z'],
+    ['February 29 of a year that is not a leap year', '2026-02-29T10:00:00Z'],
+    ['year 0000', '0000-06-01T00:00:00Z'],
   ])('rejects occurredAt as %s', async (_name, occurredAt) => {
     const t = await setup();
 
@@ -792,6 +806,36 @@ describe('idempotency, linked and batch writes', () => {
 
     expect(entries[0]!.causedBy).toBeNull();
     expect(entries[1]!.causedBy).toBe(entries[0]!.id);
+  });
+
+  it('writes no effects again when the cause is a retry, so no effect points at a missing cause', async () => {
+    const t = await setup();
+    const runs: AuditEntry[][] = [];
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      runs.push(
+        await t.audit.context.run(t.context, async () => {
+          const cause = await t.audit.stage(MonitorPaused, {
+            target: { id: 'mon_1' },
+            metadata: { reason: 'incident' },
+            idempotencyKey: 'job-1',
+          });
+          const effect = await t.audit.stage(MonitorPaused, {
+            target: { id: 'mon_2' },
+            metadata: { reason: 'incident' },
+          });
+
+          return t.database.transaction((tx) =>
+            t.audit.logLinked({ tx, cause, effects: [effect] }),
+          );
+        }),
+      );
+    }
+
+    const [first, second] = runs as [AuditEntry[], AuditEntry[]];
+
+    expect(second.map((entry) => entry.id)).toEqual([first[0]!.id]);
+    expect(await t.stored()).toHaveLength(2);
   });
 
   it('writes the same staged entry correctly twice (a retried batch)', async () => {
@@ -857,6 +901,33 @@ describe('idempotency, linked and batch writes', () => {
         return database.transaction((tx) => audit.logBatch({ tx, entries }));
       }),
     ).rejects.toThrow(AuditAdapterError);
+  });
+
+  it('gives the database error code of a failed insert, also when a driver wraps the error', async () => {
+    const database = memoryAdapter();
+    let failure: object = { code: '40001' };
+    const audit = auditeur({
+      database: {
+        ...database,
+        insert: () => Promise.reject(Object.assign(new Error('boom'), failure)),
+      },
+      events: [MemberRoleUpdated],
+      keys: { kek: generateKek() },
+    });
+    const codes: unknown[] = [];
+
+    for (failure of [{ code: '40001' }, { cause: { code: '40P01' } }]) {
+      const error = (await audit.context
+        .run({ tenantId: TENANT, actor: { type: 'system', name: 'job' } }, () =>
+          database.transaction((tx) => MemberRoleUpdated.log(roleChange(tx) as never)),
+        )
+        .catch((caught: unknown) => caught)) as AuditAdapterError;
+
+      expect(error).toBeInstanceOf(AuditAdapterError);
+      codes.push(error.code);
+    }
+
+    expect(codes).toEqual(['40001', '40P01']);
   });
 });
 

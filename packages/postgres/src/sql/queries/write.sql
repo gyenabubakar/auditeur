@@ -8,6 +8,8 @@
 -- two transactions cannot deadlock on them.
 -- $1: the rows, as a JSON list. A row copied from an outbox brings its `recorded_at`; the
 -- others get the database clock. {{fresh}}, for copies only, leaves out ids already stored.
+-- {{erased}}, for copies only, leaves out the directory rows of people erased after the entry
+-- was written: the entry's key is gone, and their email must not find them again.
 with input as (
   select x.*, coalesce(x.recorded_at, date_trunc('milliseconds', clock_timestamp())) as ts
   from json_to_recordset($1::json) as x(
@@ -54,6 +56,7 @@ directory as (
   insert into {{subjects}} (tenant_id, subject_id, email_hmac)
   select c.tenant_id, d.subject_id, decode(d.email_hmac, 'hex')
   from chosen c, json_to_recordset(c.directory) as d(subject_id text, email_hmac text)
+  where true{{erased}}
   order by c.tenant_id, d.subject_id, d.email_hmac
   on conflict do nothing
 ){{queue}}

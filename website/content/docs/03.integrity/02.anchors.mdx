@@ -35,6 +35,12 @@ Three things make this work:
 Sending to an anchor never blocks a write or a [seal](/docs/getting-started/how-it-works/#sealing-and-the-sealer). If an anchor is down, the copy is retried on the next sealer
 run, and the copies after it wait, so each anchor always holds the oldest checkpoints first.
 
+An anchor that is slow, or hangs, cannot hold up sealing either. `startSealer()` seals and signs in one loop and
+sends copies in another, so a send that does not answer delays nothing else, and `stop()` ends it. Each request of
+the S3, R2 and webhook anchors gives up after 10 seconds. For any anchor, also your own, one copy gets at most 30
+seconds, and one run sends for at most 60 seconds: the copies left wait for the next run. `audit.seal()` sends to
+anchors at the end of its run, within the same limits.
+
 ## Add an anchor
 
 Anchors go in the config of the process that runs the sealer, since that process sends the copies:
@@ -47,7 +53,18 @@ import { s3Anchor } from 'auditeur/anchors';
 import { MemberInvited, MemberRoleUpdated } from 'auditeur/events/members';
 
 const pool = new Pool({ connectionString: process.env.SEALER_DATABASE_URL });
+```
 
+Then make the instance. The anchor goes in the `anchors` option, next to `signing`, and the sealer starts at the end:
+
+```ts twoslash title="sealer.ts"
+import { Pool } from 'pg';
+import { auditeur } from 'auditeur';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { s3Anchor } from 'auditeur/anchors';
+import { MemberInvited, MemberRoleUpdated } from 'auditeur/events/members';
+const pool = new Pool({ connectionString: process.env.SEALER_DATABASE_URL });
+// ---cut---
 const audit = auditeur({
   database: pgAdapter(pool),
   events: [MemberInvited, MemberRoleUpdated],
@@ -289,38 +306,54 @@ import type { Anchor, Checkpoint } from 'auditeur';
 // and our role there may only insert and select.
 const vault = new Pool({ connectionString: process.env.VAULT_DATABASE_URL });
 
-export const vaultAnchor: Anchor = {
-  name: 'vault',
+// Throw to have the sealer retry later. Return an ID for the copy, or null.
+async function publish(checkpoint: Checkpoint) {
+  await vault.query(
+    'insert into checkpoint_copies (tenant_id, sequence, copy) values ($1, $2, $3)',
+    [checkpoint.tenantId, checkpoint.sequence, checkpoint],
+  );
 
-  // Throw to have the sealer retry later. Return an id for the copy, or null.
-  async publish(checkpoint) {
-    await vault.query(
-      'insert into checkpoint_copies (tenant_id, sequence, copy) values ($1, $2, $3)',
-      [checkpoint.tenantId, checkpoint.sequence, checkpoint],
-    );
+  return null;
+}
+```
 
-    return null;
-  },
+`fetch()` returns the stored copy of one checkpoint, or `null`:
 
-  async fetch(tenantId, sequence) {
-    const { rows } = await vault.query<{ copy: Checkpoint }>(
-      'select copy from checkpoint_copies where tenant_id = $1 and sequence = $2',
-      [tenantId, sequence],
-    );
+```ts twoslash title="vault-anchor.ts"
+import { Pool } from 'pg';
+import type { Checkpoint } from 'auditeur';
+const vault = new Pool({ connectionString: process.env.VAULT_DATABASE_URL });
+// ---cut---
+async function fetch(tenantId: string, sequence: number) {
+  const { rows } = await vault.query<{ copy: Checkpoint }>(
+    'select copy from checkpoint_copies where tenant_id = $1 and sequence = $2',
+    [tenantId, sequence],
+  );
 
-    return rows[0]?.copy ?? null;
-  },
+  return rows[0]?.copy ?? null;
+}
+```
 
-  // With list(), verify() also finds checkpoints the database lost.
-  async *list(tenantId) {
-    const { rows } = await vault.query<{ copy: Checkpoint }>(
-      'select copy from checkpoint_copies where tenant_id = $1',
-      [tenantId],
-    );
+`list()` yields every copy of a tenant. Then the three functions make the anchor:
 
-    for (const row of rows) yield row.copy;
-  },
-};
+```ts twoslash title="vault-anchor.ts"
+import { Pool } from 'pg';
+import type { Anchor, Checkpoint } from 'auditeur';
+const vault = new Pool({ connectionString: process.env.VAULT_DATABASE_URL });
+declare function publish(checkpoint: Checkpoint): Promise<null>;
+declare function fetch(tenantId: string, sequence: number): Promise<Checkpoint | null>;
+// ---cut---
+// With list(), verify() also finds checkpoints the database lost.
+async function* list(tenantId: string) {
+  const { rows } = await vault.query<{ copy: Checkpoint }>(
+    'select copy from checkpoint_copies where tenant_id = $1',
+    [tenantId],
+  );
+
+  for (const row of rows) yield row.copy;
+}
+
+export const vaultAnchor: Anchor = { name: 'vault', publish, fetch, list };
 ```
 
 The rules: store each copy once and never overwrite it, keep the first copy if a second one arrives, and keep
@@ -351,7 +384,7 @@ create table auditeur_anchor_receipts (
 `disagrees` is true when the anchor already held a different copy of that checkpoint: see
 [after a restore](#after-a-restore).
 
-The `receipt` column is what the anchor returned to name its copy: the S3 object's version id, the webhook's
+The `receipt` column is what the anchor returned to name its copy: the S3 object's version ID, the webhook's
 `ETag` header, or null when the anchor returns nothing (the R2 binding and file anchors never do).
 
 A receipt is bookkeeping, not proof. It tells the sealer which checkpoints each anchor still needs, and it feeds
@@ -371,7 +404,8 @@ To see how far each anchor is behind:
 `behind` is how many checkpoints the anchor has no copy of yet, and `oldestMs` how long the oldest of them has
 waited. Alert when an anchor stays behind: until a copy leaves, it protects nothing. The errors themselves come
 back from each run in `anchorErrors` (an `Error` like `Anchor webhook failed for tenant_acme at 3000`, with the
-real reason as its `cause`), and `startSealer()` passes them to its `onError`. `disagrees` should always be 0:
+real reason as its `cause`), and `startSealer()` passes them to its `onError`. `verify({ anchors: true })` does not
+throw when an anchor cannot be read: it adds a note and goes on. `disagrees` should always be 0:
 see the next section.
 
 ## After a restore

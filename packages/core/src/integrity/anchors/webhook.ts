@@ -1,3 +1,4 @@
+import { ANCHOR_TIMEOUT_MS } from '~/integrity/anchor.ts';
 import { parseCheckpoint } from '~/integrity/checkpoint.ts';
 import type { Anchor } from '~/integrity/anchor.ts';
 
@@ -31,6 +32,7 @@ export function webhookAnchor(options: WebhookAnchorOptions): Anchor {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...options.headers },
         body: JSON.stringify(checkpoint),
+        signal: AbortSignal.timeout(ANCHOR_TIMEOUT_MS),
       });
 
       if (!response.ok) throw new Error(`Webhook anchor got HTTP ${response.status}`);
@@ -48,7 +50,10 @@ export function webhookAnchor(options: WebhookAnchorOptions): Anchor {
       url.searchParams.set('tenantId', tenantId);
       url.searchParams.set('sequence', String(sequence));
 
-      const response = await send(url, { headers: read.headers ?? {} });
+      const response = await send(url, {
+        headers: read.headers ?? {},
+        signal: AbortSignal.timeout(ANCHOR_TIMEOUT_MS),
+      });
 
       if (response.status === 404) return null;
 

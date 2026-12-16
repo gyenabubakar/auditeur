@@ -135,7 +135,7 @@ free-text note might name anyone, so it gets the entry's own key, and you can
 Erasure hides who a person is. It does not hide what happened. After Sam is erased, the log
 still shows:
 
-- his id, `usr_sam`;
+- his ID, `usr_sam`;
 - every action about him or by him, with its time and outcome;
 - values that were never his, such as the IP address of an anonymous visitor who failed to log
   in as him.
@@ -144,7 +144,7 @@ This is on purpose. Acme must still be able to prove that Ada removed a member o
 GDPR allows keeping records you need for legal claims or legal duties (Article 17(3)). The log
 keeps the facts; it loses the name.
 
-### The id is a pseudonym, not anonymous
+### The ID is a pseudonym, not anonymous
 
 `usr_sam` still points to Sam as long as something else maps it to him. If your `users` table
 still has a row `usr_sam, Sam Okafor, sam@acme.dev`, anyone with access to both can join them,
@@ -153,9 +153,9 @@ and the erasure did nothing. Under GDPR that is pseudonymous data, which is stil
 So when you erase a person in Auditeur, also delete or replace their row in your own tables.
 Then `usr_sam` points to nobody.
 
-:::warning[Never use an email as a user id]
-Ids are stored in clear text, because the log must still say who did what after an erase. If your
-user id is `sam@acme.dev`, erase can't hide it. Use opaque ids such as `usr_sam` or a UUID.
+:::warning[Never use an email as a user ID]
+IDs are stored in clear text, because the log must still say who did what after an erase. If your
+user ID is `sam@acme.dev`, erase can't hide it. Use opaque IDs such as `usr_sam` or a UUID.
 :::
 
 ## What Auditeur does not do

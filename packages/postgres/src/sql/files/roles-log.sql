@@ -3,6 +3,8 @@
 -- certificates, to verify, but not write them: it never holds the signing key.
 grant select, insert on {{events}}, {{pending}}, {{subjects}}, {{subject_refs}}, {{idempotency}} to auditeur_writer;
 grant select on {{seals}}, {{heads}}, {{checkpoints}}, {{receipts}}, {{holds}}, {{purges}}, {{certificates}} to auditeur_writer;
+-- Copying entries from an outbox leaves out the email of a person erased since: it reads who was erased, and when.
+grant select (tenant_id, subject_id, erased_at) on {{erasures}} to auditeur_writer;
 -- It also manages and delivers log streams, and runs alert rules.
 grant select, insert, update, delete on {{streams}} to auditeur_writer;
 grant select, insert, update on {{alert_states}} to auditeur_writer;

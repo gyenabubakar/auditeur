@@ -40,8 +40,8 @@ export interface KeyStoreConnection {
   names: Names;
   /** Runs SQL in the given transaction, or outside any when `tx` is `null`. */
   executor(tx: unknown): SqlExecutor;
-  /** Resolves once the key table can be used, before the store's first query. */
-  ready?(): Promise<void>;
+  /** Resolves once the key table can be used, before the store's first query. Checks on `exec`. */
+  ready?(exec: SqlExecutor): Promise<void>;
 }
 
 interface Cached {
@@ -107,9 +107,11 @@ export function sqlKeyStore(
   }
 
   async function executor(tx: unknown): Promise<SqlExecutor> {
-    await db.ready?.();
+    const exec = db.executor(tx);
 
-    return db.executor(tx);
+    await db.ready?.(exec);
+
+    return exec;
   }
 
   async function keysFor(tx: unknown, tenantId: string, request: KeyRequest): Promise<KeySet> {
@@ -155,8 +157,14 @@ export function sqlKeyStore(
     };
   }
 
-  /** Creates the missing keys. Another transaction may create one first: its key wins. */
+  /**
+   * Creates the missing keys. Another transaction may create one first: its key wins. The
+   * tenant's lock is taken first and kept until the transaction ends, so two transactions
+   * that create keys in opposite order never wait for each other's uncommitted keys.
+   */
   async function create(exec: SqlExecutor, tenantId: string, missing: WantedKey[]): Promise<Row[]> {
+    await exec.query(KEYS(n, 'lock'), [JSON.stringify([tenantId])]);
+
     const fresh = await Promise.all(
       missing.map(async (want) => ({ ...(await newKey(kek, want.scope)).row, ...want })),
     );

@@ -30,6 +30,8 @@ export interface Writer<Tx> {
 }
 
 interface Links {
+  /** The first entry is the cause of the others. */
+  linked: boolean;
   batchId: string | null;
   causedBy: (cause: Built) => string | null;
 }
@@ -38,7 +40,7 @@ interface Staged extends StagedEntry {
   readonly prepared: Prepared;
 }
 
-const NO_LINKS: Links = { batchId: null, causedBy: () => null };
+const NO_LINKS: Links = { linked: false, batchId: null, causedBy: () => null };
 
 const STAGED = new WeakSet<StagedEntry>();
 
@@ -117,23 +119,28 @@ export function createWriter<Tx>(deps: WriterDeps<Tx>): Writer<Tx> {
       (await heldBack(database, { tx, prepared: prepared[0]!, store }))
     ) {
       // Counted, not written: the window's summary entry will hold it.
-      return [{ ...built[0]!.entry, recordedAt: await database.now(), seal: null } as AuditEntry];
+      return [{ ...built[0]!.entry, recordedAt: await database.now(tx), seal: null } as AuditEntry];
+    }
+
+    function insertRows(rows: Built['row'][]): Promise<InsertResult[]> {
+      if (split) return database.insertIntake!(tx, rows);
+
+      return database.insert(tx, rows, { seal: sealing === 'inline' });
     }
 
     let results: InsertResult[];
 
     try {
-      if (split) {
-        results = await database.insertIntake!(
-          tx,
-          built.map((item) => item.row),
-        );
+      const rows = built.map((item) => item.row);
+
+      if (links.linked && rows[0]!.index.idempotencyKey !== null) {
+        // A cause that was already written (a retry) has effects already: writing them again
+        // would point at a cause that does not exist, so they are left out.
+        results = await insertRows(rows.slice(0, 1));
+
+        if (results[0]!.inserted) results.push(...(await insertRows(rows.slice(1))));
       } else {
-        results = await database.insert(
-          tx,
-          built.map((item) => item.row),
-          { seal: sealing === 'inline' },
-        );
+        results = await insertRows(rows);
       }
     } catch (error) {
       // The adapter's own errors, such as a config error about its tables, pass through.
@@ -222,7 +229,11 @@ export function createWriter<Tx>(deps: WriterDeps<Tx>): Writer<Tx> {
           prepared.map((item) => item.event),
         );
 
-        return write(tx, prepared, { batchId: null, causedBy: (cause) => cause.row.id });
+        return write(tx, prepared, {
+          linked: true,
+          batchId: null,
+          causedBy: (cause) => cause.row.id,
+        });
       },
 
       async logBatch(input) {
@@ -235,7 +246,7 @@ export function createWriter<Tx>(deps: WriterDeps<Tx>): Writer<Tx> {
           prepared.map((item) => item.event),
         );
 
-        return write(tx, prepared, { batchId: ulid(), causedBy: () => null });
+        return write(tx, prepared, { linked: false, batchId: ulid(), causedBy: () => null });
       },
     };
   }

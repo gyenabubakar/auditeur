@@ -37,14 +37,32 @@ export const audit = auditeur({
 
 - `standalone: true`: a webhook has no transaction of yours to join, so the entry is written on its own. See
   [Same transaction](/docs/getting-started/how-it-works/#same-transaction).
-- `target: 'order'`: the Polar object the event is about. The helper fills in its id.
+- `target: 'order'`: the Polar object the event is about. The helper fills in its ID.
 - `metadata`: `{ eventType }` is what the helper returns. Add fields to it as shown [below](#adding-fields-from-the-object).
 
 ## The webhook route
 
 Polar signs each webhook with your endpoint's secret, following the Standard Webhooks format. Check the signature
 first, with `webhooks.validateEvent()` from `@polar-sh/sdk`. It throws when the signature is wrong. `fromPolarEvent()`
-trusts what you give it, so never call it on a body you did not check.
+trusts what you give it, so never call it on a body you did not check. This function does the check, and returns `null`
+when it fails:
+
+```ts twoslash title="polar-event.ts"
+import { webhooks } from '@polar-sh/sdk/2026-10';
+
+export async function verifiedEvent(
+  body: string,
+  headers: Record<string, string>,
+): Promise<webhooks.WebhookPayload | null> {
+  try {
+    return await webhooks.validateEvent(body, headers, process.env.POLAR_WEBHOOK_SECRET!);
+  } catch {
+    return null;
+  }
+}
+```
+
+The route answers 403 when the check fails. Otherwise it writes the entry for the events you care about:
 
 ```ts twoslash title="routes/polar-webhook.ts"
 // @filename: audit.ts
@@ -67,26 +85,27 @@ export const audit = auditeur({
   events: [OrderPaid],
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
+// @filename: polar-event.ts
+import { webhooks } from '@polar-sh/sdk/2026-10';
+
+export declare function verifiedEvent(
+  body: string,
+  headers: Record<string, string>,
+): Promise<webhooks.WebhookPayload | null>;
 // @filename: route.ts
 // ---cut---
-import { webhooks } from '@polar-sh/sdk/2026-10';
 import { fromPolarEvent } from 'auditeur/integrations/polar';
 import { OrderPaid } from './audit';
+import { verifiedEvent } from './polar-event';
 
 // Your own lookup: which workspace this Polar customer is.
 declare function tenantOfCustomer(customerId: string): Promise<string>;
 
 export async function POST(request: Request): Promise<Response> {
   const headers = Object.fromEntries(request.headers);
-  let event: webhooks.WebhookPayload;
+  const event = await verifiedEvent(await request.text(), headers);
 
-  try {
-    event = await webhooks.validateEvent(
-      await request.text(),
-      headers,
-      process.env.POLAR_WEBHOOK_SECRET!,
-    );
-  } catch {
+  if (!event) {
     return new Response('Bad signature', { status: 403 });
   }
 
@@ -100,7 +119,7 @@ export async function POST(request: Request): Promise<Response> {
 }
 ```
 
-Pass the `webhook-id` header as `id`. It is Polar's id for the event, and it stays the same on every retry. The next
+Pass the `webhook-id` header as `id`. It is Polar's ID for the event, and it stays the same on every retry. The next
 two parts explain why that matters.
 
 Answer with a 2xx status only after `log()` returns. If the write fails, the route throws, Polar sees an error, and it
@@ -136,7 +155,7 @@ For an `order.paid` event, it looks like this:
 | `actor`          | `{ type: 'system', name: 'polar' }`. A webhook says what happened, not which person clicked in Polar's dashboard. |
 | `target`         | `{ id: event.data.id }`: the order, subscription or other object.                                                 |
 | `occurredAt`     | Polar's `timestamp`, as an RFC 3339 UTC time with milliseconds.                                                   |
-| `idempotencyKey` | `polar:` and the event id (see below).                                                                            |
+| `idempotencyKey` | `polar:` and the event ID (see below).                                                                            |
 | `metadata`       | `{ eventType }`: Polar's `type`, such as `order.paid`.                                                            |
 
 The helper reads only `type`, `timestamp`, `event_id` and `data.id`. It needs nothing from `@polar-sh/sdk` at run
@@ -155,7 +174,7 @@ The key must be the same on every delivery of one event. The helper picks it in 
 2. `polar:` and the body's `event_id`. Polar sends it from API version 2027-01. The 2026-10 payloads have no
    `event_id`.
 3. Otherwise, `polar:`, the type, `data.id` and `timestamp`, joined with `:`. Polar stores each event and sends the
-   same body on every retry, so these stay the same. But Polar documents only the header as the event's id, so pass
+   same body on every retry, so these stay the same. But Polar documents only the header as the event's ID, so pass
    the header when your route can read it.
 
 :::warning[Pick one way and keep it]
@@ -276,7 +295,7 @@ Usually noise: `checkout.*`, `subscription.cycled`, `subscription.migrated`, `or
 
 ## Limits
 
-- **The object needs an id.** An event whose `data` has no `id` cannot have a target: the helper throws
+- **The object needs an ID.** An event whose `data` has no `id` cannot have a target: the helper throws
   `AuditValidationError`. So does an event with no `type`, or a `timestamp` it cannot read as a time.
 - **Sandbox events are not marked.** Polar's events have no live/test flag. Its sandbox is a separate environment
   with its own webhook secret. Log sandbox events to another tenant, or not at all.

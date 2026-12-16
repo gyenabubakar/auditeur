@@ -110,7 +110,11 @@ it checks:
 6. With `anchors: true`, each checkpoint against each anchor's copy.
 7. That no entry has waited unsealed for more than an hour (change it with `maxUnsealedMs`).
 8. That each missing entry was deleted by a [purge](/docs/privacy/retention/) with a signed record.
-9. That the newest entries did not stay unsigned too long (only when it has public keys).
+9. That the newest entries did not stay unsigned too long (only when it has public keys and knows the sealer's
+   [`checkpoints` policy](/docs/integrity/signing/#when-checkpoints-are-made)).
+
+The check can run while the sealer and a purge keep working: a purge that commits during the check, and a checkpoint
+signed during it, are not reported as problems.
 
 Pass `from` and `to` to check part of the chain, for example only what was added since last night's run.
 
@@ -118,12 +122,14 @@ Pass `from` and `to` to check part of the chain, for example only what was added
 
 `ok: true` means "no problem found", and that depends on what could be checked. `notes` says what could not be:
 
-| Note                                                                       | Why                                    |
-| -------------------------------------------------------------------------- | -------------------------------------- |
-| `No public keys were given, so checkpoint signatures were not checked.`    | The instance has no `signing` option.  |
-| `No public keys were given, so purge records were taken without checking.` | The same, for purge records.           |
-| `anchors: true, but no anchor is configured.`                              | This instance has no `anchors` option. |
-| `Anchor webhook cannot be read back, so it was not checked.`               | A webhook anchor with no `read` URL.   |
+| Note                                                                            | Why                                                |
+| ------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `No public keys were given, so checkpoint signatures were not checked.`         | The instance has no `signing` option.              |
+| `No public keys were given, so purge records were taken without checking.`      | The same, for purge records.                       |
+| `anchors: true, but no anchor is configured.`                                   | This instance has no `anchors` option.             |
+| `Anchor webhook cannot be read back, so it was not checked.`                    | A webhook anchor with no `read` URL.               |
+| `Anchor s3 could not be read (…), so it was not checked.`                       | The anchor is down: the reason is in the brackets. |
+| `The checkpoint policy was not given, so overdue checkpoints were not checked.` | No `checkpoints` option, and no `signing.current`. |
 
 A report with `ok: true` and a note is a weaker report. Fix the config until `notes` is empty.
 
@@ -133,6 +139,8 @@ A report with `ok: true` and a note is a weaker report. Fix the config until `no
 npx auditeur verify --tenant tenant_acme --keys audit-keys.json
 ```
 
+For a clean chain, it prints:
+
 ```text
 Checked 3 seals and 1 checkpoint of tenant_acme, sequences 1 to 3.
 Chain: ok
@@ -140,7 +148,9 @@ Chain: ok
 
 `--keys` is a JWKS file, such as the one `publicKeys()` returns. Without it, signatures are not checked, and the
 output has a `Note:` line saying so. `--from` and `--to` limit the range, `--json` prints the whole report, and
-`--url` (or `DATABASE_URL`) picks the database. The command exits with 1 when the chain is not ok, so it can fail
+`--url` (or `DATABASE_URL`) picks the database. `--checkpoint-every` and `--checkpoint-max-age` (in milliseconds) tell
+it the sealer's policy, so it can report a late checkpoint: pass the values the sealer runs with. Without them, the
+command does not check for late checkpoints, and a note says so. The command exits with 1 when the chain is not ok, so it can fail
 a CI job or a cron alert. `--anchor` compares the checkpoints with an anchor's copies, as `anchors: true` does:
 give it once per anchor, as a URL such as `s3://acme-audit-anchors/`. The forms it takes, and where it reads the
 credentials, are in [the table below](#what-a-bundle-proves-and-what-it-does-not).
@@ -198,7 +208,7 @@ Every kind, grouped by what it usually means:
 2. **Keep the evidence.** Save the full report (`--json`). Export a bundle of the range now, and take a database
    snapshot. Do not try to repair anything: the tables refuse changes anyway, and a "repaired" log would hide what
    happened.
-3. **Find what changed.** The problem names the sequence and the entry id. Compare that entry with the same entry
+3. **Find what changed.** The problem names the sequence and the entry ID. Compare that entry with the same entry
    in a backup, in a bundle you exported earlier, or in the anchor's copy of the checkpoint. Your database's own
    logs (for example pgAudit) can show who ran the query.
 4. **If the signing key may have leaked,** [rotate it](/docs/integrity/signing/#rotate-a-key).
@@ -260,7 +270,7 @@ await pipeline(
 - **One entry.** `exportBundle({ tenantId, eventId })` exports the smallest range that proves one entry: from that
   entry to the next checkpoint. Use it when a customer disputes a single event.
 
-An export is a read of the log, and it is treated like one: your [`authorize` function](/docs/reading/querying/#who-may-read-what) is asked, with operation
+An export is a read of the log, and it is treated like one: your `authorize` function (see [who may read what](/docs/reading/querying/#who-may-read-what)) is asked, with operation
 `export`; a reader in another tenant's context is refused; and the export is [itself logged](/docs/reading/querying/#every-read-is-logged) as an
 `audit_log.exported` entry with format `bundle`.
 
@@ -300,7 +310,7 @@ this (the real body has more, such as `id`, `outcome` and `target`):
 
 Only `pii()` and `sensitive()` values ([personal data markers](/docs/getting-started/how-it-works/#personal-data-markers))
 stay encrypted, such as Lin's name and email above. Everything else is
-readable: who did what, to which id, and when. Keep that in mind before you send a bundle to someone. The auditor
+readable: who did what, to which ID, and when. Keep that in mind before you send a bundle to someone. The auditor
 checks hashes of the stored bytes, so they never need your keys to decrypt anything.
 
 ### The auditor checks it
@@ -311,6 +321,8 @@ JWKS (ideally a copy they saved long ago), not from the same email as the bundle
 ```bash
 npx auditeur verify --bundle acme.ndjson --keys audit-keys.json
 ```
+
+For a good bundle, it prints:
 
 ```text
 Checked 3 entries and 1 checkpoint of tenant_acme, sequences 1 to 3.
@@ -372,6 +384,8 @@ import { verifyBundle } from 'auditeur/verify';
 const publicKeys = JSON.parse(await readFile('audit-keys.json', 'utf8'));
 const report = await verifyBundle(createReadStream('acme.ndjson', 'utf8'), { publicKeys });
 ```
+
+If the bundle is the forged one from above, the report looks like this:
 
 ```json title="report"
 {

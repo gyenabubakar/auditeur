@@ -136,6 +136,11 @@ function program(io: CliIo, exit: Exit): Command {
       'sign once this many entries are unsigned (default 1000, or after 5 minutes)',
       wholeNumber,
     )
+    .option(
+      '--checkpoint-max-age <ms>',
+      'sign once the oldest unsigned entry is this old (default 300000, or after 1000 entries)',
+      wholeNumber,
+    )
     .action(runOn(io, exit, 'seal'));
 
   databaseCommand(cli, {
@@ -156,6 +161,16 @@ function program(io: CliIo, exit: Exit): Command {
       '--anchor <url>',
       'compare the checkpoints with this anchor: s3://bucket/prefix/, r2://bucket/prefix/, file:path or https://… (repeatable)',
       (value: string, previous: string[] = []) => [...previous, value],
+    )
+    .option(
+      '--checkpoint-every <n>',
+      "the sealer's --checkpoint-every: with it or --checkpoint-max-age, late checkpoints are reported",
+      wholeNumber,
+    )
+    .option(
+      '--checkpoint-max-age <ms>',
+      "the sealer's --checkpoint-max-age: with it or --checkpoint-every, late checkpoints are reported",
+      wholeNumber,
     )
     .option('--json', 'print the whole report as JSON')
     .action(async (options: CommandOptions) => {

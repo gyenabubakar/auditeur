@@ -30,12 +30,30 @@ export async function checkAnchors(
   const found = new Map<string, Set<number>>();
 
   for (const anchor of anchors) {
-    if (anchor.list !== undefined) found.set(anchor.name, await checkListed(scope, anchor));
-    else if (anchor.fetch !== undefined) found.set(anchor.name, await checkFetched(scope, anchor));
-    else scope.notes.push(`Anchor ${anchor.name} cannot be read back, so it was not checked.`);
+    try {
+      const copies = await checkOne(scope, anchor);
+
+      if (copies !== null) found.set(anchor.name, copies);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+
+      scope.notes.push(
+        `Anchor ${anchor.name} could not be read (${reason}), so it was not checked.`,
+      );
+    }
   }
 
   return found;
+}
+
+async function checkOne(scope: AnchorScope, anchor: Anchor): Promise<Set<number> | null> {
+  if (anchor.list !== undefined) return checkListed(scope, anchor);
+
+  if (anchor.fetch !== undefined) return checkFetched(scope, anchor);
+
+  scope.notes.push(`Anchor ${anchor.name} cannot be read back, so it was not checked.`);
+
+  return null;
 }
 
 /**

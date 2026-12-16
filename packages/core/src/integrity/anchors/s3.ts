@@ -1,4 +1,5 @@
 import { toBase64, utf8 } from '~/encoding.ts';
+import { ANCHOR_TIMEOUT_MS } from '~/integrity/anchor.ts';
 import { parseCheckpoint } from '~/integrity/checkpoint.ts';
 import type { Checkpoint } from '~/adapter.ts';
 import type { Anchor } from '~/integrity/anchor.ts';
@@ -64,7 +65,12 @@ export function s3Anchor(options: S3AnchorOptions): Anchor {
   async function request(signed: SignedRequest): Promise<Response> {
     const headers = await signS3Request(signed, options);
 
-    return send(signed.url, { method: signed.method, headers, body: signed.body ?? null });
+    return send(signed.url, {
+      method: signed.method,
+      headers,
+      body: signed.body ?? null,
+      signal: AbortSignal.timeout(ANCHOR_TIMEOUT_MS),
+    });
   }
 
   function get(target: URL): Promise<Response> {

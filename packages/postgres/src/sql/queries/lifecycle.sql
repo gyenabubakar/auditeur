@@ -99,6 +99,20 @@ from (select sequence, sequence - row_number() over (order by sequence) as run f
 group by run
 order by min(sequence)
 
+-- name: purge_pending
+-- Whether an entry in the ranges is still stored: another purge may have deleted them all
+-- since this one was planned. $1: tenant, $2: the ranges as JSON, [[first, last], ...].
+select exists (
+  select 1
+  from {{seals}} s
+  join {{events}} e on e.tenant_id = s.tenant_id and e.id = s.event_id
+  where s.tenant_id = $1
+    and exists (
+      select 1 from jsonb_array_elements($2::jsonb) r
+      where s.sequence between (r->>0)::bigint and (r->>1)::bigint
+    )
+)::text as pending
+
 -- name: insert_purge
 -- $1: the record as JSON, its signature in base64.
 insert into {{purges}} (tenant_id, purge_id, tier, before, ranges, count, created_at, key_id, signature)

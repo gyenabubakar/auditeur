@@ -18,9 +18,15 @@ export interface SealDeps {
 export const DEFAULT_SEAL_LIMIT = 1000;
 const DEFAULT_SEAL_INTERVAL_MS = 1000;
 
+/** One run of `seal()`. `anchor: false` leaves sending to anchors to the caller. */
+export interface SealPass extends SealRunOptions {
+  anchor?: boolean;
+}
+
 /** Seals each tenant's pending entries, then signs checkpoints and certificates, and anchors. */
-export async function seal(deps: SealDeps, runOptions: SealRunOptions = {}): Promise<SealRun> {
+export async function seal(deps: SealDeps, runOptions: SealPass = {}): Promise<SealRun> {
   const { db } = deps;
+  const anchor = runOptions.anchor ?? true;
   const limit = runOptions.limit ?? DEFAULT_SEAL_LIMIT;
   const tenants =
     runOptions.tenantId === undefined ? await db.pendingTenants({ limit }) : [runOptions.tenantId];
@@ -87,8 +93,8 @@ export async function seal(deps: SealDeps, runOptions: SealRunOptions = {}): Pro
     }
   }
 
-  if (deps.anchors.length > 0) {
-    const anchored = await publishToAnchors(db, deps.anchors, limit);
+  if (anchor && deps.anchors.length > 0) {
+    const anchored = await publishToAnchors(db, deps.anchors, { limit });
 
     run.anchored = anchored.published;
     run.anchorErrors = anchored.errors;
@@ -104,19 +110,48 @@ export async function seal(deps: SealDeps, runOptions: SealRunOptions = {}): Pro
   return run;
 }
 
-export function startSealer(
-  sealOnce: (options: SealRunOptions) => Promise<SealRun>,
-  options: SealerOptions,
-): Sealer {
-  return startLoop(
-    async () => {
-      const run = await sealOnce(options.limit === undefined ? {} : { limit: options.limit });
+export interface SealerDeps {
+  db: DatabaseAdapter<unknown>;
+  anchors: readonly Anchor[];
+  sealOnce(options: SealPass): Promise<SealRun>;
+}
 
-      return { more: run.more, errors: run.anchorErrors };
+/**
+ * Sealing and anchoring run in two loops, so a slow anchor never delays a seal or a checkpoint.
+ * `stop()` also ends a send to an anchor that is in progress.
+ */
+export function startSealer(deps: SealerDeps, options: SealerOptions): Sealer {
+  const loopOptions = {
+    intervalMs: options.intervalMs ?? DEFAULT_SEAL_INTERVAL_MS,
+    onError: options.onError ?? ((error: unknown) => console.error('auditeur sealer:', error)),
+  };
+
+  const limit = options.limit ?? DEFAULT_SEAL_LIMIT;
+  const aborter = new AbortController();
+  const sealing = startLoop(async () => {
+    const run = await deps.sealOnce({ limit, anchor: false });
+
+    return { more: run.more, errors: [] };
+  }, loopOptions);
+  const loops = [sealing];
+
+  if (deps.anchors.length > 0) {
+    loops.push(
+      startLoop(async () => {
+        const run = await publishToAnchors(deps.db, deps.anchors, {
+          limit,
+          signal: aborter.signal,
+        });
+
+        return { more: run.more, errors: run.errors };
+      }, loopOptions),
+    );
+  }
+
+  return {
+    async stop() {
+      aborter.abort();
+      await Promise.all(loops.map((loop) => loop.stop()));
     },
-    {
-      intervalMs: options.intervalMs ?? DEFAULT_SEAL_INTERVAL_MS,
-      onError: options.onError ?? ((error) => console.error('auditeur sealer:', error)),
-    },
-  );
+  };
 }

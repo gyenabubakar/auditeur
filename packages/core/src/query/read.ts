@@ -179,14 +179,17 @@ export async function resolveEmails(
 export async function loggedFilter(deps: ReadDeps, read: PreparedRead): Promise<string> {
   const logged: FilterAst = { ...read.filter };
 
-  for (const key of EMAIL_KEYS) {
-    const values = read.filter[key];
+  // Any key can hold an email: `target:jane@example.com` is a fine thing to search for.
+  for (const [key, values] of Object.entries(read.filter)) {
+    if (key === 'created' || key === 'sealed') continue;
 
-    if (values === undefined || !values.some((value) => value.includes('@'))) continue;
+    const texts = values as string[];
 
-    const hmacs = await emailHmacs(await deps.keyStore(), read.tenantId, values);
+    if (!texts.some((value) => value.includes('@'))) continue;
 
-    logged[key] = values.map((value, index) =>
+    const hmacs = await emailHmacs(await deps.keyStore(), read.tenantId, texts);
+
+    (logged as Record<string, string[]>)[key] = texts.map((value, index) =>
       value.includes('@') ? `email:${hmacs[index]!.slice(0, 16)}` : value,
     );
   }
@@ -321,7 +324,13 @@ function decodeCursor(cursor: string | null, order: 'newest' | 'sequence'): Quer
       return { sequence: position.s as number };
     }
 
-    if (order === 'newest' && typeof position.t === 'string' && typeof position.i === 'string') {
+    if (
+      order === 'newest' &&
+      typeof position.t === 'string' &&
+      Number.isFinite(Date.parse(position.t)) &&
+      typeof position.i === 'string' &&
+      position.i !== ''
+    ) {
       return { time: position.t, id: position.i };
     }
   } catch {

@@ -1,6 +1,11 @@
-import type { ChainHead, Checkpoint, CheckpointRange, DatabaseAdapter } from '~/adapter.ts';
+import type {
+  ChainHead,
+  Checkpoint,
+  CheckpointRange,
+  DatabaseAdapter,
+  PurgeRecord,
+} from '~/adapter.ts';
 import { checkAnchors } from './anchor-check.ts';
-import { DEFAULT_CHECKPOINTS } from './checkpointer.ts';
 import {
   ChainWalker,
   checkPurgeRecords,
@@ -47,7 +52,11 @@ export interface VerifyReport {
 export interface VerifyContext {
   keys: ReadonlyMap<string, VerifyingKey>;
   anchors: readonly Anchor[];
-  policy: CheckpointPolicy;
+  /**
+   * The sealer's checkpoint policy. `null` when the verifier does not know it: how late a
+   * checkpoint is cannot be judged then, so `checkpoint_overdue` is not checked.
+   */
+  policy: CheckpointPolicy | null;
 }
 
 /** One verify run: what it checks against, and what it found so far. */
@@ -65,7 +74,7 @@ interface Run {
 
 const PAGE = 1000;
 const DEFAULT_MAX_UNSEALED_MS = 60 * 60_000;
-const NO_CONTEXT: VerifyContext = { keys: new Map(), anchors: [], policy: DEFAULT_CHECKPOINTS };
+const NO_CONTEXT: VerifyContext = { keys: new Map(), anchors: [], policy: null };
 
 /** Checks one tenant's chain in the database, page by page, never loading it whole. */
 export async function verifyChain(
@@ -73,18 +82,20 @@ export async function verifyChain(
   options: VerifyOptions,
   context: VerifyContext = NO_CONTEXT,
 ): Promise<VerifyReport> {
-  const head = await db.head(options.tenantId);
   const from = options.from ?? 1;
+  const checkpoints = await allCheckpoints(db, options.tenantId, {
+    fromSequence: from,
+    toSequence: null,
+  });
+  // The head is read after the checkpoints: one signed in between is then never past the head.
+  const head = await db.head(options.tenantId);
   const run: Run = {
     db,
     tenantId: options.tenantId,
     from,
     to: Math.min(options.to ?? head?.sequence ?? 0, head?.sequence ?? 0),
     head,
-    checkpoints: await allCheckpoints(db, options.tenantId, {
-      fromSequence: from,
-      toSequence: null,
-    }),
+    checkpoints,
     context,
     problems: new Problems(),
     notes: [],
@@ -92,7 +103,15 @@ export async function verifyChain(
 
   await checkCheckpoints(run);
 
-  const walker = await walkChain(run, await validPurges(run));
+  const seen = new Set<string>();
+  const purges = await readPurges(run, seen);
+  const walker = await walkChain(run, new PurgedSequences(purges));
+
+  // A purge that committed during the walk is not in `purges`: read the records again.
+  if (walker.unexplained.length > 0) {
+    purges.push(...(await readPurges(run, seen)));
+    walker.settle(new PurgedSequences(purges));
+  }
 
   if (head !== null && run.to === head.sequence && walker.next > run.to) {
     if (walker.lastHash !== head.hash) {
@@ -100,7 +119,15 @@ export async function verifyChain(
     }
   }
 
-  if (context.keys.size > 0) await checkOverdue(run);
+  if (context.keys.size > 0) {
+    if (context.policy === null) {
+      run.notes.push(
+        "The checkpoint policy was not given, so overdue checkpoints were not checked. Pass the sealer's `checkpoints` option.",
+      );
+    } else {
+      await checkOverdue(run, context.policy);
+    }
+  }
 
   if (options.anchors === true) await compareWithAnchors(run);
 
@@ -135,17 +162,22 @@ async function checkCheckpoints(run: Run): Promise<void> {
   }
 }
 
-/** The tenant's purge records that verify. A record copied from another tenant excuses nothing. */
-async function validPurges(run: Run): Promise<PurgedSequences> {
+/**
+ * The tenant's purge records that verify, leaving out the ones in `seen`, which are then added
+ * to it. A record copied from another tenant excuses nothing.
+ */
+async function readPurges(run: Run, seen: Set<string>): Promise<PurgeRecord[]> {
   const records = (await run.db.purgeRecords(run.tenantId)).filter(
-    (record) => record.tenantId === run.tenantId,
+    (record) => record.tenantId === run.tenantId && !seen.has(record.purgeId),
   );
 
-  if (records.length > 0 && run.context.keys.size === 0) {
+  if (records.length > 0 && run.context.keys.size === 0 && seen.size === 0) {
     run.notes.push('No public keys were given, so purge records were taken without checking.');
   }
 
-  return new PurgedSequences(await checkPurgeRecords(records, run.context.keys, run.problems));
+  for (const record of records) seen.add(record.purgeId);
+
+  return checkPurgeRecords(records, run.context.keys, run.problems);
 }
 
 async function walkChain(run: Run, purged: PurgedSequences): Promise<ChainWalker> {
@@ -157,6 +189,7 @@ async function walkChain(run: Run, purged: PurgedSequences): Promise<ChainWalker
     startHash: before?.sequence === from - 1 ? before.hash : undefined,
     checkpoints: new Map(run.checkpoints.map((checkpoint) => [checkpoint.sequence, checkpoint])),
     purged,
+    deferMissing: true,
     problems: run.problems,
   });
   let reading = from <= to ? db.chain(tenantId, { fromSequence: from, limit: PAGE }) : null;
@@ -203,7 +236,7 @@ export async function allCheckpoints(
 }
 
 /** The tail past the last checkpoint should be signed within twice the policy's limits. */
-async function checkOverdue(run: Run): Promise<void> {
+async function checkOverdue(run: Run, policy: CheckpointPolicy): Promise<void> {
   const { db, tenantId } = run;
   const covered =
     run.checkpoints.at(-1)?.sequence ?? (await db.latestCheckpoint(tenantId))?.sequence ?? 0;
@@ -212,7 +245,6 @@ async function checkOverdue(run: Run): Promise<void> {
 
   if (first === undefined) return;
 
-  const { policy } = run.context;
   const tooMany = run.head !== null && run.head.sequence - covered >= 2 * policy.every;
   const tooOld = Date.parse(await db.now()) - Date.parse(first.sealedAt) > 2 * policy.maxAgeMs;
 

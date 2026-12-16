@@ -126,6 +126,8 @@ Content-Type: application/json
 X-Auditeur-Signature: t=1796894118,v1=8c1f0e2b9d4a7c36e5b1f08a2d9c47e31b6a5f0c8d2e9b7a4c1f3e6d8b0a2c5e
 ```
 
+The body of the request is this JSON:
+
 ```json title="body"
 {
   "tenantId": "tenant_acme",
@@ -226,8 +228,8 @@ HTTP `2xx` answer). So:
 </Figure>
 
 So delivery is **at least once**: a receiver will sometimes get an entry twice. Exactly once is not possible across
-two systems without the receiver's help. The receiver's help is small: store entries by `entry.id`, and skip an id
-it already has. [Checking a webhook](#checking-a-webhook) shows this.
+two systems without the receiver's help. The receiver's help is small: store entries by `entry.id`, and skip an ID
+it already has. See [Checking a webhook](#checking-a-webhook) for an example.
 
 ## Options
 
@@ -267,7 +269,7 @@ await audit.streams.create({
 | `filter`      | every entry      | Which entries go, in the [filter language](/docs/reading/querying/), such as `action:member.* outcome:denied`.          |
 | `pii`         | `'mask'`         | `'mask'` sends personal data masked. `'decrypt'` sends it in clear. Values marked `sensitive()` stay masked either way. |
 | `from`        | `'now'`          | `'now'` sends entries sealed from now on. `'start'` sends the whole log, from sequence 1.                               |
-| `streamId`    | `stream_…`       | Your own id for the stream.                                                                                             |
+| `streamId`    | `stream_…`       | Your own ID for the stream.                                                                                             |
 | `tenantId`    | from the context | The tenant. Inside a context of another tenant, it is refused.                                                          |
 
 :::warning[A copy in clear cannot be erased]
@@ -428,6 +430,23 @@ import { Pool } from 'pg';
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
+async function store(entry: DeliveryBatch['entries'][number]): Promise<void> {
+  // At least once: the same entry can come twice. The primary key drops the copy.
+  await pool.query(
+    'insert into audit_inbox (id, sequence, entry) values ($1, $2, $3) on conflict (id) do nothing',
+    [entry.id, entry.seal?.sequence, JSON.stringify(entry)],
+  );
+}
+```
+
+The handler checks the signature, then stores each entry:
+
+```ts twoslash title="receiver.ts"
+import type { DeliveryBatch } from 'auditeur/destinations';
+declare function store(entry: DeliveryBatch['entries'][number]): Promise<void>;
+// ---cut---
+import { verifyWebhookSignature } from 'auditeur/destinations';
+
 export async function POST(request: Request): Promise<Response> {
   const body = await request.text();
   const ok = await verifyWebhookSignature({
@@ -441,11 +460,7 @@ export async function POST(request: Request): Promise<Response> {
   const batch = JSON.parse(body) as DeliveryBatch;
 
   for (const entry of batch.entries) {
-    // At least once: the same entry can come twice. The primary key drops the copy.
-    await pool.query(
-      'insert into audit_inbox (id, sequence, entry) values ($1, $2, $3) on conflict (id) do nothing',
-      [entry.id, entry.seal?.sequence, JSON.stringify(entry)],
-    );
+    await store(entry);
   }
 
   return new Response(null, { status: 204 });
@@ -506,14 +521,8 @@ The check reads only the URL. It does not look up DNS, which Auditeur's core can
 name that resolves to a private address passes it. On Node, close that gap with `checkUrl`, which runs after the
 built-in check, on save and before each send:
 
-```ts twoslash title="audit.ts"
-import { pgAdapter } from '@auditeur/postgres/pg';
-import { auditeur } from 'auditeur';
-import { lookup } from 'node:dns/promises';
-import { BlockList, isIP } from 'node:net';
-import { Pool } from 'pg';
-
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+```ts twoslash title="private-ranges.ts"
+import { BlockList } from 'node:net';
 
 const privateRanges = new BlockList();
 
@@ -529,7 +538,14 @@ for (const [network, prefix] of [
 ] as const) {
   privateRanges.addSubnet(network, prefix, 'ipv4');
 }
+```
 
+The same for IPv6:
+
+```ts twoslash title="private-ranges.ts"
+import type { BlockList } from 'node:net';
+declare const privateRanges: BlockList;
+// ---cut---
 for (const [network, prefix] of [
   ['::', 96],
   ['64:ff9b::', 96],
@@ -540,6 +556,21 @@ for (const [network, prefix] of [
 ] as const) {
   privateRanges.addSubnet(network, prefix, 'ipv6');
 }
+```
+
+Then `checkUrl` looks up the name and refuses it when any address is in those ranges:
+
+```ts twoslash title="audit.ts"
+import type { BlockList } from 'node:net';
+declare const privateRanges: BlockList;
+// ---cut---
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+import { Pool } from 'pg';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 export const audit = auditeur({
   database: pgAdapter(pool),
@@ -576,12 +607,7 @@ makes the destination (with its `spec`, so a stream can store it), and an entry 
 option that builds it again from the stored `config`.
 
 ```ts twoslash title="kafka-destination.ts"
-import { pgAdapter } from '@auditeur/postgres/pg';
-import { auditeur } from 'auditeur';
 import type { StorableDestination } from 'auditeur/destinations';
-import { Pool } from 'pg';
-
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 // Your Kafka client's producer.
 declare const producer: {
@@ -600,6 +626,19 @@ function kafka(config: { topic: string }): StorableDestination {
     },
   };
 }
+```
+
+The instance builds it again from the stored `config`, and a stream can use it:
+
+```ts twoslash title="audit.ts"
+import type { StorableDestination } from 'auditeur/destinations';
+declare function kafka(config: { topic: string }): StorableDestination;
+// ---cut---
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { Pool } from 'pg';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 export const audit = auditeur({
   database: pgAdapter(pool),

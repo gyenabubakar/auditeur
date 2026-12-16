@@ -193,6 +193,10 @@ await MemberRoleUpdated.deny({
 `deny()`, and Auditeur's own work such as sealing, run on a connection of their own. So a denial is kept even when your
 transaction rolls back after it, which is the point: the refused attempt is what you want on record.
 
+Writes with `tx` need no second connection, so a pool of one works, as on Cloudflare Workers with Hyperdrive. A denial
+inside a transaction does need one: with a pool of one, call `deny()` after the transaction ends. See
+[connections and locks](/docs/postgres/write-path/#connections-and-locks).
+
 ## What this driver cannot do
 
 - **No prepared statements for raw SQL.** Drizzle's driver cannot run Auditeur's queries as named prepared statements,

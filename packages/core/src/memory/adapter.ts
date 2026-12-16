@@ -82,6 +82,7 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
   const receipts = new Map<string, boolean>();
   /** `tenant \0 email HMAC \0 subject`, as the Postgres subjects table holds them. */
   const directory = new Set<string>();
+  const erasedAt = new Map<string, string>();
   const refs = new Map<string, readonly SubjectRef[]>();
   let keyStore: MemoryKeyStore | undefined;
   /** Committed outbox entries, oldest first. */
@@ -326,6 +327,7 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
     committed,
     refs,
     directory,
+    erasedAt,
     byIdempotencyKey,
     keyStores: () => (keyStore === undefined ? [] : [keyStore]),
     record: (recorded) => lifecycleRecord(recorded),
@@ -369,6 +371,12 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
     refs.set(id, entry.subjects);
 
     for (const listed of entry.directory) {
+      // A person erased after this entry was written has no key for it: their email must not
+      // find them again.
+      const erased = erasedAt.get(entryKey(entry.tenantId, listed.subjectId));
+
+      if (erased !== undefined && erased >= item.recordedAt) continue;
+
       directory.add(`${entry.tenantId}\u0000${listed.emailHmac}\u0000${listed.subjectId}`);
     }
 

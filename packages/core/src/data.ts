@@ -11,13 +11,21 @@ export function wellFormed(value: string, where: string): string {
   return value;
 }
 
+/** The longest id kept in a search column, such as a tenant, user or request ID. */
+const MAX_IDENTIFIER = 512;
+
 /**
  * An id kept in a search column, such as a tenant or user id. Databases cannot store the NUL
- * character in text (Postgres refuses it), so it is rejected here, before anything is written.
+ * character in text (Postgres refuses it), and an index row has a size limit, so a NUL or a
+ * value over `MAX_IDENTIFIER` characters is rejected here, before anything is written.
  */
 export function identifier(value: string, where: string): string {
   if (value.includes('\u0000')) {
     throw new AuditValidationError(`${where} must not contain the NUL character (\\u0000)`);
+  }
+
+  if (value.length > MAX_IDENTIFIER) {
+    throw new AuditValidationError(`${where} must be at most ${MAX_IDENTIFIER} characters`);
   }
 
   return wellFormed(value, where);

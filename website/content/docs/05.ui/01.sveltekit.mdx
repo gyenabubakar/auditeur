@@ -105,7 +105,20 @@ type Role = 'admin' | 'editor' | 'viewer';
 declare function roleOf(userId: string, tenantId: string): Promise<Role | null>;
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+```
 
+Then add `authorize` to the instance, and a function that turns a role into a permission:
+
+```ts twoslash title="src/lib/server/audit.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import type { ReadPermission } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+type Role = 'admin' | 'editor' | 'viewer';
+declare function roleOf(userId: string, tenantId: string): Promise<Role | null>;
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+// ---cut---
 export const audit = auditeur({
   database: pgAdapter(pool),
   events: [MemberRoleUpdated],
@@ -135,7 +148,7 @@ up again instead of trusting the context, so a role taken away a second ago alre
 
 Switch the reader and watch the same log change:
 
-<Figure plain caption="The same log read by Ada, an admin, by Jon, an editor, and by Sam, a member. For Jon the names arrive in the browser as { $redacted: 'pii' } and the blocks draw them as hidden; the ids and the new role stay readable. Sam's read is refused.">
+<Figure plain caption="The same log read by Ada, an admin, by Jon, an editor, and by Sam, a member. For Jon the names arrive in the browser as { $redacted: 'pii' } and the blocks draw them as hidden; the IDs and the new role stay readable. Sam's read is refused.">
   <LiveAuditLog readers client:only="svelte" />
 </Figure>
 
@@ -149,8 +162,8 @@ then reads every name and email in their tenant. Always pass `authorize` before 
 :::
 
 `authorize` also refuses reads with no user in the context, such as a job that reads outside a context. If one of
-your jobs must read, give it a context of its own and allow it there. [Querying](/docs/reading/querying/) explains
-every field of `ReadPermission`, `sensitive` and `crossTenant` included.
+your jobs must read, give it a context of its own and allow it there. Every field of `ReadPermission`,
+`sensitive` and `crossTenant` included, is explained in [Querying](/docs/reading/querying/).
 
 ## The reader on the server
 
@@ -536,7 +549,11 @@ Now put the blocks on the page and give them the source:
     },
   };
 </script>
+```
 
+Then, in the same file, put the blocks inside the root, and show a message to readers who may not read:
+
+```svelte
 <h1 class="text-2xl font-semibold">Audit log</h1>
 
 {#if !data.canRead}
@@ -582,7 +599,7 @@ in [Querying](/docs/reading/querying/).
 
 In the detail sheet, **Seal** says "Sealed as #4821 at" and a time once the sealer has linked the entry into the tenant's [hash
 chain](/docs/getting-started/how-it-works/#hash-chain), and "Not sealed yet" for the few moments before (see [sealing and the sealer](/docs/getting-started/how-it-works/#sealing-and-the-sealer)).
-The request id is a link: it sets the filter to every entry written by that same request.
+The request ID is a link: it sets the filter to every entry written by that same request.
 
 The table loads the next page as the reader scrolls near the end, and only draws the rows on screen. It scrolls
 with the page, not in a box of its own. Add this to your stylesheet, so the page does not jump sideways when the
@@ -649,6 +666,8 @@ component, and place it inside `AuditLog.Root`:
 </script>
 ```
 
+Then put it in the page, next to the other blocks:
+
 ```svelte
 <AuditLog.Root {source}>
   <SyncFilter />
@@ -683,7 +702,7 @@ people behind API keys and agents, affected users. Use them to link to your own 
 
 When both the name and the email of a person are hidden from the reader, the blocks show the "hidden" badge and do
 not call your `user` snippet. When only one is hidden, `userLabel()` gives the first one the reader may see, else
-the id. The `target` snippet is called even when the target's name is hidden, so check it with `isRedacted()`.
+the ID. The `target` snippet is called even when the target's name is hidden, so check it with `isRedacted()`.
 
 ## Languages
 
@@ -753,7 +772,7 @@ other way. For a right-to-left language of your own, set `direction: 'rtl'` in i
 
 Names, emails, values and targets are wrapped in `<bdi>`, so an English name keeps its order inside an Arabic
 sentence, and an Arabic name inside an English one. Code stays left to right in every language: actions such as
-`member.role_updated`, filters and request ids.
+`member.role_updated`, filters and request IDs.
 
 The blocks use `start` and `end` classes (`ps-2`, `text-start`), never `left` and `right`. When you change your
 copy of the blocks, do the same, or the right-to-left layout breaks.
@@ -885,7 +904,11 @@ To keep your app's own table, skip the blocks and use the state behind them from
 
   onMount(() => log.refresh());
 </script>
+```
 
+Then draw the rows in your own table, with the spacer rows before and after:
+
+```svelte
 <table>
   <tbody {@attach rows.attach}>
     {#if rows.before > 0}<tr style:height="{rows.before}px"></tr>{/if}

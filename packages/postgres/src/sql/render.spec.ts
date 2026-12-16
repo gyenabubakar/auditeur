@@ -30,6 +30,7 @@ const CALLER_VALUES = {
   where: '',
   order: 'e.id',
   fresh: '',
+  erased: '',
   subject: '$1',
 };
 

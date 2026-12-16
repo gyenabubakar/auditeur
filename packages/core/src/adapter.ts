@@ -469,7 +469,11 @@ export interface CleanUpRequest {
 }
 
 export interface PurgeResult {
-  entry: StoredEntry;
+  /**
+   * The `audit_log.purged` entry. `null` when every entry in the record's ranges was already
+   * deleted by another purge: then nothing is stored, not even the record.
+   */
+  entry: StoredEntry | null;
   deleted: number;
   /** Whole partitions dropped instead of deleting their rows one by one. */
   partitionsDropped: number;
@@ -681,8 +685,11 @@ export interface DatabaseAdapter<Tx = unknown> {
   /** Tenants with unsealed entries, the longest waiting first. */
   pendingTenants(options: SealOptions): Promise<string[]>;
   health(): Promise<AdapterHealth>;
-  /** The database clock, RFC 3339 UTC with milliseconds. */
-  now(): Promise<string>;
+  /**
+   * The database clock, RFC 3339 UTC with milliseconds. With `tx`, asks in the app's
+   * transaction, so a write that holds a connection needs no second one.
+   */
+  now(tx?: Tx | null): Promise<string>;
   /** Seals in sequence order from `fromSequence`, each with its entry. */
   chain(tenantId: string, options: ChainOptions): Promise<ChainLink[]>;
   /** The tenant's newest seal, or `null` before the first one. */

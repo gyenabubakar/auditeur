@@ -90,6 +90,11 @@ export interface WalkOptions {
   checkpoints: ReadonlyMap<number, Checkpoint>;
   /** Sequences that signed purge records list: their entries may be gone. */
   purged?: PurgedSequences;
+  /**
+   * Keep the seals whose entry is missing and no record explains in `unexplained`, instead of
+   * reporting them: the caller reads the purge records again, then calls `settle()`.
+   */
+  deferMissing?: boolean;
   problems: Problems;
 }
 
@@ -220,8 +225,22 @@ export class ChainWalker {
   private readonly checkpoints: ReadonlyMap<number, Checkpoint>;
   private readonly purgedSequences: PurgedSequences | undefined;
   private readonly problems: Problems;
+  private readonly deferMissing: boolean;
+  /** Seals with no entry that no purge record explained, when `deferMissing` is set. */
+  readonly unexplained: At[] = [];
+
+  /** Reports the missing entries `purged` does not explain, and counts the ones it does. */
+  settle(purged: PurgedSequences): void {
+    for (const at of this.unexplained) {
+      if (purged.has(at.sequence)) this.purged += 1;
+      else this.problems.add({ kind: 'event_missing', ...at });
+    }
+
+    this.unexplained.length = 0;
+  }
 
   constructor(options: WalkOptions) {
+    this.deferMissing = options.deferMissing ?? false;
     this.tenantId = options.tenantId;
     this.checkpoints = options.checkpoints;
     this.purgedSequences = options.purged;
@@ -295,6 +314,7 @@ export class ChainWalker {
 
     if (entry === null) {
       if (this.purgedSequences?.has(link.sequence) === true) this.purged += 1;
+      else if (this.deferMissing) this.unexplained.push(at);
       else this.problems.add({ kind: 'event_missing', ...at });
 
       return;

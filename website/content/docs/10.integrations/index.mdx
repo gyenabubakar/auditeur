@@ -54,13 +54,15 @@ await OrderPaid.log({ tenantId: 'tenant_acme', ...fromPolarEvent(event) });
 Things the helpers have in common:
 
 - **They copy as little as they can.** A webhook object or a tool's arguments can hold names, emails, addresses and
-  secrets. The helpers keep ids, types and times, and leave the rest out. You add a field on purpose, and mark it
+  secrets. The helpers keep IDs, types and times, and leave the rest out. You add a field on purpose, and mark it
   with `pii()` or `sensitive()` if it is personal data (see
   [Personal data markers](/docs/getting-started/how-it-works/#personal-data-markers)).
 - **They trust their input.** Check the webhook signature before you call `fromStripeEvent()` or `fromPolarEvent()`.
 - **Outside events keep their own time.** Stripe and Polar events use `source: 'external'`, so each entry records when
-  the provider says it happened (`occurredAt`) as well as when Auditeur wrote it (`recordedAt`).
-- **Retries are written once.** The webhook helpers set an [idempotency key](/docs/postgres/write-path/#idempotency) from the provider's event id. A second
+  the provider says it happened (`occurredAt`) as well as when Auditeur wrote it (`recordedAt`). `occurredAt` is a
+  `Date` or an RFC 3339 text in years 0001 to 9999, and it must be a real day: `2026-02-30T10:00:00Z` is refused with
+  `AuditValidationError`, not moved to March.
+- **Retries are written once.** The webhook helpers set an [idempotency key](/docs/postgres/write-path/#idempotency) from the provider's event ID. A second
   delivery of the same event returns the first entry and writes nothing.
 
 ## Pages, in reading order

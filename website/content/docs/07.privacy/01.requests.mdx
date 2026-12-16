@@ -66,15 +66,20 @@ In one transaction, `erase()`:
    and name in every snapshot, the IP address and user agent of his own actions, and every
    [`pii()`](/docs/getting-started/how-it-works/#personal-data-markers) field about him;
 3. removes him from the email directory, so a filter such as `affected_user:sam@acme.dev` finds
-   nothing (the filter `affected_user:usr_sam` still works);
+   nothing (the filter `affected_user:usr_sam` still works). An entry about him that was written
+   before the erasure and reaches the log later (with
+   [split storage](/docs/delivery/split-storage/), from the outbox) does not put him back;
 4. writes a `data.erased` entry.
 
+With split storage, `erase()` first copies the whole outbox to the log database, so the holds check
+and `entriesAffected` include the entries that were still waiting there.
+
 No row of the log is updated and no hash changes. `verify()` still passes after any number of
-erasures. The [Privacy overview](/docs/privacy/) explains why.
+erasures. See the [Privacy overview](/docs/privacy/) to learn why.
 
 ### What is logged
 
-The `data.erased` entry names Sam by id only. A record that kept his email would bring back what
+The `data.erased` entry names Sam by ID only. A record that kept his email would bring back what
 was just erased.
 
 ```json title="data.erased, as query() returns it"
@@ -298,10 +303,14 @@ the log database too: pass `--log-url`, or set `AUDITEUR_LOG_DATABASE_URL`.
 AUDITEUR_KEK=… npx auditeur erase --tenant tenant_acme --subject usr_sam --ref DSR-889 --by ops:jon
 ```
 
+To redact one entry, pass its ID and the reason:
+
 ```bash
 AUDITEUR_KEK=… npx auditeur redact --tenant tenant_acme --entry 01JX9C4M2T7H8B3Q5W6E1R0YKZ \
   --reason "support note held a password" --by ops:jon
 ```
+
+To save everything about a person to a file:
 
 ```bash
 AUDITEUR_KEK=… npx auditeur export-subject --tenant tenant_acme --subject usr_sam --by ops:jon > usr_sam.json
@@ -310,7 +319,7 @@ AUDITEUR_KEK=… npx auditeur export-subject --tenant tenant_acme --subject usr_
 `erase` and `redact` print their receipt as JSON. `export-subject` prints the document.
 
 - `AUDITEUR_KEK` is the app's KEK: each command writes an entry, and parts of it are encrypted.
-  If the app sets `keys.kekId`, set `AUDITEUR_KEK_ID` to the same id.
+  If the app sets `keys.kekId`, set `AUDITEUR_KEK_ID` to the same ID.
 - `--by` names who ran it. It becomes the actor of the entry the command writes:
   `{ "type": "system", "name": "ops:jon" }`.
 - `erase` and `redact` need the database rights of the `auditeur_eraser` role. `export-subject`

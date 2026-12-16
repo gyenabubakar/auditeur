@@ -27,7 +27,7 @@ So the first step is the most important one: put Auditeur in production before y
 
 ### 1. Choose your packs and register their events
 
-A [compliance pack](/docs/compliance/packs/) lists, for each control of a framework, the events that are evidence for
+A compliance pack (see [Packs](/docs/compliance/packs/)) lists, for each control of a framework, the events that are evidence for
 it. Pass the packs your audit uses in `packs`. Most teams start with `soc2` or `iso27001`. First, register the events
 the pack requires. These are the catalog modules the `soc2` pack takes its events from:
 
@@ -136,8 +136,8 @@ if one is missing. See [the default rules](/docs/delivery/alerts/#the-default-ru
 
 ### 5. Run coverage in CI
 
-[Coverage](/docs/compliance/coverage/) reports every event a pack needs that has no entries in the last 90 days. Run
-it in CI against the database your end-to-end tests have just used:
+Coverage reports every event a pack needs that has no entries in the last 90 days (see
+[Coverage](/docs/compliance/coverage/)). Run it in CI against the database your end-to-end tests have just used:
 
 ```bash
 npx auditeur coverage --config ./audit.js --ci
@@ -163,12 +163,14 @@ npx auditeur evidence --config ./audit.js --tenant tenant_acme --pack soc2 --con
   --period 2026-03 --by "sam (security)" --out ./evidence/CC6.3
 ```
 
+The command prints the files it wrote:
+
 ```text
 Wrote 5 files to ./evidence/CC6.3: README.md, 01-every-change-to-what-an-ai-agent-may-do-its-scopes-and-its-t.csv, 02-every-privilege-change-in-the-period.csv, 03-privilege-changes-that-were-refused.csv, bundle.ndjson
 ```
 
 Give them the folder. Its `README.md` lists the control's limits: read them before the auditor does, and have the other
-evidence ready. [Evidence](/docs/compliance/evidence/) shows every file in it.
+evidence ready. Every file in it is explained in [Evidence](/docs/compliance/evidence/).
 
 If the auditor asks whether the log could have been changed, give them the folder's `bundle.ndjson` and your public
 keys. They can check it on their own computer, with no access to your database:
@@ -176,6 +178,8 @@ keys. They can check it on their own computer, with no access to your database:
 ```bash
 npx auditeur verify --bundle ./evidence/CC6.3/bundle.ndjson --keys keys.json
 ```
+
+If the bundle is intact, the output looks like this:
 
 ```text
 Checked 2 entries and 1 checkpoint of tenant_acme, sequences 1 to 2.

@@ -42,14 +42,35 @@ export const audit = auditeur({
 
 - `standalone: true`: a webhook has no transaction of yours to join, so the entry is written on its own. See
   [Same transaction](/docs/getting-started/how-it-works/#same-transaction).
-- `target: 'invoice'`: the Stripe object the event is about. The helper fills in its id.
+- `target: 'invoice'`: the Stripe object the event is about. The helper fills in its ID.
 - `metadata`: the fields the helper returns. Keep this schema, or the entry fails validation.
 
 ## The webhook route
 
 Stripe signs each webhook with your endpoint's secret. Check the signature first, with Stripe's own
 `stripe.webhooks.constructEvent()`. It throws when the signature is wrong. `fromStripeEvent()` trusts what you give
-it, so never call it on a body you did not check.
+it, so never call it on a body you did not check. This function does the check, and returns `null` when it fails:
+
+```ts twoslash title="stripe-event.ts"
+import Stripe from 'stripe';
+
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
+
+export async function verifiedEvent(request: Request): Promise<Stripe.Event | null> {
+  try {
+    // The raw body, byte for byte: the signature is over it.
+    return stripe.webhooks.constructEvent(
+      await request.text(),
+      request.headers.get('stripe-signature') ?? '',
+      process.env.STRIPE_WEBHOOK_SECRET!,
+    );
+  } catch {
+    return null;
+  }
+}
+```
+
+The route answers 400 when the check fails. Otherwise it writes the entry for the events you care about:
 
 ```ts twoslash title="routes/stripe-webhook.ts"
 // @filename: audit.ts
@@ -76,28 +97,24 @@ export const audit = auditeur({
   events: [InvoicePaid],
   keys: { kek: process.env.AUDITEUR_KEK! },
 });
+// @filename: stripe-event.ts
+import Stripe from 'stripe';
+
+export declare function verifiedEvent(request: Request): Promise<Stripe.Event | null>;
 // @filename: route.ts
 // ---cut---
 import { fromStripeEvent } from 'auditeur/integrations/stripe';
 import Stripe from 'stripe';
 import { InvoicePaid } from './audit';
-
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
+import { verifiedEvent } from './stripe-event';
 
 // Your own lookup: which workspace pays with this Stripe customer.
 declare function tenantOfCustomer(customer: Stripe.Invoice['customer']): Promise<string>;
 
 export async function POST(request: Request): Promise<Response> {
-  let event: Stripe.Event;
+  const event = await verifiedEvent(request);
 
-  try {
-    // The raw body, byte for byte: the signature is over it.
-    event = stripe.webhooks.constructEvent(
-      await request.text(),
-      request.headers.get('stripe-signature') ?? '',
-      process.env.STRIPE_WEBHOOK_SECRET!,
-    );
-  } catch {
+  if (!event) {
     return new Response('Bad signature', { status: 400 });
   }
 
@@ -143,7 +160,7 @@ For an `invoice.paid` event, it looks like this:
 | `actor`          | `{ type: 'system', name: 'stripe' }`. A webhook says what happened, not which person clicked in Stripe's dashboard. |
 | `target`         | `{ id: event.data.object.id }`: the invoice, subscription or other object.                                          |
 | `occurredAt`     | Stripe's `created` (seconds since 1970) as an RFC 3339 UTC time with milliseconds.                                  |
-| `idempotencyKey` | `stripe:` and the event id.                                                                                         |
+| `idempotencyKey` | `stripe:` and the event ID.                                                                                         |
 | `metadata`       | `eventType` and `livemode`, plus `account` for an event from a connected account (Stripe Connect).                  |
 
 The helper reads only `id`, `type`, `created`, `livemode`, `account` and `data.object.id`. It does not need the
@@ -153,7 +170,7 @@ knows which workspace a customer belongs to) or `source` (that is part of the ev
 ## Retried webhooks are written once
 
 Stripe may send the same event more than once: when your route was slow, when it answered with an error, or
-sometimes for no reason you can see. Each delivery has the same event id, so each gets the same
+sometimes for no reason you can see. Each delivery has the same event ID, so each gets the same
 `idempotencyKey`.
 
 An [idempotency key](/docs/postgres/write-path/#idempotency) is a name you give an entry so that writing it twice has no effect. When `log()` gets a key that
@@ -260,7 +277,7 @@ If a field is personal data, such as the customer's email, mark it in the event'
 
 - **Snapshot events only.** The helper reads `data.object`, which only snapshot events have (`"object": "event"`).
   Thin events, which carry only a reference to the object, are not covered.
-- **The object needs an id.** An object without `id` cannot be a target: the helper throws `AuditValidationError`.
+- **The object needs an ID.** An object without `id` cannot be a target: the helper throws `AuditValidationError`.
   It also throws for an event with no `id`, or a `created` that is not whole seconds.
 - **No `requestId`.** Stripe's `request.id` names a request to Stripe's API, not one of your requests, so it is not
   used.

@@ -1,13 +1,38 @@
 -- The key store. Keys are wrapped with the KEK before they get here, and sent as base64.
 
+-- name: lock
+-- Takes one lock per tenant, in tenant order, until the transaction ends. A transaction takes
+-- it before it creates keys, and before an inline-sealed write, so two transactions that
+-- write for new people in opposite order wait for each other instead of deadlocking.
+-- $1: a JSON list of tenants.
+select pg_advisory_xact_lock(hashtextextended('auditeur-keys:' || t.tenant, 0))::text as locked
+from (select value as tenant from json_array_elements_text($1::json) order by value) t
+
 -- name: live
 -- Part of the queries below: the live keys of tenant $1 that match {{wanted}}, a JSON list
--- of { scope, subject } (subject is null for tenant keys).
-select k.kid, k.scope, k.subject_id, k.kek_id, encode(k.wrapped, 'base64') as wrapped
-from {{keys}} k
-join json_to_recordset({{wanted}}::json) as w(scope text, subject text)
-  on k.scope = w.scope and k.subject_id is not distinct from w.subject
-where k.tenant_id = $1 and k.destroyed_at is null
+-- of { scope, subject } (subject is null for tenant keys). The subject keys are locked until
+-- the transaction ends, in key order, so the cleanup after a purge, which deletes the keys of
+-- people with no entries left, waits for a write that already read one: it would delete a key
+-- the write is about to use. Postgres wants the UPDATE right for any lock: the writer has it
+-- on `destroyed_at`, which no update can change alone (see the table's check constraint).
+select kid, scope, subject_id, kek_id, wrapped
+from (
+  select k.kid, k.scope, k.subject_id, k.kek_id, encode(k.wrapped, 'base64') as wrapped
+  from {{keys}} k
+  join json_to_recordset({{wanted}}::json) as w(scope text, subject text)
+    on k.scope = w.scope and k.subject_id is not distinct from w.subject
+  where k.tenant_id = $1 and k.destroyed_at is null and k.scope <> 'subject'
+  union all
+  select * from (
+    select k.kid, k.scope, k.subject_id, k.kek_id, encode(k.wrapped, 'base64') as wrapped
+    from {{keys}} k
+    join json_to_recordset({{wanted}}::json) as w(scope text, subject text)
+      on k.scope = w.scope and k.subject_id is not distinct from w.subject
+    where k.tenant_id = $1 and k.destroyed_at is null and k.scope = 'subject'
+    order by k.kid
+    for key share of k
+  ) subject_keys
+) live_keys
 
 -- name: for_entry
 -- Stores the entry's new key, if any, and reads the subject and tenant keys it needs.
@@ -67,6 +92,17 @@ returning k.tenant_id
 update {{keys}} set wrapped = null, destroyed_at = clock_timestamp()
 where tenant_id = $1 and kid in (select json_array_elements_text($2::json)) and wrapped is not null
 returning kid
+
+-- name: lock_forgotten
+-- Run before `forget`, in the same transaction: waits for the writes that already read one of
+-- these people's keys, so `forget` then sees their entries in the outbox. $1: tenant,
+-- $2: subject ids as JSON.
+select k.kid
+from {{keys}} k
+where k.tenant_id = $1 and k.scope = 'subject' and k.destroyed_at is null
+  and k.subject_id in (select jsonb_array_elements_text($2::jsonb))
+order by k.kid
+for update of k
 
 -- name: forget
 -- Deletes the keys of what a purge removed from the log database of split storage: the

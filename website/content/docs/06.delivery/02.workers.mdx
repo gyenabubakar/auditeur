@@ -31,7 +31,8 @@ export const audit = auditeur({
 1. **Close coalescing windows.** For each window that has ended, it writes one `audit_log.coalesced` entry with the
    exact count, if entries were held back.
 2. **Send streams.** It takes up to 100 streams that are due (behind their [tenant](/docs/getting-started/how-it-works/#tenant)'s chain, not paused, and past
-   their retry time), and sends each one batch of at most 500 entries. Then it moves each stream's cursor.
+   their retry time), and sends each one batch of at most 500 entries, ten streams at a time. Then it moves each
+   stream's cursor.
 3. **Run alert rules.** For every tenant with sealed entries, each rule looks at what was sealed since its last run,
    and sends the matches.
 
@@ -156,6 +157,8 @@ anyone else. Check how often your plan lets a cron job run.
 { "crons": [{ "path": "/api/audit-worker", "schedule": "* * * * *" }] }
 ```
 
+The route checks the secret, seals, then delivers until nothing is left or the time is up:
+
 ```ts twoslash title="app/api/audit-worker/route.ts"
 import { pgAdapter } from '@auditeur/postgres/pg';
 import { auditeur } from 'auditeur';
@@ -216,15 +219,15 @@ alerts that must arrive within seconds, use a long-running worker.
 
 ## When a destination is down
 
-A destination that is down never stops the worker. Each send gives up after 30 seconds, and the worker moves on to
-the next stream.
+A destination that is down never stops the worker. Each send gives up after 30 seconds. The worker sends ten
+streams at a time, so one destination that is slow does not make the streams of other tenants wait.
 
 - **A stream** keeps its cursor and tries again later: after about 1 second, then 2, 4, and so on, up to 15 minutes
   between tries. After 5 failures in a row it is `failing`, and an `audit_log.stream_failing` entry is written in the
   tenant's log. When the destination is back, the stream sends everything it missed, in order, and is `active` again.
   See [Failures](/docs/delivery/streams/#failures).
-- **An alert rule** keeps its place too. The next run tries the same matches again. There is no backoff for alerts:
-  each run tries once.
+- **An alert rule** keeps its place too, and tries the same matches again with the same wait: 1 second, then 2, 4, and
+  so on, up to 15 minutes. The wait is kept in memory, so a worker that restarts tries again at once.
 - **Sealing is not touched.** The sealer and the worker are separate, so a slow SIEM never leaves entries unsealed.
 
 ## Several workers

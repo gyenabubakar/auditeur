@@ -59,35 +59,54 @@ export function postgresAdapter<Tx>(
   options: PostgresAdapterOptions = {},
 ): PostgresAdapter<Tx> {
   const n = namesFor(options.schema ?? null);
-  let checked: Promise<StorageSide | null> | undefined;
+  let checkedStorage: StorageSide | null | undefined;
+  let poolCheck: Promise<StorageSide | null> | undefined;
   let watcher: MutationWatcher | undefined;
 
   function ctx(exec: SqlExecutor): Ctx {
     return { exec, n };
   }
 
+  /** The app's transaction when there is one, else the pool. */
+  function executorOf(tx: Tx | null | undefined): SqlExecutor {
+    return tx === null || tx === undefined ? driver.pool : driver.inTransaction(tx);
+  }
+
   /**
    * Checks the tables once, and that this database holds `side`'s tables: with split storage,
-   * the app database holds only the outbox, the keys and the coalescing counters.
+   * the app database holds only the outbox, the keys and the coalescing counters. A write
+   * passes its own transaction as `exec`, so the check never needs a second connection while
+   * the app's transaction holds one.
    */
-  async function ready(side: StorageSide): Promise<void> {
-    checked ??= checkSchema(ctx(driver.pool)).then((check) => {
-      if (check.problems.length > 0) {
-        throw new AuditConfigError(
-          `Auditeur's tables are not ready:\n- ${check.problems.join('\n- ')}`,
-        );
+  async function ready(side: StorageSide, exec: SqlExecutor = driver.pool): Promise<void> {
+    if (checkedStorage === undefined) {
+      // A transaction checks on its own connection and never waits for a check that is
+      // waiting for a free pool connection, which the app's transactions may all hold.
+      if (exec === driver.pool) {
+        poolCheck ??= checkTables(exec).finally(() => {
+          poolCheck = undefined;
+        });
+        checkedStorage = await poolCheck;
+      } else {
+        checkedStorage = await checkTables(exec);
       }
+    }
 
-      return check.storage;
-    });
-    // Check again next time, after the tables may have been fixed.
-    checked.catch(() => {
-      checked = undefined;
-    });
+    if (checkedStorage !== null && checkedStorage !== side) {
+      throw new WrongStorageSideError(checkedStorage);
+    }
+  }
 
-    const storage = await checked;
+  async function checkTables(exec: SqlExecutor): Promise<StorageSide | null> {
+    const check = await checkSchema(ctx(exec));
 
-    if (storage !== null && storage !== side) throw new WrongStorageSideError(storage);
+    if (check.problems.length > 0) {
+      throw new AuditConfigError(
+        `Auditeur's tables are not ready:\n- ${check.problems.join('\n- ')}`,
+      );
+    }
+
+    return check.storage;
   }
 
   /** The pool, once the tables are checked, so a missing table gives a clear error. */
@@ -119,7 +138,7 @@ export function postgresAdapter<Tx>(
     capabilities: { transactions: 'interactive', sealing: 'both', maxBatch: null },
 
     async insert(tx, rows, insertOptions) {
-      await ready('log');
+      await ready('log', executorOf(tx));
 
       const seal = insertOptions?.seal === true;
 
@@ -154,7 +173,7 @@ export function postgresAdapter<Tx>(
 
     health: () => healthOf(ctx(driver.pool)),
 
-    now: () => integrity.now(ctx(driver.pool)),
+    now: (tx) => integrity.now(ctx(executorOf(tx))),
     chain: async (tenantId, chainOptions) =>
       integrity.chain(await checkedPool(), tenantId, chainOptions),
     head: async (tenantId) => integrity.head(await checkedPool(), tenantId),
@@ -183,8 +202,11 @@ export function postgresAdapter<Tx>(
     planPurge: async (request) => lifecycle.planPurge(await checkedPool(), request),
     purge: (request) => lifecycle.purge(inTransaction, request),
     cleanUpPurges: (request) => lifecycle.cleanUpPurges(inTransaction, request),
-    forgetKeys: async (tenantId, gone) =>
-      lifecycle.forgetKeys(await checkedPool('app'), tenantId, gone),
+    async forgetKeys(tenantId, gone) {
+      await ready('app');
+
+      return driver.transaction((exec) => lifecycle.forgetKeys(ctx(exec), tenantId, gone));
+    },
     purgeRecords: async (tenantId) => lifecycle.purgeRecords(await checkedPool(), tenantId),
     tierCounts: async (tenantId) => lifecycle.tierCounts(await checkedPool(), tenantId),
     uncertifiedErasures: async (listOptions) =>
@@ -208,9 +230,9 @@ export function postgresAdapter<Tx>(
     setAlertState: async (state) => delivery.setAlertState(await checkedPool(), state),
 
     async coalesce(tx, hit) {
-      await ready('app');
+      await ready('app', executorOf(tx));
 
-      return delivery.coalesce(tx === null ? ctx(driver.pool) : ctx(driver.inTransaction(tx)), hit);
+      return delivery.coalesce(ctx(executorOf(tx)), hit);
     },
     closedCoalesceWindows: async (windowOptions) =>
       delivery.closedWindows(await checkedPool('app'), windowOptions),
@@ -221,7 +243,7 @@ export function postgresAdapter<Tx>(
     },
 
     async insertIntake(tx, rows) {
-      await ready('app');
+      await ready('app', executorOf(tx));
 
       if (tx === null) return driver.transaction((exec) => delivery.insertIntake(ctx(exec), rows));
 
@@ -248,8 +270,8 @@ export function postgresAdapter<Tx>(
       sqlKeyStore(
         {
           names: n,
-          executor: (tx) => (tx === null ? driver.pool : driver.inTransaction(tx as Tx)),
-          ready: () => ready('app'),
+          executor: (tx) => executorOf(tx as Tx | null),
+          ready: (exec) => ready('app', exec),
         },
         { kek, readWith },
         options.keyStore,

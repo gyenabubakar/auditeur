@@ -76,6 +76,8 @@ docker run -d --name auditeur-bench-pg -p 54400:5432 -v auditeur-bench-data:/var
   -e POSTGRES_USER=auditeur -e POSTGRES_PASSWORD=auditeur -e POSTGRES_DB=auditeur postgres:18
 ```
 
+Then build the packages and run the benchmark:
+
 ```bash
 pnpm build && node packages/postgres/bench/query.ts
 ```
@@ -96,6 +98,22 @@ holds only one page in memory. So memory stays flat however long the chain is. S
 ```bash
 pnpm db:up && pnpm build && BENCH_ENTRIES=1000000 node packages/postgres/bench/verify.ts
 ```
+
+## Monthly partitions
+
+With `--partition monthly`, `auditeur_events` has one table for each month, and a default partition that takes any
+entry whose month has no table, so a write never fails for want of one. The migration creates the tables of this month
+and the next three. Run this once a month, with a job such as `pg_cron`, to create the ones that are still missing:
+
+```sql
+select auditeur_create_partitions();
+```
+
+If a run is missed, entries of the new month are in the default partition until the next run. Postgres does not allow a
+table for a month whose entries are in the default partition, so the function detaches the default partition for a
+moment, creates the month, moves those entries into it, and attaches the default partition again. Writes wait while
+this happens, which is short unless the default partition is big. Moving an entry does not change it, so its seal and
+the chain stay valid. Entries of older months stay in the default partition, where queries still find them.
 
 ## Purging
 

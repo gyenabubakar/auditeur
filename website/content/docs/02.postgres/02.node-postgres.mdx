@@ -165,7 +165,9 @@ At run time, a `tx` with no `query()` method is refused with `AuditAdapterError`
 ### Denials commit on their own
 
 `Event.deny()` has no `tx`. It, and Auditeur's own work such as [sealing](/docs/getting-started/how-it-works/#sealing-and-the-sealer), take a client of their own from the pool. So
-a denial is kept even when your transaction rolls back after it.
+a denial is kept even when your transaction rolls back after it. Writes with `tx` take no second client, so a pool with `max: 1` works for them. A denial inside a
+transaction does need a second client: with a pool of one, call `deny()` after the transaction ends. See
+[connections and locks](/docs/postgres/write-path/#connections-and-locks).
 
 ```ts twoslash title="src/members.ts"
 import { pgAdapter } from '@auditeur/postgres/pg';

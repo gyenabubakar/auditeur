@@ -10,7 +10,7 @@ themselves do not change, so no entry is touched, and every entry still verifies
 
 ## Name your KEKs
 
-Each key row records the id of the KEK that wrapped it, in `kek_id`. Give each KEK its own id. The first one is
+Each key row records the ID of the KEK that wrapped it, in `kek_id`. Give each KEK its own ID. The first one is
 `kek_1` unless you set `keys.kekId`. This is the setup before a rotation:
 
 ```ts twoslash title="src/audit.ts"
@@ -93,6 +93,8 @@ AUDITEUR_KEK=… AUDITEUR_KEK_ID=kek_2 AUDITEUR_PREVIOUS_KEK=… AUDITEUR_PREVIO
   npx auditeur rewrap-keys --by ops:jon --url "$DATABASE_URL"
 ```
 
+It reports how many keys it rewrapped:
+
 ```text
 Rewrapped 1834 keys in 12 tenants with kek_2.
 ```
@@ -144,7 +146,7 @@ With a single instance, you can go straight to step 2.
 - Each batch writes an `audit_log.keys_rewrapped` entry in each [tenant](/docs/getting-started/how-it-works/#tenant) whose keys it rewrapped, with
   `{ kekId, count }` in its metadata. `--by` names who ran it; from code, the actor comes from the
   [context](/docs/getting-started/how-it-works/#context).
-- A key wrapped with a KEK the instance was not given stops the run with an `AuditConfigError` that names that KEK's id.
+- A key wrapped with a KEK the instance was not given stops the run with an `AuditConfigError` that names that KEK's ID.
 
 It needs the database rights of `auditeur_eraser` ([roles](/docs/postgres/roles/)).
 

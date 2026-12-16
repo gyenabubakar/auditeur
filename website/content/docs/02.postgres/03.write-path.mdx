@@ -28,7 +28,17 @@ export const members = pgTable('members', {
 });
 
 export const db = drizzle(process.env.DATABASE_URL!);
+```
 
+Then the adapter, the `audit` instance, and the `Register` block that types `tx`:
+
+```ts twoslash title="src/db.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+const db = drizzle(process.env.DATABASE_URL!);
+// ---cut---
 const database = drizzleAdapter(db);
 
 export const audit = auditeur({
@@ -91,7 +101,7 @@ await db.transaction(async (tx) => {
 
 Here is what runs between `begin` and `commit`:
 
-<Figure caption="One role change, step by step. While the border is dashed, the new rows exist only inside your transaction. Auditeur adds two queries to it, three when a person needs a new key. The sealer comes later, in another process.">
+<Figure caption="One role change, step by step. While the border is dashed, the new rows exist only inside your transaction. Auditeur adds two queries to it, four when a person needs a new key. The sealer comes later, in another process.">
   <WritePath client:visible />
 </Figure>
 
@@ -101,7 +111,8 @@ Here is what runs between `begin` and `commit`:
    and its SHA-256 hash.
 2. **Query 1: the keys.** Auditeur reads the data keys this entry needs from `auditeur_keys`: one per person it
    mentions, and the [tenant](/docs/getting-started/how-it-works/#tenant)'s own keys (for example the one that hashes emails). A person seen for the first time gets
-   a new key, in one more query. The key is created in your transaction, so if you roll back, it is gone too.
+   a new key, in two more queries: a lock, then the key. The key is created in your transaction, so if you roll back, it
+   is gone too.
 3. **Query 2: the entry.** One `insert` statement writes everything else at once (the tables are listed in
    [what is stored](#what-is-stored)).
 4. **Your `commit`.** The role change and the entry become visible together. There is no moment where one exists
@@ -111,6 +122,31 @@ If your transaction rolls back, nothing of the entry is left: not the row, not t
 
 A denial (`Event.deny()`) is the one exception. It is written in a transaction of its own, on another connection, so
 it is kept even when your transaction rolls back.
+
+### Connections and locks
+
+A write uses only the connection your transaction holds. The check of the tables, which runs before the first write of
+the process, runs in your transaction too. So a pool of one connection works, which matters on a platform such as
+Cloudflare Workers, where each request gets one connection. A denial needs a second connection while your transaction
+is open: with a pool of one, call `deny()` after your transaction ends, or give the pool at least two connections.
+
+Two transactions that create keys for new people can wait for each other: one has created the key of Ada and wants the
+key of Lin, the other the reverse. To stop this from ending in a deadlock, a transaction that creates a key first takes a
+lock for the tenant, which it keeps until it ends. Another transaction that creates a key for the same tenant waits
+for it. Transactions that only read existing keys never wait. With [inline sealing](/docs/postgres/sealer/#deferred-or-inline),
+every write takes this lock, because the chain head is locked until the transaction ends anyway.
+
+When Postgres does end a transaction with a deadlock (`40P01`) or a serialization failure (`40001`), the error from
+`log()` is an `AuditAdapterError`, and its `code` is that Postgres code. A retry helper can then tell it from other
+errors:
+
+```ts twoslash
+import { AuditAdapterError } from 'auditeur';
+
+export function canRetry(error: unknown): boolean {
+  return error instanceof AuditAdapterError && (error.code === '40001' || error.code === '40P01');
+}
+```
 
 ### Why no sequence number yet?
 
@@ -165,7 +201,7 @@ Two kinds of columns:
 - **`body` is the truth.** It holds the whole entry as canonical JSON (RFC 8785: keys sorted, one exact way to write
   each value), stored as raw bytes, never as `jsonb`, which would reorder keys and change the hash. `body_hash` is the
   SHA-256 of those bytes, and it is what the hash chain covers.
-- **The other columns are copies for searching.** They hold ids and codes only, never a name or an email, so the
+- **The other columns are copies for searching.** They hold IDs and codes only, never a name or an email, so the
   indexes on them leak no personal data. `recorded_at` comes from the database clock, not from your app.
 
 Decoded, the `body` above reads like this (pretty-printed here; the stored bytes are one line):
@@ -282,6 +318,12 @@ What to know:
 - **It covers the entry, not your change.** In the example the second run still sets Lin's role again. Make your own
   change idempotent too, or skip it when the entry already exists.
 - **Keys are per tenant.** The same key in two tenants gives two entries.
+- **A key is at most 512 characters.** The same limit holds for every other ID that is stored in a search column: the
+  tenant ID, `requestId`, the ID of a user or target, and a `pii()` subject ID. A longer value, or one with the NUL
+  character, is refused with `AuditValidationError` before anything is written, because a database index cannot hold
+  it.
+- **A retried `logLinked()` writes its effects once.** When the cause has an `idempotencyKey` that was already used,
+  the effects are not written again, and the call returns only the first cause.
 - **The repeat reads the first entry back.** If a person in it was erased since, their name and email come back as
   `{ $redacted: 'erased' }`, like any read. The `AuditEntry` type says so (`UserView`, `TargetView` and `OriginView`
   fields are `Hidden<…>`), so check them with `isRedacted()` before you use them as text.
@@ -316,9 +358,9 @@ Two exceptions, both on purpose:
 
 :::warning[Triggers stop mistakes, not the database owner]
 A trigger stops a bug, a wrong migration or a careless `psql` session. It does not stop the owner of the tables or a
-superuser, who can drop the trigger first. For that, [database roles](/docs/postgres/roles/) take the owner's rights
-away from the app, and the hash chain and [signed checkpoints](/docs/getting-started/how-it-works/#checkpoint) make any
-change visible.
+superuser, who can drop the trigger first. For that, take the owner's rights
+away from the app with [database roles](/docs/postgres/roles/). The hash chain and
+[signed checkpoints](/docs/getting-started/how-it-works/#checkpoint) make any change visible.
 :::
 
 ## Prepared statements

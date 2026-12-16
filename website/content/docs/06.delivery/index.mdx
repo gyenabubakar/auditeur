@@ -36,7 +36,7 @@ in the log, and a worker that starts late catches up.
 ## What delivery does not do
 
 - **It is at least once, not exactly once.** A receiver will sometimes get the same entry twice and must drop
-  copies by `entry.id`. The [streams page](/docs/delivery/streams/#only-sealed-entries-at-least-once) explains why.
+  copies by `entry.id`. See the [streams page](/docs/delivery/streams/#only-sealed-entries-at-least-once) to learn why.
 - **A copy that left cannot be called back.** If a stream sends personal data in clear and you later
   [erase](/docs/getting-started/how-it-works/#erasure-crypto-shredding) that person, the copy in the customer's SIEM
   is not touched. Streams mask personal data by default for this reason.
