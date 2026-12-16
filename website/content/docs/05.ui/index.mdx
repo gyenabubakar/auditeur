@@ -61,6 +61,18 @@ hands. The state part is the hard logic (paging, the order of answers, the filte
 tested package. And the look of the page belongs to your app, so it is plain code in your repository. If you
 want your own table, keep the state and drop the blocks.
 
+## What the blocks cover
+
+There are two blocks, for the two screens almost every app needs:
+
+- `audit-log`: the audit log page described above.
+- `audit-streams`: a page where a customer sends their own log to a webhook, Datadog, Splunk, S3 or
+  OpenTelemetry, and sees which streams fail (see [Streams](/docs/delivery/streams/)).
+
+Other screens have no block, because each app shapes them differently: the integrity status of the log, privacy
+requests and legal holds, retention reports, compliance coverage, and a person's own recent activity. Build them
+on the same server functions, such as `audit.verify()`, `audit.holds()` or `audit.query()`, with your own markup.
+
 ## Pages in this section
 
 1. [Add an audit log page to SvelteKit](/docs/ui/sveltekit/): a step-by-step tutorial, from `shadcn-svelte add` to
