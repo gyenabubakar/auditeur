@@ -8,7 +8,7 @@
   "description": "The Auditeur website: the home page and the docs.",
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build && pagefind --site dist",
+    "build": "pnpm --filter \"@auditeur/website^...\" --filter @auditeur/shadcn-svelte --workspace-concurrency=1 run build && astro build && pagefind --site dist && cp -R ../shadcn-registries/svelte/dist/r dist/r",
     "preview": "astro preview",
     "typecheck": "astro check && node scripts/check-code.ts",
     "check-code": "node scripts/check-code.ts"
