@@ -3,8 +3,8 @@ import Slugger from 'github-slugger';
 import { toString } from 'hast-util-to-string';
 import { visit } from 'unist-util-visit';
 import type { SupportedLanguages } from '@pierre/diffs';
-import type { Element, Root as HastRoot, Text } from 'hast';
-import type { Root as MdastRoot } from 'mdast';
+import type { Element, ElementContent, Root as HastRoot, Text } from 'hast';
+import type { Root as MdastRoot, Text as MdastText, PhrasingContent } from 'mdast';
 import { renderIcon } from './icons';
 import { codeWithoutTypes, readCache, twoslashKey } from './twoslash-cache';
 
@@ -15,14 +15,34 @@ import { codeWithoutTypes, readCache, twoslashKey } from './twoslash-cache';
  */
 export const markdownErrors: string[] = [];
 
+interface PluginFile {
+  path?: string;
+}
+
+/** A `raw` HTML node: not part of the hast types, but the Markdown pipeline renders it as it is. */
+interface RawNode {
+  type: 'raw';
+  value: string;
+}
+
+function textNode(value: string): MdastText {
+  return { type: 'text', value };
+}
+
+function rawNode(value: string) {
+  const node: RawNode = { type: 'raw', value };
+
+  return node as unknown as ElementContent;
+}
+
 /** Wraps a remark or rehype plugin so the errors it throws are also recorded in `markdownErrors`. */
-export function reportErrors<Plugin extends (...args: any[]) => any>(plugin: Plugin): Plugin {
+export function reportErrors<Plugin extends (...args: never[]) => unknown>(plugin: Plugin): Plugin {
   return function (this: unknown, ...options: unknown[]) {
-    const transform = plugin.apply(this, options);
+    const transform: unknown = Reflect.apply(plugin, this, options);
     // Some plugins (remark-directive) only set up the parser and return no transform.
     if (typeof transform !== 'function') return transform;
 
-    return async (tree: unknown, file: { path?: string }) => {
+    return async (tree: unknown, file: PluginFile) => {
       try {
         return await transform(tree, file);
       } catch (error) {
@@ -33,7 +53,7 @@ export function reportErrors<Plugin extends (...args: any[]) => any>(plugin: Plu
         throw error;
       }
     };
-  } as Plugin;
+  } as unknown as Plugin;
 }
 
 /**
@@ -71,7 +91,7 @@ export function rehypeHeadingAnchors() {
           dataTooltip: 'Click to copy',
           dataPagefindIgnore: '',
         },
-        children: [{ type: 'raw', value: icons } as any],
+        children: [rawNode(icons)],
       });
     });
   };
@@ -83,15 +103,16 @@ export function rehypeHeadingAnchors() {
  */
 export function rehypeRawForMdx() {
   return (tree: HastRoot) => {
-    visit(tree, 'raw', (node: any, index, parent: any) => {
-      if (!parent || index === undefined) return;
+    visit(tree, (node, index, parent) => {
+      if (node.type !== ('raw' as string) || !parent || index === undefined) return;
 
+      const html = (node as unknown as RawNode).value;
       parent.children[index] = {
         type: 'mdxJsxFlowElement',
         name: 'Fragment',
-        attributes: [{ type: 'mdxJsxAttribute', name: 'set:html', value: node.value }],
+        attributes: [{ type: 'mdxJsxAttribute', name: 'set:html', value: html }],
         children: [],
-      };
+      } as unknown as ElementContent;
     });
   };
 }
@@ -103,19 +124,25 @@ export function remarkCallouts() {
   return (tree: MdastRoot) => {
     // Only `:::callout` blocks are directives here. remark-directive also reads `:07` in `10:02:07` as an inline
     // one, so every text directive goes back to the text it was written as.
-    visit(tree, 'textDirective', (node: any, index, parent: any) => {
+    visit(tree, 'textDirective', (node, index, parent) => {
       if (!parent || index === undefined) return;
 
-      const label = node.children.length
-        ? [{ type: 'text', value: '[' }, ...node.children, { type: 'text', value: ']' }]
-        : [];
-      parent.children.splice(index, 1, { type: 'text', value: `:${node.name}` }, ...label);
+      const label: PhrasingContent[] = [];
+      if (node.children.length) {
+        label.push(textNode('['), ...node.children, textNode(']'));
+      }
+
+      const replacement = [textNode(`:${node.name}`), ...label];
+      (parent.children as PhrasingContent[]).splice(index, 1, ...replacement);
     });
 
-    visit(tree, (node: any) => {
-      if (node.type !== 'containerDirective' || !CALLOUTS.has(node.name)) return;
+    visit(tree, 'containerDirective', (node) => {
+      if (!CALLOUTS.has(node.name)) return;
 
-      const label = node.children[0]?.data?.directiveLabel ? node.children.shift() : null;
+      const first = node.children[0];
+      const label = first?.type === 'paragraph' && first.data?.directiveLabel ? first : null;
+      if (label) node.children.shift();
+
       node.data = {
         hName: 'aside',
         hProperties: { className: ['callout'], 'data-kind': node.name },
@@ -212,10 +239,11 @@ function withTypes(source: string, lang: string) {
     );
   }
 
-  const slots = [...notes].map(
-    ([line, html]) =>
-      `<div slot="annotation-${line}" class="twoslash-notes">${html.join('')}</div>`,
-  );
+  const slots = [...notes.entries()].map((annotated) => {
+    const [line, html] = annotated;
+
+    return `<div slot="annotation-${line}" class="twoslash-notes">${html.join('')}</div>`;
+  });
 
   return {
     code: entry.code.replace(/\n$/, ''),
@@ -237,6 +265,7 @@ export async function renderCodeBlock(source: string, lang: string, title?: stri
     contents: source,
     lang: EXT[lang] as SupportedLanguages,
   };
+
   const rendered = await preloadFile({ file, options });
 
   return `<div class="code-block" data-lang="${lang}"><diffs-container><template shadowrootmode="open">${rendered.prerenderedHTML}</template></diffs-container><button type="button" class="copy-code" aria-label="Copy code" data-code="${escapeHtml(source).replace(/"/g, '&quot;')}">Copy</button></div>`;
@@ -262,7 +291,9 @@ export function rehypePierre() {
         (code.properties.className as string[] | undefined)
           ?.find((className) => className.startsWith('language-'))
           ?.slice(9) ?? 'txt';
-      const meta = String((code.data as any)?.meta ?? code.properties.metastring ?? '');
+      const data = code.data as { meta?: string } | undefined;
+      const meta = String(data?.meta ?? code.properties.metastring ?? '');
+
       const title = meta.match(/title="([^"]+)"/)?.[1];
       const source = (code.children as Text[])
         .map((child) => child.value)
@@ -321,16 +352,16 @@ export function rehypePierre() {
       }
 
       jobs.push(
-        render.then(({ prerenderedHTML }) => {
+        render.then((rendered) => {
+          const { prerenderedHTML } = rendered;
           parent.children[index] = {
             type: 'element',
             tagName: 'div',
             properties: { className: ['code-block'], dataLang: lang },
             children: [
-              {
-                type: 'raw',
-                value: `<diffs-container><template shadowrootmode="open">${prerenderedHTML}</template>${slots}</diffs-container>`,
-              } as any,
+              rawNode(
+                `<diffs-container><template shadowrootmode="open">${prerenderedHTML}</template>${slots}</diffs-container>`,
+              ),
               {
                 type: 'element',
                 tagName: 'button',

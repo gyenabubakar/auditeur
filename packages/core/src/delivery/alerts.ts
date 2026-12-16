@@ -1,4 +1,5 @@
 import { AuditConfigError } from '~/errors.ts';
+import { normalizeFilter } from '~/query/index.ts';
 import type { FilterAst, FilterInput } from '~/query/index.ts';
 import type { AuditEntryView } from '~/query/view.ts';
 import type { Destination } from './types.ts';
@@ -60,6 +61,14 @@ export function checkAlerts(rules: readonly AlertRule[]): void {
 
     ids.add(rule.id);
     throttleMs(rule);
+
+    try {
+      normalizeFilter(rule.filter);
+    } catch (error) {
+      throw new AuditConfigError(
+        `Alert ${rule.id}: the filter is not valid: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 }
 
@@ -101,20 +110,20 @@ export function defaultAlerts(options: DefaultAlertsOptions): AlertRule[] {
     {
       id: 'admin-granted',
       filter:
-        'action:member.role_updated action:member.role_changed action:user.role_updated changed:role',
+        'action:member.role_updated action:member.role_changed action:user.role_updated changed:role outcome:allowed',
       when: grantsAdmin,
       throttle,
       destination,
     },
     {
       id: 'mfa-disabled',
-      filter: 'action:auth.mfa_disabled action:user.mfa_disabled',
+      filter: 'action:auth.mfa_disabled action:user.mfa_disabled outcome:allowed',
       throttle,
       destination,
     },
     {
       id: 'api-key-scope-widened',
-      filter: 'action:api_key.scopes_updated changed:scopes',
+      filter: 'action:api_key.scopes_updated changed:scopes outcome:allowed',
       when: widensScopes,
       throttle,
       destination,

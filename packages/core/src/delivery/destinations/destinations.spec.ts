@@ -6,7 +6,7 @@ import type { StorableDestination } from '~/delivery/types.ts';
 import type { AuditEntryView } from '~/query/view.ts';
 import { datadog } from './datadog.ts';
 import { otlp } from './otlp.ts';
-import { destinationFromSpec } from './registry.ts';
+import { destinationFromSpec, destinationUrls } from './registry.ts';
 import { s3 } from './s3.ts';
 import { splunk } from './splunk.ts';
 import { verifyWebhookSignature, webhook } from './webhook.ts';
@@ -99,6 +99,21 @@ describe('webhook', () => {
       await verifyWebhookSignature({ secret, header, body, now: later, toleranceSeconds: 600 }),
     ).toBe(true);
     expect(await verifyWebhookSignature({ secret, header: 'garbage', body })).toBe(false);
+  });
+
+  it('fails closed on a bad tolerance or an invalid now', async () => {
+    const { calls, fetch } = recorder();
+
+    await webhook({ url: 'https://hooks.example.com/in', secret, fetch }).send(batch());
+
+    const { body } = calls[0]!;
+    const header = calls[0]!.headers['x-auditeur-signature']!;
+
+    for (const toleranceSeconds of [NaN, -1, Infinity]) {
+      expect(await verifyWebhookSignature({ secret, header, body, toleranceSeconds })).toBe(false);
+    }
+
+    expect(await verifyWebhookSignature({ secret, header, body, now: new Date(NaN) })).toBe(false);
   });
 
   it('throws on a failed post, with the status and a short body', async () => {
@@ -224,6 +239,20 @@ describe('s3', () => {
     );
   });
 
+  it('keeps the tenant and stream IDs each in one key segment', async () => {
+    const { calls, fetch } = recorder();
+    const destination = s3({ ...options, fetch });
+
+    await destination.send({ ...batch(), tenantId: 'acme/..', streamId: 'a/../../evil' });
+
+    expect(calls[0]!.url).toMatch(
+      /^https:\/\/logs\.s3\.eu-west-1\.amazonaws\.com\/auditeur\/acme%252F\.\.\/a%252F\.\.%252F\.\.%252Fevil\/2026\//,
+    );
+
+    await expect(destination.send({ ...batch(), tenantId: '..' })).rejects.toThrow(/\.\./);
+    await expect(destination.send({ ...batch(), streamId: '.' })).rejects.toThrow(/"\."/);
+  });
+
   it('adds Object Lock compliance headers with lockDays', async () => {
     const { calls, fetch } = recorder();
     const before = Date.now();
@@ -306,6 +335,31 @@ describe('datadog', () => {
 
 describe('splunk', () => {
   const ok = JSON.stringify({ text: 'Success', code: 0 });
+
+  it('trims the URL and refuses a query or fragment', () => {
+    const trimmed = splunk({ url: ' https://h:8088 ', token: 't' });
+
+    expect(trimmed.spec.config.url).toBe('https://h:8088');
+    expect(() => splunk({ url: 'https://h:8088/?q=1', token: 't' })).toThrow(/query or fragment/);
+    expect(() => splunk({ url: 'https://h:8088/#x', token: 't' })).toThrow(/query or fragment/);
+  });
+
+  it('refuses a query only where a path is added to the URL', () => {
+    const place = { ...S3_KEYS, bucket: 'logs', region: 'auto' };
+
+    expect(s3({ ...place, endpoint: ' https://s3.example ' }).spec.config.endpoint).toBe(
+      'https://s3.example',
+    );
+    expect(() => s3({ ...place, endpoint: 'https://s3.example/?q=1' })).toThrow(
+      /query or fragment/,
+    );
+    expect(webhook({ url: 'https://h/invoke?sig=1', secret: 's' }).spec.config.url).toBe(
+      'https://h/invoke?sig=1',
+    );
+    expect(otlp({ url: 'https://h/v1/logs?key=1' }).spec.config.url).toBe(
+      'https://h/v1/logs?key=1',
+    );
+  });
 
   it('posts one event per entry, newline separated', async () => {
     const { calls, fetch } = recorder(200, ok);
@@ -399,6 +453,17 @@ describe('otlp', () => {
       /HTTP 500/,
     );
     expect(() => otlp({ url: 'not a url' })).toThrow(AuditConfigError);
+  });
+});
+
+describe('destinationUrls', () => {
+  it('gives the default AWS URL for an S3 stream with no endpoint', () => {
+    const base = { ...S3_KEYS, bucket: 'logs', region: 'eu-west-1' };
+
+    expect(destinationUrls(s3(base).spec)).toEqual(['https://logs.s3.eu-west-1.amazonaws.com']);
+    expect(destinationUrls(s3({ ...base, endpoint: 'http://localhost:9000' }).spec)).toEqual([
+      'http://localhost:9000',
+    ]);
   });
 });
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Steps from '../steps.svelte';
+  import Steps from '$components/docs/figures/steps.svelte';
 
   /*
    * A password change through the better-auth plugin (packages/core/src/integrations/better-auth/core.ts): the

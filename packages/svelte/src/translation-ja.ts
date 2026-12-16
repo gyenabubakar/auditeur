@@ -91,6 +91,7 @@ export const ja: AuditTranslation = {
     status: { active: '配信中', paused: '一時停止中', failing: 'エラー' },
     health: {
       healthy: 'すべてのストリームが配信中です。',
+      paused: '一時停止中のストリームは配信されません。',
       failing: (destination, failures) => `${destination}: ${failures}回の失敗`,
       nextTry: '次の試行',
     },

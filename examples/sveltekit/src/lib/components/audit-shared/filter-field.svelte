@@ -30,12 +30,17 @@
       open = true;
       input.move(event.key === 'ArrowDown' ? 1 : -1);
     } else if (event.key === 'Enter') {
-      event.preventDefault();
-
-      if (showSuggestions && input.acceptHighlighted()) return;
+      if (showSuggestions && input.acceptHighlighted()) {
+        event.preventDefault();
+        return;
+      }
 
       open = false;
-      onapply?.();
+
+      if (onapply) {
+        event.preventDefault();
+        onapply();
+      }
     } else if (event.key === 'Escape') {
       open = false;
       input.highlighted = -1;

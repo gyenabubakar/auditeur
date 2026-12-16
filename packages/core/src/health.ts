@@ -25,10 +25,38 @@ const SLOW_OUTBOX_MS = 60_000;
 
 export async function health(deps: HealthDeps): Promise<Health> {
   const { db, app, anchors } = deps;
-  const [adapterHealth, appHealth, ring, now, streamLag, outbox] = await Promise.all([
+  const [adapterHealth, appHealth, ring] = await Promise.all([
     db.health(),
     app === db ? null : app.health(),
     deps.keyring(),
+  ]);
+  const problems = [
+    ...adapterHealth.problems,
+    ...(appHealth?.problems ?? []).map((problem) => `In the app database: ${problem}`),
+  ];
+  const signed = ring.verifiers.size > 0;
+  const warnings: string[] = [];
+
+  if (!signed) {
+    warnings.push(
+      'The log is unsigned: anyone who can write to the database can rewrite a chain without being caught. Set signing.',
+    );
+  } else if (anchors.length === 0) {
+    warnings.push(
+      'No anchor is configured: whoever holds both the database and the signing key can rewrite history. Add an anchor.',
+    );
+  }
+
+  if (!deps.retention) warnings.push(NO_RETENTION);
+
+  const base = { sealing: deps.sealing, ...adapterHealth, problems, signed };
+
+  // The other checks read the tables, and fail on the problems reported above.
+  if (problems.length > 0) {
+    return { ...base, outbox: null, anchors: [], streams: [], warnings };
+  }
+
+  const [now, streamLag, outbox] = await Promise.all([
     db.now(),
     db.streamLag(100),
     deps.intake === null ? null : deps.intake.intakeHealth!(),
@@ -46,18 +74,6 @@ export async function health(deps: HealthDeps): Promise<Health> {
       };
     }),
   );
-  const signed = ring.verifiers.size > 0;
-  const warnings: string[] = [];
-
-  if (!signed) {
-    warnings.push(
-      'The log is unsigned: anyone who can write to the database can rewrite a chain without being caught. Set signing.',
-    );
-  } else if (anchors.length === 0) {
-    warnings.push(
-      'No anchor is configured: whoever holds both the database and the signing key can rewrite history. Add an anchor.',
-    );
-  }
 
   for (const anchor of anchorHealth) {
     if (anchor.disagrees > 0) {
@@ -66,8 +82,6 @@ export async function health(deps: HealthDeps): Promise<Health> {
       );
     }
   }
-
-  if (!deps.retention) warnings.push(NO_RETENTION);
 
   if (
     outbox !== null &&
@@ -99,17 +113,5 @@ export async function health(deps: HealthDeps): Promise<Health> {
     );
   }
 
-  return {
-    sealing: deps.sealing,
-    ...adapterHealth,
-    problems: [
-      ...adapterHealth.problems,
-      ...(appHealth?.problems ?? []).map((problem) => `In the app database: ${problem}`),
-    ],
-    outbox,
-    signed,
-    anchors: anchorHealth,
-    streams: streamLag,
-    warnings,
-  };
+  return { ...base, outbox, anchors: anchorHealth, streams: streamLag, warnings };
 }

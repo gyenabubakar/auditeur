@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Steps from '../steps.svelte';
+  import Steps from '$components/docs/figures/steps.svelte';
 
   /*
    * One stream of tenant_acme, two deliver() runs (packages/core/src/delivery/worker.ts, deliverStream): the first
@@ -53,7 +53,10 @@
   const cursor = $derived(step >= MOVED ? 1206 : 1203);
   const sealedUpTo = $derived(step >= MOVED ? 1207 : 1206);
   const received = $derived(step >= ACCEPTED ? 1206 : 1203);
-  const inBatch = (seq: number) => step >= 1 && step < MOVED && seq >= 1204 && seq <= 1206;
+
+  function inBatch(seq: number) {
+    return step >= 1 && step < MOVED && seq >= 1204 && seq <= 1206;
+  }
 </script>
 
 <div class="fig">

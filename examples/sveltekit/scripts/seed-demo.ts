@@ -54,10 +54,16 @@ try {
     const person = PEOPLE[day % PEOPLE.length]!;
 
     if (day % 9 === 4) {
-      await as(person).log(AuthLoginFailed, {
-        metadata: { identifier: person.email, reason: 'invalid_credentials' },
-        affectedUser: person,
-      });
+      await audit
+        .bind({
+          tenantId: 'tenant_acme',
+          actor: { type: 'anonymous' },
+          origin: { ip: '203.0.113.9', country: 'GB' },
+        })
+        .log(AuthLoginFailed, {
+          metadata: { identifier: person.email, reason: 'invalid_credentials' },
+          affectedUser: person,
+        });
     }
 
     await as(person).log(AuthLoginSucceeded, { metadata: { method: 'password' } });

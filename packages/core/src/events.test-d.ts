@@ -10,8 +10,9 @@ import {
 } from './_test/events.ts';
 import { auditeur } from './auditeur.ts';
 import { diff } from './diff.ts';
-import { defineEvent, pii, secret } from './events/index.ts';
+import { defineEvent, pii, secret, sensitive } from './events/index.ts';
 import { memoryAdapter } from './memory/adapter.ts';
+import type { MaskedSecret } from './crypto.ts';
 import type { MemoryTx } from './memory/tx.ts';
 import type { ActorView, AuditEntry, OriginView, Redacted, TargetView, UserView } from './types.ts';
 
@@ -154,3 +155,60 @@ const page = await MemberRoleUpdated.query({ filter: 'outcome:allowed' });
 expectTypeOf(page.entries[0]!.changes!.after!.role).toEqualTypeOf<
   'viewer' | 'editor' | 'admin' | undefined
 >();
+
+// Event.query() shows pii() and sensitive() fields as maybe Redacted, and secret() as masked.
+const Reviewed = defineEvent('report.reviewed', {
+  changes: z.object({ url: z.string(), title: z.string() }),
+  metadata: z.object({
+    reason: z.string(),
+    note: z.string().optional(),
+    owner: z.object({ email: z.string(), team: z.string() }),
+    token: z.string(),
+  }),
+  privacy: {
+    'changes.title': sensitive(),
+    'changes.url': secret(),
+    'metadata.reason': sensitive(),
+    'metadata.note': pii('actor'),
+    'metadata.owner.email': pii('actor'),
+    'metadata.token': secret(),
+  },
+});
+const reviewed = (await Reviewed.query()).entries[0]!;
+
+expectTypeOf(reviewed.metadata.reason).toEqualTypeOf<string | Redacted>();
+expectTypeOf(reviewed.metadata.note).toEqualTypeOf<string | Redacted | undefined>();
+expectTypeOf(reviewed.metadata.owner.email).toEqualTypeOf<string | Redacted>();
+expectTypeOf(reviewed.metadata.owner.team).toEqualTypeOf<string>();
+expectTypeOf(reviewed.metadata.token).toEqualTypeOf<MaskedSecret>();
+expectTypeOf(reviewed.changes!.after!.title).toEqualTypeOf<string | Redacted | undefined>();
+expectTypeOf(reviewed.changes!.after!.url).toEqualTypeOf<MaskedSecret | undefined>();
+// @ts-expect-error `reason` can be Redacted
+void reviewed.metadata.reason.toUpperCase();
+
+// A marker on one key of a record: the type can't tell which key, so every value may be hidden.
+const Tagged = defineEvent('report.tagged', {
+  metadata: z.object({
+    tags: z.record(z.string(), z.string()),
+    plain: z.record(z.string(), z.string()),
+  }),
+  privacy: { 'metadata.tags.owner': sensitive() },
+});
+const tagged = (await Tagged.query()).entries[0]!;
+
+expectTypeOf(tagged.metadata.tags['owner']!).toEqualTypeOf<string | Redacted>();
+expectTypeOf(tagged.metadata.plain['owner']!).toEqualTypeOf<string>();
+
+// describe() sees the same Redacted values.
+defineEvent('report.described', {
+  metadata: z.object({ reason: z.string(), team: z.string() }),
+  privacy: { 'metadata.reason': sensitive() },
+  describe: {
+    en: (e) => {
+      expectTypeOf(e.metadata.reason).toEqualTypeOf<string | Redacted>();
+      expectTypeOf(e.metadata.team).toEqualTypeOf<string>();
+
+      return [];
+    },
+  },
+});

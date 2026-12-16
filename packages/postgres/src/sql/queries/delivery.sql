@@ -141,10 +141,12 @@ order by window_end, tenant_id, action, key_hash
 limit $2::int
 
 -- name: close_window
--- Removes a window. Returns it only if it was still there, so its summary is written once.
--- $1: tenant, $2: action, $3: key hash, $4: window start.
+-- Removes a window. Returns it only if it was still there with the count the summary used, so
+-- its summary is written once and no later entry goes uncounted.
+-- $1: tenant, $2: action, $3: key hash, $4: window start, $5: count.
 delete from {{coalesce}}
 where tenant_id = $1 and action = $2 and key_hash = $3 and window_start = $4::timestamptz
+  and count = $5::int
 returning count::text as count
 
 -- name: forward_lock

@@ -446,12 +446,12 @@ What `--anchor` reports:
 The path of the URL is the anchor's `prefix` (leave it out for the default, `auditeur/`). The anchors you can read
 this way:
 
-| `--anchor`                   | Reads                                                                   | Credentials from the environment                                                                                        |
-| ---------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `s3://bucket/prefix/`        | [`s3Anchor`](/docs/integrity/anchors/#s3-with-object-lock)              | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`; `AWS_ENDPOINT_URL` for an S3-compatible store such as MinIO |
-| `r2://bucket/prefix/`        | [`r2Anchor`](/docs/integrity/anchors/#cloudflare-r2)                    | `CLOUDFLARE_ACCOUNT_ID`, and the R2 token's S3 keys in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`                  |
-| `file:path/to/anchor.ndjson` | [`fileAnchor`](/docs/integrity/anchors/#file)                           | none                                                                                                                    |
-| `https://…`                  | the `read` URL of a [`webhookAnchor`](/docs/integrity/anchors/#webhook) | none: the URL must answer without headers                                                                               |
+| `--anchor`                   | Reads                                                                   | Credentials from the environment                                                                                                                                       |
+| ---------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `s3://bucket/prefix/`        | [`s3Anchor`](/docs/integrity/anchors/#s3-with-object-lock)              | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`; `AWS_SESSION_TOKEN` for temporary credentials; `AWS_ENDPOINT_URL` for an S3-compatible store such as MinIO |
+| `r2://bucket/prefix/`        | [`r2Anchor`](/docs/integrity/anchors/#cloudflare-r2)                    | `CLOUDFLARE_ACCOUNT_ID`, and the R2 token's S3 keys in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`                                                                 |
+| `file:path/to/anchor.ndjson` | [`fileAnchor`](/docs/integrity/anchors/#file)                           | none                                                                                                                                                                   |
+| `https://…`                  | the `read` URL of a [`webhookAnchor`](/docs/integrity/anchors/#webhook) | none: the URL must answer without headers                                                                                                                              |
 
 Give `--anchor` more than once to check several anchors. It works for the database too: `verify --tenant acme
 --anchor s3://…` is `verify({ anchors: true })` from the command line. In code, pass the anchors to

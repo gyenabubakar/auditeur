@@ -20,8 +20,8 @@ export class AuditStreamsState {
   error = $state.raw<Error | null>(null);
   /** Where `error` came from: a stream's id, `'new'` for a create, or `null` for the list. */
   failedOn = $state<string | null>(null);
-  /** The id of the stream an action is running on, or `'new'` while creating one. */
-  busy = $state<string | null>(null);
+  /** The ids of the streams an action is running on, with `'new'` while a stream is created. */
+  busy = $state.raw<readonly string[]>([]);
   /** The last test result of each stream, by id. */
   tests = $state.raw<Record<string, StreamTestResult>>({});
 
@@ -105,7 +105,7 @@ export class AuditStreamsState {
   }
 
   async #run<T>(id: string, action: () => Promise<T>): Promise<T | undefined> {
-    this.busy = id;
+    this.busy = [...this.busy, id];
     this.error = null;
 
     try {
@@ -115,7 +115,9 @@ export class AuditStreamsState {
       this.failedOn = id;
       return undefined;
     } finally {
-      this.busy = null;
+      const index = this.busy.indexOf(id);
+
+      this.busy = this.busy.filter((_, at) => at !== index);
     }
   }
 }

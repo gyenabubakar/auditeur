@@ -202,6 +202,9 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
       expect((await adapter.health()).problems).toEqual([
         "auditeur_events has no auditeur_insert_only trigger: apply Auditeur's triggers (auditeur generate)",
       ]);
+      expect((await audit.health()).problems).toEqual([
+        "auditeur_events has no auditeur_insert_only trigger: apply Auditeur's triggers (auditeur generate)",
+      ]);
       await expect(
         audit.context.run(CONTEXT, () => audit.deny(ExportDenied, { reason: 'no' })),
       ).rejects.toThrow(AuditConfigError);
@@ -236,6 +239,7 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
 
       expect(problems).toContain("auditeur_events is missing: apply Auditeur's migrations");
       expect(problems).toHaveLength(Object.keys(TABLES).length);
+      expect((await instance(db).audit.health()).problems).toEqual(problems);
       await expect(adapter.pendingTenants({ limit: 10 })).rejects.toThrow(AuditConfigError);
     });
 

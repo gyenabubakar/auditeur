@@ -3,7 +3,7 @@ import { ANCHOR_TIMEOUT_MS } from '~/integrity/anchor.ts';
 import { parseCheckpoint } from '~/integrity/checkpoint.ts';
 import type { Checkpoint } from '~/adapter.ts';
 import type { Anchor } from '~/integrity/anchor.ts';
-import { checkS3Place, s3Encode, signS3Request } from './sigv4.ts';
+import { checkS3Place, s3Encode, s3Origin, s3Segment, signS3Request } from './sigv4.ts';
 import type { S3Credentials, SignedRequest } from './sigv4.ts';
 
 export interface S3AnchorOptions extends S3Credentials {
@@ -49,7 +49,7 @@ export function s3Anchor(options: S3AnchorOptions): Anchor {
 
   function url(key: string | null, query: Record<string, string> = {}): URL {
     const path = key === null ? '' : `/${key.split('/').map(s3Encode).join('/')}`;
-    let base = `https://${options.bucket}.s3.${options.region}.amazonaws.com${path || '/'}`;
+    let base = `${s3Origin(options.bucket, options.region)}${path || '/'}`;
 
     if (options.endpoint !== undefined) {
       base = `${options.endpoint.replace(/\/$/, '')}/${s3Encode(options.bucket)}${path}`;
@@ -78,7 +78,7 @@ export function s3Anchor(options: S3AnchorOptions): Anchor {
   }
 
   function keyOf(tenantId: string, sequence: number): string {
-    return `${prefix}${tenantId}/${String(sequence).padStart(20, '0')}.json`;
+    return `${prefix}${s3Segment(tenantId)}/${String(sequence).padStart(20, '0')}.json`;
   }
 
   async function read(key: string, versionId: string | null): Promise<Checkpoint | null> {
@@ -202,7 +202,7 @@ export function s3Anchor(options: S3AnchorOptions): Anchor {
     },
 
     async *list(tenantId) {
-      for await (const [key, versionId] of copies(`${prefix}${tenantId}/`)) {
+      for await (const [key, versionId] of copies(`${prefix}${s3Segment(tenantId)}/`)) {
         const checkpoint = await read(key, versionId);
 
         if (checkpoint !== null) yield checkpoint;

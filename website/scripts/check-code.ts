@@ -15,26 +15,30 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compile } from '@mdx-js/mdx';
 import remarkDirective from 'remark-directive';
-import { CACHE_FILE, readCache, twoslashKey } from '../src/lib/twoslash-cache.ts';
-import { docsTwoslasher } from '../src/lib/twoslash.ts';
-import type { TwoslashEntry } from '../src/lib/twoslash-cache.ts';
+import { CACHE_FILE, readCache, twoslashKey } from '#lib/twoslash-cache.ts';
+import { docsTwoslasher } from '#lib/twoslash.ts';
+import type { TwoslashEntry } from '#lib/twoslash-cache.ts';
+
+function listContentFiles() {
+  return readdirSync('content', { recursive: true, encoding: 'utf8' })
+    .filter((file) => file.endsWith('.mdx'))
+    .sort()
+    .map((file) => join('content', file));
+}
 
 const args = process.argv.slice(2);
 const write = args.includes('--write');
 const explicitFiles = args.filter((arg) => arg !== '--write');
 const checksAll = explicitFiles.length === 0;
-const files = checksAll
-  ? readdirSync('content', { recursive: true, encoding: 'utf8' })
-      .filter((file) => file.endsWith('.mdx'))
-      .sort()
-      .map((file) => join('content', file))
-  : explicitFiles;
+const files = checksAll ? listContentFiles() : explicitFiles;
 
 const problems: string[] = [];
 let hasStale = false;
 const fresh: Record<string, TwoslashEntry> = {};
 const saved = readCache();
 const FENCE = /^```(\w+)([^\n]*)\n([\s\S]*?)^```$/gm;
+const REFRESH_HINT =
+  '\n\nTo save the types again, run `pnpm --filter @auditeur/website check-code --write`.';
 
 for (const file of files) {
   const source = readFileSync(file, 'utf8');
@@ -64,16 +68,16 @@ for (const file of files) {
       const result = docsTwoslasher()(code, lang);
       fresh[key] = {
         code: result.code,
-        queries: result.queries.map(({ line, character, text }) => ({
-          line,
-          character,
-          text: text ?? '',
+        queries: result.queries.map((query) => ({
+          line: query.line,
+          character: query.character,
+          text: query.text ?? '',
         })),
-        errors: result.errors.map(({ line, character, text, code }) => ({
-          line,
-          character,
-          text,
-          code: code ?? 0,
+        errors: result.errors.map((error) => ({
+          line: error.line,
+          character: error.character,
+          text: error.text,
+          code: error.code ?? 0,
         })),
       };
     } catch (error) {
@@ -103,16 +107,16 @@ if (!write && checksAll) {
 }
 
 if (problems.length > 0) {
-  const refresh = hasStale
-    ? '\n\nTo save the types again, run `pnpm --filter @auditeur/website check-code --write`.'
-    : '';
+  const refresh = hasStale ? REFRESH_HINT : '';
   console.error(`\n${problems.length} problem(s):\n\n${problems.join('\n\n')}${refresh}`);
   process.exit(1);
 }
 
 if (write) {
   const entries = checksAll ? fresh : { ...saved, ...fresh };
-  const sorted = Object.fromEntries(Object.entries(entries).sort(([a], [b]) => a.localeCompare(b)));
+  const sorted = Object.fromEntries(
+    Object.entries(entries).sort((a, b) => a[0].localeCompare(b[0])),
+  );
   writeFileSync(CACHE_FILE, `${JSON.stringify(sorted, null, 2)}\n`);
   console.log(`\nSaved ${Object.keys(sorted).length} entries.`);
 }

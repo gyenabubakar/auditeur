@@ -251,9 +251,10 @@ export function closeWindow(inTx: InTransaction, request: CloseCoalesceRequest):
       window.action,
       window.keyHash,
       window.windowStart,
+      window.count,
     ]);
 
-    // Another worker closed it first: its summary is already written.
+    // Closed by another worker, or counted again since it was read: the next run takes it.
     if (removed.length === 0 || request.recorded === null) return;
 
     if (request.outbox) {

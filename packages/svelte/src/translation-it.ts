@@ -91,6 +91,7 @@ export const it: AuditTranslation = {
     status: { active: 'In consegna', paused: 'In pausa', failing: 'In errore' },
     health: {
       healthy: 'Tutti gli stream stanno consegnando.',
+      paused: 'Gli stream in pausa non stanno consegnando.',
       failing: (destination, failures) =>
         `${destination}: ${failures} ${failures === 1 ? 'tentativo non riuscito' : 'tentativi non riusciti'}`,
       nextTry: 'Prossimo tentativo',

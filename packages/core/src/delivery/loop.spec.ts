@@ -2,6 +2,28 @@ import { describe, expect, it, vi } from 'vitest';
 import { startLoop } from './loop.ts';
 
 describe('startLoop()', () => {
+  it('keeps going when the onError hook throws', async () => {
+    let runs = 0;
+    const loop = startLoop(
+      async () => {
+        runs += 1;
+
+        if (runs === 1) throw new Error('run failed');
+
+        return { more: false, errors: [new Error('reported')] };
+      },
+      {
+        intervalMs: 5,
+        onError: () => {
+          throw new Error('hook failed');
+        },
+      },
+    );
+
+    await vi.waitFor(() => expect(runs).toBeGreaterThanOrEqual(3));
+    await loop.stop();
+  });
+
   it('keeps the process alive until it is stopped', async () => {
     const refs: boolean[] = [];
     const setTimer = globalThis.setTimeout;

@@ -336,6 +336,10 @@ const role = page.entries[0]?.changes?.after?.role;
 //    ^?
 ```
 
+The types follow what a reader really gets. A field marked `pii()` or `sensitive()` is `string | Redacted` (for a
+string), because a masked or erased value comes back as `{ $redacted: … }`. So `isRedacted()` it before you use it
+as text, as shown under [who may read what](#who-may-read-what). A `secret()` field is its `MaskedSecret`, never the value.
+
 `Event.query()` takes the same options. It always replaces `action:` with its own action, so an `action:` in the
 filter has no effect. It reads through the instance the event is registered with, as the reader of the current
 context: there is no `bind()` for it, so call it inside `audit.context.run()`, as here, or inside a request that

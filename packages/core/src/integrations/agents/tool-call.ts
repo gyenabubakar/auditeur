@@ -247,7 +247,7 @@ function joins(side: 'served' | 'own', remote: boolean, outerSide: 'served' | 'o
  * `auditToolCall()` with a say in how the result is read, for the adapters.
  *
  * Everything the entry needs that a client controls is checked and cut to size before `run`, so
- * a call that ran is always logged. Inside an audited call to the same tool on the same side,
+ * a call that ran is logged, unless it is a successful read and `reads` is `'skip'`. Inside an audited call to the same tool on the same side,
  * the outer call is the entry: this one only runs. A served call is joined only by a served
  * call. A call to another server (`remote`) joins only an outer call of the own agent, so a
  * proxy that forwards a served call upstream logs two entries. Any other call of the own agent

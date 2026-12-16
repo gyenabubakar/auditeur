@@ -1,6 +1,7 @@
 import axe from 'axe-core';
 import { describe, expect, it } from 'vitest';
 import { render } from 'vitest-browser-svelte';
+import { userEvent } from 'vitest/browser';
 import AuditStreamsPage from '$lib/_test/audit-streams-page.svelte';
 import { streamsSource } from '$lib/_test/streams-source.js';
 
@@ -62,6 +63,46 @@ describe('the stream blocks', () => {
     await createWebhook(screen, 'members');
     await expect.element(screen.getByText(/no free-text search/)).toBeInTheDocument();
     await expect.element(screen.getByText('No streams yet.')).toBeInTheDocument();
+  });
+
+  it('hide the filter error once the filter is edited', async () => {
+    const screen = await openPage();
+    const filter = screen.getByRole('combobox', { name: 'Only entries matching' });
+
+    await createWebhook(screen, 'members');
+    await expect.element(screen.getByText(/no free-text search/)).toBeInTheDocument();
+    await filter.fill('members ');
+    await expect.element(screen.getByText(/no free-text search/)).toBeInTheDocument();
+
+    await filter.fill('action:member.*');
+    await expect.element(screen.getByText(/no free-text search/)).not.toBeInTheDocument();
+    await expect.element(filter).toHaveAttribute('aria-invalid', 'false');
+  });
+
+  it('create the stream when Enter is pressed in the filter', async () => {
+    const screen = await openPage();
+
+    await screen.getByLabelText('URL').fill('https://hooks.example.test/audit');
+    await screen.getByLabelText('Signing secret').fill('whsec_test_secret');
+    await screen.getByRole('combobox', { name: 'Only entries matching' }).fill('action:a.b');
+    await userEvent.keyboard('{Escape}{Enter}');
+
+    await expect
+      .element(screen.getByRole('table', { name: 'Log streams' }).getByText('Webhook'))
+      .toBeInTheDocument();
+  });
+
+  it('do not say every stream delivers while all of them are paused', async () => {
+    const screen = await openPage();
+
+    await createWebhook(screen);
+    await expect.element(screen.getByText('Every stream is delivering.')).toBeInTheDocument();
+
+    await screen.getByRole('button', { name: 'Pause' }).click();
+    await expect
+      .element(screen.getByText('Paused streams are not delivering.'))
+      .toBeInTheDocument();
+    await expect.element(screen.getByText('Every stream is delivering.')).not.toBeInTheDocument();
   });
 
   it('pause and resume a stream, and send a test that fails', async () => {

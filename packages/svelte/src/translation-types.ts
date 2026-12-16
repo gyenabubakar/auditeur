@@ -166,6 +166,7 @@ export interface StreamStatusText {
 
 export interface StreamHealthText {
   healthy: string;
+  paused: string;
   failing(destination: string, failures: number): string;
   nextTry: string;
 }

@@ -22,7 +22,7 @@
   setLocalPresets(local.add);
 
   onMount(() => {
-    void log.loadPresets();
+    log.loadPresets().catch(() => {});
   });
 
   function apply(preset: Preset): void {

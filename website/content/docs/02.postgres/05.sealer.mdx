@@ -127,7 +127,7 @@ tenants whose chain moved past their last checkpoint and signs them.
 
 For a long-running Node server. `startSealer()` runs a seal, waits `intervalMs`, and runs again. When a run hits its
 limit and leaves entries behind, it runs again at once. If you set `anchors`, sending the copies runs in a second
-loop, so a slow anchor never delays a seal or a checkpoint; `stop()` ends both.
+loop, so a slow anchor never delays a seal or a checkpoint; `stop()` stops both loops, and stops waiting for a send in progress.
 
 ```ts twoslash title="src/sealer.ts"
 import { pgAdapter } from '@auditeur/postgres/pg';

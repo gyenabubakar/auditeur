@@ -1,5 +1,5 @@
 import type { StorableDestination } from '~/delivery/types.ts';
-import { defaultFetch, failure, pick, requireText, requireUrl, storable } from './shared.ts';
+import { defaultFetch, failure, pick, requireBaseUrl, requireText, storable } from './shared.ts';
 
 export interface SplunkOptions {
   /** The base URL of the HTTP Event Collector, such as `https://splunk.example.com:8088`. */
@@ -16,7 +16,7 @@ export interface SplunkOptions {
 
 /** Sends each entry as one Splunk HTTP Event Collector event. */
 export function splunk(options: SplunkOptions): StorableDestination {
-  const url = requireUrl('splunk', 'url', options.url);
+  const url = requireBaseUrl('splunk', 'url', options.url);
   const token = requireText('splunk', 'token', options.token);
   const source = options.source ?? 'auditeur';
   const sourcetype = options.sourcetype ?? 'auditeur:entry';

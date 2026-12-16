@@ -19,11 +19,8 @@ export type IconOptions = IconifyIconCustomisations & { weight?: IconWeight };
  * Renders "ph-bell" (or "ph:bell") to an SVG string at build time.
  * Phosphor weights are separate icons on Iconify ("bell-duotone"), so `weight` picks the variant; default duotone.
  */
-export function renderIcon(
-  spec: string,
-  { weight = 'duotone', ...customisations }: IconOptions = {},
-  className = '',
-) {
+export function renderIcon(spec: string, options: IconOptions = {}, className = '') {
+  const { weight = 'duotone', ...customisations } = options;
   const [prefix, ...rest] = spec.includes(':') ? spec.split(':') : spec.split('-');
   const set = sets[prefix as keyof typeof sets];
 

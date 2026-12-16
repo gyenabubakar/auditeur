@@ -12,7 +12,11 @@
 {#if streams.streams.length > 0}
   <div class="flex flex-col gap-2" role="status">
     {#if failing.length === 0}
-      <p class="text-muted-foreground text-sm">{text.health.healthy}</p>
+      <p class="text-muted-foreground text-sm">
+        {streams.streams.every((stream) => stream.status === 'active')
+          ? text.health.healthy
+          : text.health.paused}
+      </p>
     {/if}
     {#each failing as stream (stream.streamId)}
       <div class="border-destructive/40 flex flex-col gap-1 rounded-md border p-3 text-sm">

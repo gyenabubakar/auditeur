@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createInstance } from '~/auditeur.ts';
 import { importKek } from '~/crypto.ts';
-import { AuditConfigError } from '~/errors.ts';
+import { AuditConfigError, AuditValidationError } from '~/errors.ts';
 import { defineEvent } from '~/events/index.ts';
 import { generateSigningKey } from '~/integrity/signing.ts';
 import { memoryAdapter } from '~/memory/adapter.ts';
@@ -75,6 +75,22 @@ describe('delivery to a destination that is down', () => {
     // The stream has no filter: its own `stream_created` entry (sequence 1) comes too.
     expect(delivered).toEqual(Array.from({ length: 21 }, (_, index) => index + 1));
     expect(stream).toMatchObject({ status: 'active', failures: 0, lastError: null });
+  });
+});
+
+describe('run limits', () => {
+  it('refuses a seal, delivery or forward limit that is not a whole number of 1 or more', async () => {
+    const audit = createInstance(
+      { database: memoryAdapter(), events: [Pinged], keys: { kek: TEST_KEK } },
+      true,
+    );
+
+    for (const limit of [0, -1, 1.5, Number.NaN]) {
+      await expect(audit.seal({ limit })).rejects.toThrow(AuditValidationError);
+      expect(() => audit.startSealer({ limit })).toThrow(AuditValidationError);
+      await expect(audit.deliver({ limit })).rejects.toThrow(AuditValidationError);
+      expect(() => audit.startDelivery({ limit })).toThrow(AuditValidationError);
+    }
   });
 });
 
@@ -226,6 +242,24 @@ function reachable<T extends object>(adapter: T): { adapter: T; down: boolean } 
 }
 
 describe('split storage', () => {
+  it('refuses a forward limit that is not a whole number of 1 or more', async () => {
+    const audit = createInstance(
+      {
+        database: memoryAdapter(),
+        events: [Pinged],
+        keys: { kek: TEST_KEK },
+        storage: { log: memoryAdapter() },
+        retention: { tiers: { standard: '1y' }, default: 'standard' },
+      },
+      true,
+    );
+
+    for (const limit of [0, -1, 1.5, Number.NaN]) {
+      await expect(audit.forward({ limit })).rejects.toThrow(AuditValidationError);
+      expect(() => audit.startForwarder({ limit })).toThrow(AuditValidationError);
+    }
+  });
+
   it('writes to the outbox in the app transaction, and forward() moves entries to the log database', async () => {
     const intake = memoryAdapter();
     const remote = memoryAdapter();
@@ -523,6 +557,30 @@ describe('alert rules', () => {
     expect(() => make([{ id: 'a', filter: '', throttle: '5 minutes', destination }])).toThrow(
       /not a duration/,
     );
+  });
+
+  it('refuses a filter with a typo, naming the rule', () => {
+    const destination = { type: 'x', send: async () => undefined };
+
+    expect(() =>
+      createInstance(
+        {
+          database: memoryAdapter(),
+          events: [],
+          keys: { kek: TEST_KEK },
+          alerts: [{ id: 'typo', filter: 'actiom:foo', destination }],
+        },
+        true,
+      ),
+    ).toThrow(/Alert typo: the filter is not valid/);
+  });
+
+  it('keeps the state-change defaults to entries that were allowed', () => {
+    const rules = defaultAlerts({ destination: { type: 'x', send: async () => undefined } });
+
+    for (const id of ['admin-granted', 'mfa-disabled', 'api-key-scope-widened']) {
+      expect(rules.find((rule) => rule.id === id)!.filter).toContain('outcome:allowed');
+    }
   });
 
   it('flags a role raised to admin, and API key scopes that grew', () => {

@@ -21,7 +21,10 @@ const KOFI = { id: 'usr_kofi', email: 'kofi@acme.dev', name: 'Kofi Mensah' };
 const ROLES: Record<string, string> = { usr_ada: 'admin', usr_jon: 'editor', usr_sam: 'member' };
 const READERS: Record<Reader, typeof ADA> = { ada: ADA, jon: JON, sam: SAM };
 
-const asUser = (user: typeof ADA): ActorInput => ({ type: 'user', user });
+function asUser(user: typeof ADA): ActorInput {
+  return { type: 'user', user };
+}
+
 const ciDeploy: ActorInput = {
   type: 'api_key',
   key: { id: 'key_ci', name: 'ci-deploy', prefix: 'ak_ci' },
@@ -37,28 +40,36 @@ const QUESTIONS = [
 async function write() {
   // Internal events take their time from the database clock, so the clock is moved before each write.
   let now = new Date('2026-12-10T09:20:47.000Z');
-  const at = (iso: string) => (now = new Date(iso));
+  function at(iso: string) {
+    now = new Date(iso);
+  }
+
   const audit = createTestAudit({
     clock: () => now,
     events: [MemberRoleUpdated, MemberRemoved, ApiKeyCreated, ApiKeyRevoked, AuthLoginFailed],
-    authorize: ({ reader }) => {
-      const actor = reader?.actor;
-      const id = actor?.type === 'user' ? ('user' in actor ? actor.user.id : actor.id) : undefined;
+    authorize: (context) => {
+      const actor = context.reader?.actor;
+      let id: string | undefined;
+      if (actor?.type === 'user') id = 'user' in actor ? actor.user.id : actor.id;
+
       const role = id === undefined ? undefined : ROLES[id];
 
       if (role === 'admin') return { allow: true, pii: 'decrypt' };
+
       if (role === 'editor') return { allow: true, pii: 'mask' };
 
       return { allow: false };
     },
   });
-  const as = (actor: ActorInput, requestId: string) =>
-    audit.bind({
+
+  function as(actor: ActorInput, requestId: string) {
+    return audit.bind({
       tenantId: TENANT,
       actor,
       requestId,
       origin: { country: 'GH', ip: '203.0.113.9' },
     });
+  }
 
   // The memory database takes any object as the app's transaction (createTestAudit sets acceptAnyTx), but its
   // MemoryTx type is not exported.
@@ -84,6 +95,7 @@ async function write() {
     tx,
     target: { id: 'key_old', name: 'old-deploy' },
   });
+
   at('2026-12-10T16:05:51.000Z');
   await as(asUser(ADA), 'req_4d').log(MemberRemoved, {
     tx,

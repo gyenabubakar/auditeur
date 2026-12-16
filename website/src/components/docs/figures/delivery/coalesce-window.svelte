@@ -15,7 +15,11 @@
 
   const firing = $derived(fired > 0 && fired < TIMES.length);
   const counted = $derived(closed ? 0 : fired);
-  const clock = $derived(closed ? '10:10:04' : fired === 0 ? '10:02:00' : TIMES[fired - 1]);
+  const clock = $derived.by(() => {
+    if (closed) return '10:10:04';
+    if (fired === 0) return '10:02:00';
+    return TIMES[fired - 1];
+  });
 
   const title = $derived.by(() => {
     if (closed) return 'The window ended: deliver() writes one summary with the exact count';

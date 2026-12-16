@@ -41,7 +41,12 @@
     </div>
     {#if data.canRead}
     <div class="flex flex-wrap items-center gap-2 text-sm">
-      {#if data.verified.ok}
+      {#if data.verified.ok && data.verified.notes.length > 0}
+        <Badge variant="outline" title={data.verified.notes.join(' ')}>
+          Chain checked, not fully verified: {data.verified.notes.length}
+          {data.verified.notes.length === 1 ? 'note' : 'notes'}
+        </Badge>
+      {:else if data.verified.ok}
         <Badge variant="secondary">
           Chain verified: {data.verified.checked} entries, {data.verified.checkpoints} signed checkpoints
         </Badge>

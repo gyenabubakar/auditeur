@@ -37,7 +37,7 @@
 
   function at(months: number) {
     if (months >= 120) return 100;
-    const i = SCALE.findIndex(([m]) => m > months);
+    const i = SCALE.findIndex((point) => point[0] > months);
     const [m0, p0] = SCALE[i - 1];
     const [m1, p1] = SCALE[i];
     return p0 + ((months - m0) / (m1 - m0)) * (p1 - p0);
@@ -47,21 +47,39 @@
   let purged = $state<number[]>([]);
   let report = $state<{ tier: Tier; deleted: number }[] | null>(null);
 
-  const cutoff = (tier: Tier) => TIERS.find((t) => t.tier === tier)!.months;
-  const ageOf = (entry: Entry) => entry.age + passed;
-  const past = (entry: Entry) => ageOf(entry) > cutoff(entry.tier);
+  function cutoff(tier: Tier) {
+    return TIERS.find((t) => t.tier === tier)!.months;
+  }
+
+  function ageOf(entry: Entry) {
+    return entry.age + passed;
+  }
+
+  function past(entry: Entry) {
+    return ageOf(entry) > cutoff(entry.tier);
+  }
+
   const due = $derived(START.filter((e) => !purged.includes(e.id) && past(e) && !e.held));
 
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const today = $derived(`10 ${MONTHS[(11 + passed) % 12]} ${2026 + Math.floor((11 + passed) / 12)}`);
 
-  const title = $derived(
-    report
-      ? `purge() deleted ${report.reduce((n, r) => n + r.deleted, 0)}${START.some((e) => e.held && past(e)) ? '; the held entry stays' : ''}`
-      : due.length > 0
-        ? `${due.length} ${due.length === 1 ? 'entry is' : 'entries are'} past retention: run purge()`
-        : 'Move time on and watch entries cross their cutoff',
-  );
+  const title = $derived.by(() => {
+    if (report) {
+      const deleted = report.reduce((n, r) => n + r.deleted, 0);
+      const held = START.some((e) => e.held && past(e)) ? '; the held entry stays' : '';
+
+      return `purge() deleted ${deleted}${held}`;
+    }
+
+    if (due.length > 0) {
+      const verb = due.length === 1 ? 'entry is' : 'entries are';
+
+      return `${due.length} ${verb} past retention: run purge()`;
+    }
+
+    return 'Move time on and watch entries cross their cutoff';
+  });
 
   function move(months: number) {
     passed += months;

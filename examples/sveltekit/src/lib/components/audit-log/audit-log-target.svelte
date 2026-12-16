@@ -9,10 +9,10 @@
   const view = getAuditLogView();
 </script>
 
-{#if view.target}
-  <bdi>{@render view.target(target)}</bdi>
-{:else if isRedacted(target.name)}
+{#if isRedacted(target.name)}
   <span><bdi>{target.type}</bdi> <Hidden value={target.name} /></span>
+{:else if view.target}
+  <bdi>{@render view.target(target)}</bdi>
 {:else}
   <bdi>{target.name ?? `${target.type} ${target.id}`}</bdi>
 {/if}

@@ -19,13 +19,13 @@ export async function getStaticPaths() {
     };
   });
 
-  const lessonPaths = new Set(lessons.map(({ params }) => params.path));
+  const lessonPaths = new Set(lessons.map((lesson) => lesson.params.path));
   const others = (await getPages())
     .map((page) => ({
       params: { path: hrefOf(page.id).slice(1, -1) },
       props: { label: site.name, title: page.data.title, description: page.data.description },
     }))
-    .filter(({ params }) => !lessonPaths.has(params.path));
+    .filter((other) => !lessonPaths.has(other.params.path));
 
   return [
     ...others,
@@ -45,8 +45,8 @@ export async function getStaticPaths() {
   ];
 }
 
-export async function GET({ props }: APIContext) {
-  const png = await renderCard(props as Card);
+export async function GET(context: APIContext) {
+  const png = await renderCard(context.props as Card);
 
   return new Response(new Uint8Array(png), { headers: { 'Content-Type': 'image/png' } });
 }

@@ -1,4 +1,5 @@
 import { AuditConfigError } from '~/errors.ts';
+import { s3Origin } from '~/integrity/anchors/sigv4.ts';
 import type { DestinationSpec, StorableDestination } from '~/delivery/types.ts';
 import { datadog } from './datadog.ts';
 import { otlp } from './otlp.ts';
@@ -45,7 +46,7 @@ export function destinationUrls(spec: DestinationSpec): string[] {
       return [String(config.url)];
 
     case 's3':
-      return config.endpoint === undefined ? [] : [String(config.endpoint)];
+      return [String(config.endpoint ?? s3Origin(String(config.bucket), String(config.region)))];
 
     case 'datadog':
       return [`https://http-intake.logs.${String(config.site ?? 'datadoghq.com')}`];

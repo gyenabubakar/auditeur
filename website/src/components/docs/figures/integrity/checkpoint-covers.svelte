@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Steps from '../steps.svelte';
+  import Steps from '$components/docs/figures/steps.svelte';
 
   /*
    * A checkpoint signs the hash at one sequence, and each hash covers the one before it, so the signature covers the

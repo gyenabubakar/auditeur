@@ -1,7 +1,13 @@
 import { toBase64, utf8 } from '~/encoding.ts';
-import { checkS3Place, s3Encode, signS3Request } from '~/integrity/anchors/sigv4.ts';
+import {
+  checkS3Place,
+  s3Encode,
+  s3Origin,
+  s3Segment,
+  signS3Request,
+} from '~/integrity/anchors/sigv4.ts';
 import type { StorableDestination } from '~/delivery/types.ts';
-import { defaultFetch, expectOk, pick, requireText, requireUrl, storable } from './shared.ts';
+import { defaultFetch, expectOk, pick, requireBaseUrl, requireText, storable } from './shared.ts';
 
 export interface S3Options {
   bucket: string;
@@ -39,8 +45,8 @@ export function s3(options: S3Options): StorableDestination {
 
   checkS3Place('s3', { bucket, region, prefix });
 
-  if (options.endpoint !== undefined) requireUrl('s3', 'endpoint', options.endpoint);
-
+  const endpoint =
+    options.endpoint === undefined ? undefined : requireBaseUrl('s3', 'endpoint', options.endpoint);
   const send = defaultFetch(options.fetch);
   const credentials = { accessKeyId, secretAccessKey, region, ...pick(options, ['sessionToken']) };
   const config = {
@@ -48,7 +54,8 @@ export function s3(options: S3Options): StorableDestination {
     region,
     accessKeyId,
     secretAccessKey,
-    ...pick(options, ['sessionToken', 'endpoint', 'prefix', 'lockDays']),
+    ...pick(options, ['sessionToken', 'prefix', 'lockDays']),
+    ...(endpoint === undefined ? {} : { endpoint }),
   };
 
   return storable({ type: 's3', config }, async (batch) => {
@@ -58,16 +65,16 @@ export function s3(options: S3Options): StorableDestination {
 
     const date = new Date(first.recordedAt).toISOString().slice(0, 10).replaceAll('-', '/');
     const key = [
-      `${prefix}${batch.tenantId}`,
-      batch.streamId,
+      `${prefix}${s3Segment(batch.tenantId)}`,
+      s3Segment(batch.streamId),
       date,
       `${pad(batch.fromSequence)}-${pad(batch.toSequence)}.ndjson`,
     ].join('/');
     const path = `/${key.split('/').map(s3Encode).join('/')}`;
-    let base = `https://${bucket}.s3.${region}.amazonaws.com${path}`;
+    let base = `${s3Origin(bucket, region)}${path}`;
 
-    if (options.endpoint !== undefined) {
-      base = `${options.endpoint.replace(/\/$/, '')}/${s3Encode(bucket)}${path}`;
+    if (endpoint !== undefined) {
+      base = `${endpoint.replace(/\/$/, '')}/${s3Encode(bucket)}${path}`;
     }
 
     const url = new URL(base);

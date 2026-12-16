@@ -91,6 +91,7 @@ export const ptBR: AuditTranslation = {
     status: { active: 'Entregando', paused: 'Pausado', failing: 'Com falhas' },
     health: {
       healthy: 'Todos os streams estão entregando.',
+      paused: 'Streams pausados não estão entregando.',
       failing: (destination, failures) =>
         `${destination}: ${failures} ${failures < 2 ? 'tentativa com falha' : 'tentativas com falha'}`,
       nextTry: 'Próxima tentativa',

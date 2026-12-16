@@ -686,7 +686,7 @@ people behind API keys and agents, affected users. Use them to link to your own 
 
 ```svelte
 <script lang="ts">
-  import { isRedacted, userLabel } from '#lib/components/audit-log/format.js';
+  import { userLabel } from '#lib/components/audit-log/format.js';
 </script>
 
 <AuditLog.Root {source}>
@@ -694,15 +694,16 @@ people behind API keys and agents, affected users. Use them to link to your own 
     <a href="/members/{view.id}">{userLabel(view)}</a>
   {/snippet}
   {#snippet target(view)}
-    <a href="/{view.type}s/{view.id}">{isRedacted(view.name) ? view.id : (view.name ?? view.id)}</a>
+    <a href="/{view.type}s/{view.id}">{typeof view.name === 'string' ? view.name : view.id}</a>
   {/snippet}
   ...
 </AuditLog.Root>
 ```
 
-When both the name and the email of a person are hidden from the reader, the blocks show the "hidden" badge and do
-not call your `user` snippet. When only one is hidden, `userLabel()` gives the first one the reader may see, else
-the ID. The `target` snippet is called even when the target's name is hidden, so check it with `isRedacted()`.
+When both the name and the email of a person are hidden from the reader, or erased, the blocks show the "hidden"
+badge and do not call your `user` snippet. When only one is hidden, `userLabel()` gives the first one the reader may
+see, else the ID. A target whose name is hidden or erased shows the same badge, and your `target` snippet is not
+called for it either.
 
 ## Languages
 

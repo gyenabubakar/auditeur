@@ -76,6 +76,18 @@ export function checkS3Place(owner: string, place: S3Place): void {
   }
 }
 
+/** The host S3 uses for a bucket when there is no custom endpoint. */
+export function s3Origin(bucket: string, region: string): string {
+  return `https://${bucket}.s3.${region}.amazonaws.com`;
+}
+
+/** A tenant or stream ID as exactly one key segment: `/` is encoded, `.` and `..` are refused. */
+export function s3Segment(id: string): string {
+  if (id === '.' || id === '..') throw new Error(`"${id}" cannot be used in an S3 key`);
+
+  return s3Encode(id);
+}
+
 /** Encodes one path segment or query value as S3 wants: RFC 3986, nothing else left as is. */
 export function s3Encode(text: string): string {
   return encodeURIComponent(text).replaceAll(

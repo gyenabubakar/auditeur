@@ -1,8 +1,9 @@
 import type { JsonObject } from '~/canonicalize.ts';
+import type { MaskedSecret } from '~/crypto.ts';
 import type { QueryOptions, QueryPage } from '~/query/read.ts';
 import type { AuditEntryView, ChangesView, Description } from '~/query/view.ts';
 import type { AnySchema } from '~/schema.ts';
-import type { AuditEntry, EventSource } from '~/types.ts';
+import type { AuditEntry, EventSource, Hidden } from '~/types.ts';
 import type { UpcastPayload } from './define-event.ts';
 import type {
   AffectedUserMode,
@@ -12,12 +13,47 @@ import type {
   LogInput,
   StageInput,
 } from './inputs.ts';
-import type { PrivacyMarker } from './markers.ts';
+import type { PrivacyMarker, SecretMarker } from './markers.ts';
+
+/**
+ * `T` as a reader gets it, where `Path` is its dot path in the entry: a `pii()` or `sensitive()`
+ * field can be `Redacted`, a `secret()` field is its `MaskedSecret`. Arrays and dates are
+ * leaves, as in `PrivacyPath`.
+ */
+export type ReadValue<T, P, Path extends string> = Path extends keyof P
+  ? P[Path] extends SecretMarker
+    ? MaskedSecret
+    : Hidden<T>
+  : T extends readonly unknown[] | Date
+    ? T
+    : T extends object
+      ? string extends keyof T
+        ? RecordReadValue<T, P, Extract<keyof P, `${Path}.${string}`>>
+        : { [K in keyof T]: ReadValue<T[K], P, `${Path}.${K & string}`> }
+      : T;
+
+/**
+ * A record's values when a marker names one of its keys: the key is not in the type, so any
+ * value may be the marked one.
+ */
+type RecordReadValue<T, P, Marked> = [Marked] extends [never]
+  ? T
+  : {
+      [K in keyof T]:
+        | Hidden<T[K]>
+        | (Marked extends keyof P
+            ? P[Marked] extends SecretMarker
+              ? MaskedSecret
+              : never
+            : never);
+    };
 
 /** An event's entries as `Event.query()` returns them. */
 export type TypedView<D extends EventDef> = AuditEntryView<
-  [D['changes']] extends [never] ? null : ChangesView<D['changes']> | null,
-  [D['metadata']] extends [never] ? JsonObject : D['metadata']
+  [D['changes']] extends [never]
+    ? null
+    : ChangesView<ReadValue<D['changes'], D['privacy'], 'changes'>> | null,
+  [D['metadata']] extends [never] ? JsonObject : ReadValue<D['metadata'], D['privacy'], 'metadata'>
 >;
 
 /** What every event has, whatever its types. */

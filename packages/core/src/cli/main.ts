@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { AuditError } from '~/errors.ts';
+import { moduleUrl } from './module-url.ts';
 import { runCli } from './run.ts';
 import type { DatabaseCli } from './run.ts';
 
@@ -74,10 +75,7 @@ try {
     now: () => new Date(),
     env: process.env,
     loadModule: async (path) => {
-      // oxlint-disable-next-line import/no-nodejs-modules -- the command line runs on Node
-      const { pathToFileURL } = await import('node:url');
-
-      return import(new URL(path, pathToFileURL(`${process.cwd()}/`)).href);
+      return import(moduleUrl(path));
     },
     writeFile: async (path, content) => {
       // oxlint-disable-next-line import/no-nodejs-modules -- the command line runs on Node

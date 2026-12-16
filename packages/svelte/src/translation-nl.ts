@@ -91,6 +91,7 @@ export const nl: AuditTranslation = {
     status: { active: 'Levert', paused: 'Gepauzeerd', failing: 'Mislukt' },
     health: {
       healthy: 'Alle streams leveren.',
+      paused: 'Gepauzeerde streams leveren niet.',
       failing: (destination, failures) =>
         `${destination}: ${failures} ${failures === 1 ? 'mislukte poging' : 'mislukte pogingen'}`,
       nextTry: 'Volgende poging',

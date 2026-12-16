@@ -91,6 +91,7 @@ export const ko: AuditTranslation = {
     status: { active: '전송 중', paused: '일시 중지됨', failing: '실패 중' },
     health: {
       healthy: '모든 스트림이 전송 중입니다.',
+      paused: '일시 중지된 스트림은 전송되지 않습니다.',
       failing: (destination, failures) => `${destination}: ${failures}회 실패`,
       nextTry: '다음 시도',
     },

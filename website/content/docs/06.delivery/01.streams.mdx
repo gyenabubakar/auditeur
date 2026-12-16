@@ -213,6 +213,9 @@ S3 writes each batch under a key that sorts by tenant, stream, day and sequence:
 auditeur/tenant_acme/stream_01JF8Q2W7CK3V9T5XHZ4M6B1RA/2026/12/10/00000000000000001204-00000000000000001206.ndjson
 ```
 
+The tenant ID and the stream ID are each one part of the key: a `/` or any other character outside letters, digits
+and `-._~` is percent-encoded, so `team/a` becomes `team%2Fa`. The IDs `.` and `..` are refused.
+
 ## Only sealed entries, at least once
 
 A stream reads the sealed log, from its cursor. The cursor moves only after the destination accepts a batch (an
@@ -468,7 +471,7 @@ export async function POST(request: Request): Promise<Response> {
 ```
 
 `verifyWebhookSignature()` refuses a signature more than 5 minutes old (or 5 minutes in the future), so a request
-someone captured cannot be sent again later. Change the limit with `toleranceSeconds`.
+someone captured cannot be sent again later. Change the limit with `toleranceSeconds`. A negative or non-finite value (`NaN`, `Infinity`) makes every check fail.
 
 A receiver that does not use Auditeur can check the signature with its own HMAC. In Node, with no package:
 

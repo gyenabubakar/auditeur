@@ -91,6 +91,7 @@ export const zhCN: AuditTranslation = {
     status: { active: '投递中', paused: '已暂停', failing: '失败' },
     health: {
       healthy: '所有日志流均在正常投递。',
+      paused: '已暂停的日志流不会投递。',
       failing: (destination, failures) => `${destination}：失败 ${failures} 次`,
       nextTry: '下次重试',
     },

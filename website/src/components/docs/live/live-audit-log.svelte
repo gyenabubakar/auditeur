@@ -1,6 +1,7 @@
 <script lang="ts">
   import * as AuditLog from '$registry/audit-log/index.js';
-  import { acmeSource, type Reader } from './acme-source';
+  import { acmeSource } from './acme-source';
+  import type { Reader } from './acme-source';
 
   /** `readers`: show a switch to read the same log as Ada (admin), Jon (editor) or Sam (member). */
   let { readers = false }: { readers?: boolean } = $props();

@@ -88,8 +88,10 @@
   let stage = $state(0);
 
   const links = $derived(linksAt(stage));
-  const changed = (index: number, field: 'bodyHash' | 'prevHash' | 'hash') =>
-    links[index]![field] !== ORIGINAL[index]![field];
+
+  function changed(index: number, field: 'bodyHash' | 'prevHash' | 'hash') {
+    return links[index]![field] !== ORIGINAL[index]![field];
+  }
 
   const problems = $derived.by(() => {
     const found: { kind: string; sequence: number; eventId: string }[] = [];
@@ -107,9 +109,17 @@
     return found;
   });
 
-  const short = (hash: string | null) => (hash === null ? 'null' : `${hash.slice(0, 8)}…`);
-  const shortId = (id: string) => `${id.slice(0, 4)}…${id.slice(-3)}`;
-  const broken = (index: number) => index > 0 && links[index]!.prevHash !== links[index - 1]!.hash;
+  function short(hash: string | null) {
+    return hash === null ? 'null' : `${hash.slice(0, 8)}…`;
+  }
+
+  function shortId(id: string) {
+    return `${id.slice(0, 4)}…${id.slice(-3)}`;
+  }
+
+  function broken(index: number) {
+    return index > 0 && links[index]!.prevHash !== links[index - 1]!.hash;
+  }
 </script>
 
 <div class="hc">

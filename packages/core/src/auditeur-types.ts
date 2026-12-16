@@ -230,7 +230,11 @@ export interface Health {
    * `pending`. Alert when `oldestPendingMs` passes about 60 s. `null` without split storage.
    */
   outbox: OutboxHealth | null;
-  /** What is wrong with the database tables, of both databases with split storage. */
+  /**
+   * What is wrong with the database tables, of both databases with split storage. While there are
+   * problems, the checks that read the tables are skipped: `outbox` is `null`, and `anchors` and
+   * `streams` are empty.
+   */
   problems: string[];
   /** `false` when this instance knows no signing key: checkpoints cannot be made or checked. */
   signed: boolean;

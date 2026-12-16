@@ -43,8 +43,9 @@ export async function getCourse(): Promise<Chapter[]> {
       // By folder, not "the last chapter": a section whose index is missing must fail, not merge into the one before.
       const chapter = chapters.find((candidate) => candidate.id.split('/')[0] === folder);
 
-      if (!chapter)
+      if (!chapter) {
         throw new Error(`content/docs/${folder}/ has no index page, so ${id} has no section.`);
+      }
 
       const label = `${chapter.label}.${chapter.pages.length + 1}`;
       chapter.pages.push(toLesson(entry, id, label));

@@ -118,7 +118,8 @@ A rule whose send fails keeps its place and tries again, later each time, as a s
 ### The default rules
 
 `defaultAlerts({ destination, throttle })` returns six rules most teams want. Each has a 5-minute throttle unless you
-pass another.
+pass another. The first three describe a change that happened, so they only match entries with `outcome:allowed`: a
+denied attempt does not fire them.
 
 | Rule ID                 | Fires on                                                                                                                                                                                                              |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

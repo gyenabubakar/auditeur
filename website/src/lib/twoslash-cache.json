@@ -456,7 +456,7 @@
       {
         "line": 8,
         "character": 66,
-        "text": "Property 'signingSecret' does not exist on type 'Omit<{ url: string; signingSecret: string; }, \"signingSecret\">'.",
+        "text": "Property 'signingSecret' does not exist on type '{ url: string; }'.",
         "code": 2339
       }
     ]

@@ -9,7 +9,10 @@
 
   let start = $state(4);
 
-  const inPeriod = (index: number) => index >= FROM && index <= TO;
+  function inPeriod(index: number) {
+    return index >= FROM && index <= TO;
+  }
+
   const missing = $derived([
     ...MONTHS.filter((_, index) => inPeriod(index) && index < start),
     ...(inPeriod(start) ? [`early ${MONTHS[start]}`] : []),

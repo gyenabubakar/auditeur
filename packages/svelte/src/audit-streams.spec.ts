@@ -48,7 +48,33 @@ describe('AuditStreamsState', () => {
 
     expect(await state.pause('s1')).toBe(true);
     expect(state.streams[0]?.status).toBe('paused');
-    expect(state.busy).toBeNull();
+    expect(state.busy).toEqual([]);
+  });
+
+  it('keeps each stream busy until its own action ends', async () => {
+    const source = memorySource();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const state = new AuditStreamsState({
+      ...source,
+      test: async (id) => {
+        if (id === 's1') await gate;
+
+        return { ok: true } as never;
+      },
+    });
+
+    const slow = state.test('s1');
+    await state.test('s2');
+
+    expect(state.busy).toEqual(['s1']);
+
+    release();
+    await slow;
+
+    expect(state.busy).toEqual([]);
   });
 
   it('keeps a failed action error and returns undefined', async () => {

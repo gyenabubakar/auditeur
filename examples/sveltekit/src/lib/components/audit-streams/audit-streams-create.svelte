@@ -24,7 +24,7 @@
 
   let chosen = $state<DestinationType | null>(null);
   let values = $state<Record<string, string>>({});
-  let filterError = $state.raw<AuditFilterError | null>(null);
+  let failure = $state.raw<{ error: AuditFilterError; text: string } | null>(null);
 
   const type = $derived(chosen ?? types.items[0] ?? null);
   const fields: readonly DestinationField[] = $derived(type === null ? [] : destinations[type]);
@@ -33,13 +33,17 @@
     addDestination: types.add,
     addFilter: filters.add,
     get filterError() {
-      return filterError;
+      return failure !== null && failure.text === typedFilter() ? failure.error : null;
     },
   });
 
+  function typedFilter(): string {
+    return filters.items[0]?.text.trim() ?? '';
+  }
+
   /** The filter typed, or `undefined` for every entry. Throws when it does not parse. */
   function filterOf(): CreateStreamInputValue['filter'] {
-    const typed = filters.items[0]?.text.trim() ?? '';
+    const typed = typedFilter();
 
     return typed === '' ? undefined : parseFilter(typed);
   }
@@ -53,11 +57,11 @@
 
     try {
       filter = filterOf();
-      filterError = null;
+      failure = null;
     } catch (error) {
       if (!(error instanceof AuditFilterError)) throw error;
 
-      filterError = error;
+      failure = { error, text: typedFilter() };
       return;
     }
 
@@ -119,7 +123,7 @@
     <p role="alert" class="text-destructive text-sm">{streams.error.message}</p>
   {/if}
 
-  <Button type="submit" class="self-start" disabled={type === null || streams.busy === 'new'}>
+  <Button type="submit" class="self-start" disabled={type === null || streams.busy.includes('new')}>
     {text.submit}
   </Button>
 </form>

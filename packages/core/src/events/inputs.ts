@@ -123,6 +123,8 @@ export interface EventDef {
   affectedUser: AffectedUserMode;
   source: EventSource;
   standalone: boolean;
+  /** The event's privacy map, which decides how a read shows each field. */
+  privacy?: unknown;
   /** What `describe` gets: the read view without the `secret()` fields. */
   describeInput?: unknown;
 }

@@ -10,7 +10,7 @@ const pages = defineCollection({
   loader: glob({
     pattern: '**/*.{md,mdx}',
     base: './content',
-    generateId: ({ entry }) => entry.replace(/\.mdx?$/, ''),
+    generateId: (options) => options.entry.replace(/\.mdx?$/, ''),
   }),
   schema: z.object({
     title: z.string(),

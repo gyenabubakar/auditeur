@@ -12,7 +12,8 @@ export type Env = Readonly<Record<string, string | undefined>>;
  * An anchor to read from, as `verify --anchor` names it:
  *
  * - `s3://bucket/prefix/`: an S3 bucket with Object Lock. `AWS_ACCESS_KEY_ID`,
- *   `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, and `AWS_ENDPOINT_URL` for S3-compatible stores.
+ *   `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_SESSION_TOKEN` for temporary
+ *   credentials (assumed roles, SSO), and `AWS_ENDPOINT_URL` for S3-compatible stores.
  * - `r2://bucket/prefix/`: a Cloudflare R2 bucket with a lock rule. `CLOUDFLARE_ACCOUNT_ID`,
  *   and the R2 token's S3 keys in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
  * - `file:path/to/anchor.ndjson`: a file anchor.
@@ -71,6 +72,7 @@ export function anchorFrom(value: string, env: Env): Anchor {
   };
 
   if (prefix !== undefined) options.prefix = prefix;
+  if (env.AWS_SESSION_TOKEN) options.sessionToken = env.AWS_SESSION_TOKEN;
   if (env.AWS_ENDPOINT_URL !== undefined) options.endpoint = env.AWS_ENDPOINT_URL;
 
   return s3Anchor(options);

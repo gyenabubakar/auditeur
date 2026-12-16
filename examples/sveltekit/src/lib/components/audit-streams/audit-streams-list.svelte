@@ -41,6 +41,7 @@
       {#each streams.streams as stream (stream.streamId)}
         {@const id = stream.streamId}
         {@const test = streams.tests[id]}
+        {@const busy = streams.busy.includes(id)}
         <Table.Row>
           <Table.Cell class="font-medium">{destinationLabel(text, stream.destinationType)}</Table.Cell>
           <Table.Cell>
@@ -73,24 +74,24 @@
               <Button
                 variant="outline"
                 size="sm"
-                disabled={streams.busy === id}
+                disabled={busy}
                 onclick={() => streams.test(id)}
               >
                 {labels.test}
               </Button>
               {#if stream.status === 'paused'}
-                <Button variant="outline" size="sm" disabled={streams.busy === id} onclick={() => streams.resume(id)}>
+                <Button variant="outline" size="sm" disabled={busy} onclick={() => streams.resume(id)}>
                   {labels.resume}
                 </Button>
               {:else}
-                <Button variant="outline" size="sm" disabled={streams.busy === id} onclick={() => streams.pause(id)}>
+                <Button variant="outline" size="sm" disabled={busy} onclick={() => streams.pause(id)}>
                   {labels.pause}
                 </Button>
               {/if}
               <Button
                 variant={confirming === id ? 'destructive' : 'ghost'}
                 size="sm"
-                disabled={streams.busy === id}
+                disabled={busy}
                 onclick={() => remove(id)}
                 onblur={() => confirming === id && (confirming = null)}
               >

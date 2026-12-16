@@ -299,7 +299,7 @@ file, another tool's secret.
 [`authorize` function](/docs/reading/querying/#who-may-read-what) allows it, and you can
 [redact one entry](/docs/privacy/requests/#redacting-one-entry) later.
 
-**Text a client chooses is made safe and cut to size**, so the entry can always be written after the tool ran. A tool
+**Text a client chooses is made safe and cut to size**, so the entry can be written after the tool ran (a successful read is not written when `reads` is `'skip'`). A tool
 name, a `toolCallId`, an argument name, `model`, `session` and `clientId` are cut to 200 characters. An error message
 and an approval reason are cut to 2,000. A lone surrogate becomes U+FFFD. A value from `keep` that cannot be stored (an
 object with a key that starts with `$`, a lone surrogate) is masked, and its name goes in `invalidArguments`.

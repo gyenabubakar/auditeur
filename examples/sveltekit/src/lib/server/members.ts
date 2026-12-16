@@ -53,11 +53,9 @@ export async function changeRole(change: RoleChange): Promise<RoleChangeResult> 
     if (change.actor.role !== 'admin') {
       const member = await findMember(change.memberId);
 
-      if (member === null) return 'not_found';
-
       // A denial commits on its own: there is no business change to tie it to.
       await MemberRoleChangeDenied.deny({
-        target: { id: member.id, name: member.name },
+        target: { id: change.memberId, name: member?.name ?? change.memberId },
         reason: 'Only admins can change roles',
       });
 

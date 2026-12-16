@@ -1,4 +1,4 @@
-import { startLoop } from '~/delivery/loop.ts';
+import { checkRunLimit, startLoop } from '~/delivery/loop.ts';
 import { AuditAdapterError } from '~/errors.ts';
 import type { DatabaseAdapter, SealResult } from '~/adapter.ts';
 import type { Sealer, SealerOptions, SealRun, SealRunOptions } from '~/auditeur-types.ts';
@@ -25,6 +25,8 @@ export interface SealPass extends SealRunOptions {
 
 /** Seals each tenant's pending entries, then signs checkpoints and certificates, and anchors. */
 export async function seal(deps: SealDeps, runOptions: SealPass = {}): Promise<SealRun> {
+  checkRunLimit(runOptions.limit);
+
   const { db } = deps;
   const anchor = runOptions.anchor ?? true;
   const limit = runOptions.limit ?? DEFAULT_SEAL_LIMIT;
@@ -118,9 +120,11 @@ export interface SealerDeps {
 
 /**
  * Sealing and anchoring run in two loops, so a slow anchor never delays a seal or a checkpoint.
- * `stop()` also ends a send to an anchor that is in progress.
+ * `stop()` stops waiting for a send to an anchor that is in progress; it does not cancel it.
  */
 export function startSealer(deps: SealerDeps, options: SealerOptions): Sealer {
+  checkRunLimit(options.limit);
+
   const loopOptions = {
     intervalMs: options.intervalMs ?? DEFAULT_SEAL_INTERVAL_MS,
     onError: options.onError ?? ((error: unknown) => console.error('auditeur sealer:', error)),

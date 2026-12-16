@@ -13,10 +13,14 @@
     locale?: string | undefined;
     /**
      * Renders a person everywhere the blocks show one, such as a link to them: actors, the
-     * people behind keys, agents and impersonation, and affected users.
+     * people behind keys, agents and impersonation, and affected users. An erased person always
+     * shows as Hidden instead.
      */
     user?: Snippet<[UserView]>;
-    /** Renders a target everywhere the blocks show one, such as a link to it. */
+    /**
+     * Renders a target everywhere the blocks show one, such as a link to it. An erased target
+     * always shows as Hidden instead.
+     */
     target?: Snippet<[TargetView]>;
     /** The blocks' texts, such as `de` from `@auditeur/svelte/translations`. Defaults to `en`. */
     translation?: AuditTranslation;

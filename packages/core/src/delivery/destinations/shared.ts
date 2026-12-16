@@ -10,7 +10,7 @@ export function requireText(destination: string, option: string, value: unknown)
 }
 
 export function requireUrl(destination: string, option: string, value: unknown): string {
-  const text = requireText(destination, option, value);
+  const text = requireText(destination, option, value).trim();
 
   let url: URL;
 
@@ -26,6 +26,18 @@ export function requireUrl(destination: string, option: string, value: unknown):
 
   if (url.username !== '' || url.password !== '') {
     throw new AuditConfigError(`${destination}: \`${option}\` must not hold a user or password`);
+  }
+
+  return text;
+}
+
+/** A URL that a path is added to, so it can't hold a query or fragment. */
+export function requireBaseUrl(destination: string, option: string, value: unknown): string {
+  const text = requireUrl(destination, option, value);
+  const url = new URL(text);
+
+  if (url.search !== '' || url.hash !== '') {
+    throw new AuditConfigError(`${destination}: \`${option}\` must not hold a query or fragment`);
   }
 
   return text;

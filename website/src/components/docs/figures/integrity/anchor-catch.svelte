@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Steps from '../steps.svelte';
+  import Steps from '$components/docs/figures/steps.svelte';
 
   /*
    * Someone with the database and the signing key rewrites tenant_acme's chain from #1500 and signs new checkpoints.
@@ -29,10 +29,13 @@
 
   let step = $state(0);
 
-  const chainHash = (link: (typeof LINKS)[number]) =>
-    step >= REWRITE && link.rewritten !== null ? link.rewritten : link.hash;
-  const dbCheckpoint = (link: (typeof LINKS)[number]) =>
-    step >= RESIGN && link.rewritten !== null ? link.rewritten : link.hash;
+  function chainHash(link: (typeof LINKS)[number]) {
+    return step >= REWRITE && link.rewritten !== null ? link.rewritten : link.hash;
+  }
+
+  function dbCheckpoint(link: (typeof LINKS)[number]) {
+    return step >= RESIGN && link.rewritten !== null ? link.rewritten : link.hash;
+  }
 
   const problems = $derived.by(() => {
     if (step === REWRITE) {

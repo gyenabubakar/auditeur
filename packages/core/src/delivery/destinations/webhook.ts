@@ -17,7 +17,7 @@ export interface VerifyWebhookSignatureOptions {
   header: string;
   /** The raw request body, as received. */
   body: string;
-  /** How old the signature may be. Defaults to 300. */
+  /** How old the signature may be, in seconds. Defaults to 300. A negative or non-finite value fails every check. */
   toleranceSeconds?: number;
   /** For tests. Defaults to the current time. */
   now?: Date;
@@ -97,8 +97,11 @@ export async function verifyWebhookSignature(
   if (!Number.isInteger(timestamp) || given === undefined) return false;
 
   const nowSeconds = Math.floor((options.now ?? new Date()).getTime() / 1000);
+  const tolerance = options.toleranceSeconds ?? 300;
 
-  if (Math.abs(nowSeconds - timestamp) > (options.toleranceSeconds ?? 300)) return false;
+  if (!Number.isFinite(nowSeconds) || !Number.isFinite(tolerance) || tolerance < 0) return false;
+
+  if (Math.abs(nowSeconds - timestamp) > tolerance) return false;
 
   return sameText(await sign(options.secret, timestamp, options.body), given);
 }

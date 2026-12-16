@@ -102,6 +102,7 @@ export const he: AuditTranslation = {
     status: { active: 'מוסר', paused: 'מושהה', failing: 'נכשל' },
     health: {
       healthy: 'כל הזרמים מוסרים.',
+      paused: 'זרמים מושהים אינם מוסרים.',
       failing: (destination, failures) => {
         switch (plural.select(failures)) {
           case 'one':

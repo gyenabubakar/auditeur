@@ -7,12 +7,21 @@
   /** `icon` is an SVG string rendered at build time from the chapter's frontmatter. */
   type Group = Item & { icon: string; pages: Item[] };
   type Hit = { url: string; title: string; excerpt: string };
+  type PagefindPage = { url: string; excerpt: string; meta: { title: string } };
+  type Pagefind = {
+    init(): Promise<void>;
+    debouncedSearch(
+      term: string,
+      options: object,
+      delay: number,
+    ): Promise<{ results: { data(): Promise<PagefindPage> }[] } | null>;
+  };
 
   let { chapters, open = $bindable() }: { chapters: Group[]; open: boolean } = $props();
 
   let query = $state('');
   let hits = $state<Hit[]>([]);
-  let pagefind: any = null;
+  let pagefind: Pagefind | null = null;
   let pagefindMissing = false;
   let seq = 0;
 
@@ -34,10 +43,8 @@
       if (pf) {
         const search = await pf.debouncedSearch(trimmed, {}, 150);
         if (!search) return;
-        const data = await Promise.all(
-          search.results.slice(0, 10).map((result: any) => result.data()),
-        );
-        next = data.map((page: any) => ({
+        const data = await Promise.all(search.results.slice(0, 10).map((result) => result.data()));
+        next = data.map((page) => ({
           url: page.url,
           title: page.meta.title,
           excerpt: page.excerpt,

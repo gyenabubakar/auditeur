@@ -2,6 +2,9 @@
   "name": "@auditeur/website",
   "private": true,
   "type": "module",
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
   "description": "The Auditeur website: the home page and the docs.",
   "scripts": {
     "dev": "astro dev",

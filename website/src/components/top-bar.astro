@@ -14,15 +14,18 @@ interface Props {
 }
 
 const { chapters, frame = 'page' } = Astro.props;
-const searchChapters = chapters.map(({ title, href, label, pages, entry }) => ({
-  title,
-  href,
-  label,
-  icon: entry.data.icon
-    ? renderIcon(entry.data.icon, entry.data.iconify, 'size-[15px] shrink-0 text-muted-foreground')
-    : '',
-  pages: pages.map((page) => ({ title: page.title, href: page.href, label: page.label })),
-}));
+const iconClass = 'size-[15px] shrink-0 text-muted-foreground';
+const searchChapters = chapters.map((chapter) => {
+  const { icon, iconify } = chapter.entry.data;
+
+  return {
+    title: chapter.title,
+    href: chapter.href,
+    label: chapter.label,
+    icon: icon ? renderIcon(icon, iconify, iconClass) : '',
+    pages: chapter.pages.map((page) => ({ title: page.title, href: page.href, label: page.label })),
+  };
+});
 const inCourse = frame === 'course';
 ---
 

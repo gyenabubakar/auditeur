@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Steps from '../steps.svelte';
+  import Steps from '$components/docs/figures/steps.svelte';
 
   /*
    * A legal hold on Sam over time (packages/postgres/src/adapter/lifecycle.ts): while it is active, erase() throws

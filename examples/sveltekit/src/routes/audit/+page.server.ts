@@ -22,6 +22,7 @@ export async function load(event: RequestEvent) {
       ok: verified.ok,
       checked: verified.checked,
       checkpoints: verified.checkpoints,
+      notes: verified.notes,
       problems: verified.problems.map((problem) => problem.kind),
     },
   };

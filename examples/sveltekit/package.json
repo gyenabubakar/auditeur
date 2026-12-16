@@ -14,7 +14,7 @@
     "db:migrate": "drizzle-kit migrate",
     "test:e2e": "playwright test",
     "seed": "node --env-file=.env scripts/seed-demo.ts",
-    "sealer": "node --env-file=.env node_modules/auditeur/dist/cli.js seal --watch",
+    "sealer": "node --env-file=.env node_modules/auditeur/dist/cli.js seal --watch --checkpoint-every 1",
     "check:unaudited": "node --env-file=.env scripts/check-unaudited.ts",
     "check:coverage": "node --env-file=.env scripts/check-coverage.ts"
   },

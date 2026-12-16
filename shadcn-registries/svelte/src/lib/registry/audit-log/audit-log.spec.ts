@@ -7,6 +7,7 @@ import { page, userEvent } from 'vitest/browser';
 import type { AuditSource } from 'auditeur';
 import AllColumnsPage from '$lib/_test/all-columns-page.svelte';
 import AuditLogPage from '$lib/_test/audit-log-page.svelte';
+import CustomSnippetsPage from '$lib/_test/custom-snippets-page.svelte';
 import { fixtureSource, longSource, pagedSource, stateSources } from '$lib/_test/fixture-source.js';
 import WrappedPage from '$lib/_test/wrapped-page.svelte';
 
@@ -480,6 +481,44 @@ describe('the audit log blocks', () => {
     const metadata = screen.getByRole('dialog').getByText(/"plan"/);
 
     await expect.element(metadata).toHaveTextContent('"token": "[hidden]"');
+  });
+
+  it('show an erased target and person as Hidden, without calling the custom snippets', async () => {
+    const [entry] = (await (await fixtureSource()).query({ filter: {}, limit: 1 })).entries;
+    const erased = { $redacted: 'erased' } as const;
+    const source: AuditSource = {
+      query: async () => ({
+        entries: [
+          {
+            ...entry!,
+            target: { type: 'doc', id: 'doc_1', name: erased },
+            affectedUser: { id: 'user_1', name: erased, email: erased },
+            changes: { fields: ['plan'], before: { plan: 'pro' }, after: { plan: null } },
+          },
+        ],
+        nextCursor: null,
+      }),
+    };
+
+    const screen = await render(CustomSnippetsPage, { source });
+    const row = screen.getByRole('row').nth(1);
+
+    await expect.element(row).toHaveTextContent('doc');
+    await expect.element(row).toHaveTextContent('→ null');
+    expect(document.body.textContent).not.toContain('[object Object]');
+    expect(document.body.textContent).not.toContain('custom target');
+    expect(document.body.textContent).not.toContain('custom user');
+  });
+
+  it('load presets once without an unhandled error when the source fails', async () => {
+    const source: AuditSource = {
+      ...(await fixtureSource()),
+      presets: async () => {
+        throw new Error('presets are down');
+      },
+    };
+
+    await openPage(source);
   });
 });
 

@@ -195,7 +195,8 @@ safe. It does not make copying faster.
 
 With split storage, `audit.health()` has an `outbox` field: how many entries wait in `auditeur_intake`, and how long
 the oldest has waited, by the app database's clock. Without split storage it is `null`. Its `problems` cover both
-databases: one about the app database starts with `In the app database:`.
+databases: one about the app database starts with `In the app database:`. While there are problems, the checks that
+read the tables are skipped: `outbox` is `null`, and `anchors` and `streams` are empty until the tables are fixed.
 
 ```json title="Part of audit.health()"
 {

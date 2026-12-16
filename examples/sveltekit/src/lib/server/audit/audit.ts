@@ -25,6 +25,8 @@ export const audit = auditeur({
   events: EVENTS,
   keys: { kek: AUDITEUR_KEK },
   signing: { publicKeys: { [AUDITEUR_SIGNING_KEY_ID]: AUDITEUR_SIGNING_PUBLIC_KEY } },
+  // The sealer's policy (see its `--checkpoint-every` in compose.yaml), so verify() checks for overdue checkpoints.
+  checkpoints: { every: 1 },
   // How long entries are kept. A purge job deletes what is older; this app never deletes.
   retention: { tiers: { standard: '2y' }, default: 'standard' },
   // Checked at startup: every event the pack names must be registered.

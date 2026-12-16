@@ -18,7 +18,7 @@
     "lint-staged.config.js",
     "shadcn-registries/*/src/lib/components/ui/**",
     "examples/sveltekit/src/lib/components/**",
-    "website/**"
+    "website/src/lib/components/ui/**"
   ],
   "rules": {
     "curly": ["error", "multi-line", "consistent"],

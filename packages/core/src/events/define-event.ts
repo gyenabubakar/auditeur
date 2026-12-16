@@ -8,7 +8,7 @@ import { boundInstance, setBase } from './registry.ts';
 import type { AffectedUserMode, CoalesceOptions } from './inputs.ts';
 import type { PrivacyMarker, SecretMarker } from './markers.ts';
 import type { PrivacyPath } from './paths.ts';
-import type { AuditEvent, EventOptionsRuntime, ExtendOptions } from './types.ts';
+import type { AuditEvent, EventOptionsRuntime, ExtendOptions, ReadValue } from './types.ts';
 
 type OutputOf<S> = S extends AnySchema ? SchemaOutput<S> : never;
 
@@ -39,8 +39,12 @@ type WithoutSecrets<T, Fields extends string> = [T] extends [never]
  * and `metadata`, so using one is a compile error.
  */
 export type DescribeInput<C, M, P> = AuditEntryView<
-  [C] extends [never] ? null : ChangesView<WithoutSecrets<C, SecretFields<P, 'changes'>>> | null,
-  [M] extends [never] ? JsonObject : WithoutSecrets<M, SecretFields<P, 'metadata'>>
+  [C] extends [never]
+    ? null
+    : ChangesView<ReadValue<WithoutSecrets<C, SecretFields<P, 'changes'>>, P, 'changes'>> | null,
+  [M] extends [never]
+    ? JsonObject
+    : ReadValue<WithoutSecrets<M, SecretFields<P, 'metadata'>>, P, 'metadata'>
 >;
 
 /** What an upcast gets and returns: the parts of an entry whose shape changes by version. */
@@ -182,6 +186,7 @@ export function defineEvent<
   affectedUser: U;
   source: S;
   standalone: A;
+  privacy: P;
   describeInput: DescribeInput<OutputOf<C>, OutputOf<M>, P>;
 }> {
   checkAction(action);

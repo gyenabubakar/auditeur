@@ -36,9 +36,9 @@ Sending to an anchor never blocks a write or a [seal](/docs/getting-started/how-
 run, and the copies after it wait, so each anchor always holds the oldest checkpoints first.
 
 An anchor that is slow, or hangs, cannot hold up sealing either. `startSealer()` seals and signs in one loop and
-sends copies in another, so a send that does not answer delays nothing else, and `stop()` ends it. Each request of
+sends copies in another, so a send that does not answer delays nothing else, and `stop()` stops waiting for it (the send itself is not cancelled). Each request of
 the S3, R2 and webhook anchors gives up after 10 seconds. For any anchor, also your own, one copy gets at most 30
-seconds, and one run sends for at most 60 seconds: the copies left wait for the next run. `audit.seal()` sends to
+seconds, and one run starts no new copy after 60 seconds (a copy started just before that can run up to 30 seconds longer): the copies left wait for the next run. `audit.seal()` sends to
 anchors at the end of its run, within the same limits.
 
 ## Add an anchor

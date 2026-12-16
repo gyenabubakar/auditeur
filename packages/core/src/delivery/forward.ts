@@ -1,4 +1,5 @@
 import type { DatabaseAdapter } from '~/adapter.ts';
+import { checkRunLimit } from './loop.ts';
 
 export interface ForwardDeps {
   /** The app's database, which holds the outbox. */
@@ -29,6 +30,8 @@ export async function forward(
   deps: ForwardDeps,
   options: ForwardOptions = {},
 ): Promise<ForwardRun> {
+  checkRunLimit(options.limit);
+
   const limit = options.limit ?? DEFAULT_LIMIT;
   const batch = await deps.intake.intake!({ limit });
 

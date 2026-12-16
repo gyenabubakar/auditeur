@@ -20,7 +20,7 @@
 {#snippet value(given: unknown)}
   {#if isRedacted(given)}
     <Hidden value={given} />
-  {:else if given !== undefined && given !== null}
+  {:else if given !== undefined}
     <bdi>{valueText(given)}</bdi>
   {/if}
 {/snippet}

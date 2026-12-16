@@ -9,6 +9,7 @@ import {
 import { currentStore, runInContext } from './context.ts';
 import {
   checkAlerts,
+  checkRunLimit,
   closeCoalesceWindows,
   createStream,
   deleteStream,
@@ -352,19 +353,25 @@ export function createInstance<Tx>(
       ),
     streams,
     deliver: (deliverOptions) => deliver(deliveryDeps(), deliverOptions),
-    startDelivery: (loopOptions = {}) =>
-      startLoop(async () => {
+    startDelivery: (loopOptions = {}) => {
+      checkRunLimit(loopOptions.limit);
+
+      return startLoop(async () => {
         const run = await deliver(deliveryDeps(), loopOptions);
 
         return { more: run.more, errors: run.errors };
-      }, loopOptions),
+      }, loopOptions);
+    },
     forward: (forwardOptions = {}) => forward(forwardDeps(), forwardOptions),
-    startForwarder: (loopOptions = {}) =>
-      startLoop(async () => {
+    startForwarder: (loopOptions = {}) => {
+      checkRunLimit(loopOptions.limit);
+
+      return startLoop(async () => {
         const run = await forward(forwardDeps(), loopOptions);
 
         return { more: run.more, errors: [] };
-      }, loopOptions),
+      }, loopOptions);
+    },
   };
 
   const runner: EventRunner = {

@@ -35,9 +35,9 @@ export default defineConfig({
       // Astro only logs a page that fails to render; this turns those errors into a failed build.
       name: 'fail-on-markdown-errors',
       hooks: {
-        'astro:config:done'({ config }) {
+        'astro:config:done'(options) {
           // Builds keep content in cacheDir. (The dev server keeps its own in .astro/; deleting that breaks it.)
-          buildCache = new URL('data-store.json', config.cacheDir);
+          buildCache = new URL('data-store.json', options.config.cacheDir);
         },
         'astro:build:done'() {
           if (markdownErrors.length === 0) return;

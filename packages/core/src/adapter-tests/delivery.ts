@@ -316,6 +316,44 @@ export function describeDelivery<Tx>(
       expect(received.get(id)![0]!.entries.map((entry) => entry.target?.id)).toEqual(['after']);
     }));
 
+  it('keeps a window that was counted again after it was read', () =>
+    withHarness(async (h) => {
+      const hit = {
+        tenantId: TENANT,
+        action: 'conformance.late_window',
+        keyHash: 'late',
+        windowStart: '2000-01-01T00:00:00.000Z',
+        windowEnd: '2000-01-01T00:00:01.000Z',
+        after: 1,
+      };
+
+      const query = { before: '2000-01-02T00:00:00.000Z', limit: 100 };
+
+      async function ofHit() {
+        return (await h.adapter.closedCoalesceWindows(query)).filter(
+          (window) => window.action === hit.action,
+        );
+      }
+
+      await h.adapter.coalesce(null, hit);
+      await h.adapter.coalesce(null, hit);
+
+      const [read] = await ofHit();
+
+      expect(read!.count).toBe(2);
+
+      await h.adapter.coalesce(null, hit);
+      await h.adapter.closeCoalesceWindow({ window: read!, recorded: null, outbox: false });
+
+      const [kept] = await ofHit();
+
+      expect(kept!.count).toBe(3);
+
+      await h.adapter.closeCoalesceWindow({ window: kept!, recorded: null, outbox: false });
+
+      expect(await ofHit()).toHaveLength(0);
+    }));
+
   it('coalesces a flood: the first few in full, then one entry with the exact count', () =>
     withHarness(async (h) => {
       const { audit } = await setup(h, keyStoreOf);

@@ -1,7 +1,7 @@
 import type { APIContext } from 'astro';
 
-export function GET({ site }: APIContext) {
+export function GET(context: APIContext) {
   return new Response(
-    `User-agent: *\nAllow: /\n\nSitemap: ${new URL('sitemap-index.xml', site)}\n`,
+    `User-agent: *\nAllow: /\n\nSitemap: ${new URL('sitemap-index.xml', context.site)}\n`,
   );
 }

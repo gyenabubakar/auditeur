@@ -55,8 +55,8 @@ pnpm check
 This formats, type-checks, lints, looks for unused code and duplication, and runs the tests.
 CI runs the same checks with `pnpm check:ci`, which only reports.
 
-The Postgres tests are skipped unless a database is running. To run them on Postgres 15 to 18,
-as CI does:
+The Postgres tests are skipped unless `AUDITEUR_PG_URLS` is set. `pnpm test:pg` sets it for the local
+Postgres 15 to 18 servers, as CI does:
 
 ```bash
 pnpm db:up

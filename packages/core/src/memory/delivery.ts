@@ -245,7 +245,7 @@ export function memoryDelivery(state: DeliveryState): Delivery {
         '\u0000',
       );
 
-      if (!windows.has(id)) return;
+      if (windows.get(id)?.count !== window.count) return;
 
       if (request.recorded !== null) {
         await (request.outbox ? state.outbox(request.recorded) : state.record(request.recorded));

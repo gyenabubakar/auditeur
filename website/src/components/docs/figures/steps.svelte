@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount, type Snippet } from 'svelte';
+  import { onMount } from 'svelte';
+  import type { Snippet } from 'svelte';
 
   /*
    * The player under a stepped figure: previous, a dot per step, next, and play/pause. It plays on its own while
@@ -32,7 +33,10 @@
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) playing = false;
 
     let visible = false;
-    const observer = new IntersectionObserver(([entry]) => (visible = entry.isIntersecting), { threshold: 0.4 });
+    const observer = new IntersectionObserver(
+      (entries) => (visible = entries.some((entry) => entry.isIntersecting)),
+      { threshold: 0.4 },
+    );
     observer.observe(root);
 
     const timer = setInterval(() => {

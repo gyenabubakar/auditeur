@@ -14,8 +14,12 @@ const chapters = await getCourse();
 const install = 'npm install auditeur @auditeur/postgres';
 
 /** Turns `name` in the copy below into inline code. The copy is ours, so it needs no escaping. */
-const inlineCode = (text: string) =>
-  text.replace(/`([^`]+)`/g, '<code class="font-mono text-[0.9em] text-foreground">$1</code>');
+function inlineCode(text: string) {
+  return text.replace(
+    /`([^`]+)`/g,
+    '<code class="font-mono text-[0.9em] text-foreground">$1</code>',
+  );
+}
 
 const steps = [
   {

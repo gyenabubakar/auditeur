@@ -111,6 +111,7 @@ export const ar: AuditTranslation = {
     status: { active: 'قيد التسليم', paused: 'متوقف مؤقتًا', failing: 'متعثر' },
     health: {
       healthy: 'كل التدفقات تعمل على التسليم.',
+      paused: 'التدفقات المتوقفة مؤقتًا لا تسلّم.',
       failing: (destination, failures) => {
         switch (plural.select(failures)) {
           case 'one':

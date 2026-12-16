@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Steps from '../steps.svelte';
+  import Steps from '$components/docs/figures/steps.svelte';
 
   /*
    * Split storage (packages/core/src/delivery/forward.ts): the entry is written to auditeur_intake in the app's

@@ -43,7 +43,7 @@ function node(type: string, style: Record<string, unknown>, ...children: (Node |
 
 export type Card = { label: string; title: string; description: string };
 
-export async function renderCard({ label, title, description }: Card) {
+export async function renderCard(input: Card) {
   const card = node(
     'div',
     {
@@ -87,7 +87,7 @@ export async function renderCard({ label, title, description }: Card) {
           textTransform: 'uppercase',
         },
         // Non-breaking spaces: satori treats "HANDS-ON" as a break point and swallows the space after it.
-        label.replaceAll(' ', '\u00a0'),
+        input.label.replaceAll(' ', '\u00a0'),
       ),
       node(
         'div',
@@ -98,12 +98,12 @@ export async function renderCard({ label, title, description }: Card) {
           fontWeight: 700,
           lineHeight: 1.15,
         },
-        title,
+        input.title,
       ),
       node(
         'div',
         { color: color.muted, fontSize: 30, lineHeight: 1.4, maxWidth: 960 },
-        description,
+        input.description,
       ),
     ),
   );

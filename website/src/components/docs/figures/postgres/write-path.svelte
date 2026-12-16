@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Steps from '../steps.svelte';
+  import Steps from '$components/docs/figures/steps.svelte';
 
   /*
    * One MemberRoleUpdated.log() on Postgres, step by step (packages/postgres/src/sql/queries/write.sql, keys.sql,
@@ -73,7 +73,7 @@
 
   const current = $derived(STEPS[step]);
   const inTransaction = $derived(step < COMMIT);
-  const queries = $derived(step >= 4 ? 2 : step >= 3 ? 1 : 0);
+  const queries = $derived((step >= 3 ? 1 : 0) + (step >= 4 ? 1 : 0));
 
   function written(id: Table) {
     return STEPS.slice(0, step + 1).some((s) => s.writes?.includes(id)) && !(id === 'pending' && step === SEAL);

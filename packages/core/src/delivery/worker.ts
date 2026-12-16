@@ -5,6 +5,7 @@ import type { FilterAst, PreparedRead, ReadDeps } from '~/query/index.ts';
 import type { AuditEntryView } from '~/query/view.ts';
 import { throttleMs } from './alerts.ts';
 import { AuditLogStreamFailing } from './events.ts';
+import { checkRunLimit } from './loop.ts';
 import { destinationOf } from './streams.ts';
 import type { AlertRule } from './alerts.ts';
 import type { StreamsOptions } from './hosts.ts';
@@ -354,6 +355,8 @@ export async function deliver(
   deps: DeliveryDeps,
   options: DeliverOptions = {},
 ): Promise<DeliveryRun> {
+  checkRunLimit(options.limit);
+
   const run: Run = {
     deps,
     keyStore: await deps.keyStore(),

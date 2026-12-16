@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Steps from '../steps.svelte';
+  import Steps from '$components/docs/figures/steps.svelte';
 
   /*
    * Ada makes Lin an admin, and the entry goes from her transaction to a locked copy in S3. The sequence, hashes,

@@ -25,13 +25,14 @@
   const lost = $derived(
     ENTRIES.reduce((sum, e) => sum + destroyed.reduce((n, p) => n + (e.values[p]?.length ?? 0), 0), 0),
   );
-  const title = $derived(
-    destroyed.length === 0
-      ? 'Press a data key to destroy it'
-      : destroyed.length === PEOPLE.length
-        ? 'Every data key is gone: no value can be read'
-        : `${destroyed.map((p) => PEOPLE.find((x) => x.id === p)!.name).join(' and ')}: key gone, ${lost} values unreadable, the other ${ALL - lost} still readable`,
-  );
+  const title = $derived.by(() => {
+    if (destroyed.length === 0) return 'Press a data key to destroy it';
+    if (destroyed.length === PEOPLE.length) return 'Every data key is gone: no value can be read';
+
+    const names = destroyed.map((p) => PEOPLE.find((x) => x.id === p)!.name).join(' and ');
+
+    return `${names}: key gone, ${lost} values unreadable, the other ${ALL - lost} still readable`;
+  });
 
   function destroy(id: Person) {
     if (!destroyed.includes(id)) destroyed = [...destroyed, id];
