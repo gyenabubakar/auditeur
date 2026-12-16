@@ -231,7 +231,9 @@ is down. Once it is back, the forwarder copies the backlog, 1000 entries per run
   database, and destroy the keys in the app database before that transaction commits. If the log database fails
   after the keys are destroyed, the data is already unreadable but the erasure has no entry yet: run `erase()` again
   to record it. Before it checks the holds, `erase()` copies the whole outbox to the log database, so the holds, the
-  `entriesAffected` count and the email directory include the entries that were still waiting there. An entry written
+  `entriesAffected` count and the email directory include the entries that were still waiting there. The keys are
+  destroyed in one app-database transaction that waits for writes using them and checks the outbox once more: an entry
+  found there undoes the erasure, which copies the outbox again and retries. An entry written
   to the outbox before the erasure and copied after it does not bring the person back into the email directory. A purge
   deletes the keys of purged entries in the app database too, but keeps a person's key while an entry in the outbox
   still mentions them.

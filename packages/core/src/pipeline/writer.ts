@@ -89,6 +89,14 @@ export function createWriter<Tx>(deps: WriterDeps<Tx>): Writer<Tx> {
   }
 
   async function write(tx: unknown, prepared: Prepared[], links: Links): Promise<AuditEntry[]> {
+    if (tx === null && database.ownTransaction !== undefined) {
+      return database.ownTransaction((own) => writeIn(own, prepared, links));
+    }
+
+    return writeIn(tx, prepared, links);
+  }
+
+  async function writeIn(tx: unknown, prepared: Prepared[], links: Links): Promise<AuditEntry[]> {
     if (capabilities.maxBatch !== null && prepared.length > capabilities.maxBatch) {
       throw new AuditAdapterError(
         `This adapter takes at most ${capabilities.maxBatch} entries at once, not ${prepared.length}`,

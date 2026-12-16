@@ -373,48 +373,107 @@ export async function cleanUpPurges(inTx: InTransaction, request: CleanUpRequest
     while (from !== null) {
       const start: string = from;
 
-      from = await inTx(async (ctx) => {
-        // With split storage, no copy from an outbox commits until the app database's keys
-        // are deleted: a person it mentions is either in the log already, or still in the
-        // outbox when forgetKeys looks.
-        if (request.forgetKeys !== undefined) {
-          await ctx.exec.query(DELIVERY(ctx.n, 'forward_lock'), [ctx.n.events]);
-        }
+      from = await retryDeadlock(() =>
+        inTx(async (ctx) => {
+          // With split storage, no copy from an outbox commits until the app database's keys
+          // are deleted: a person it mentions is either in the log already, or still in the
+          // outbox when forgetKeys looks.
+          if (request.forgetKeys !== undefined) {
+            await ctx.exec.query(DELIVERY(ctx.n, 'forward_lock'), [ctx.n.events]);
+          }
 
-        const [row] = await ctx.exec.query(LIFECYCLE(ctx.n, 'purge_cleanup'), [
-          request.tenantId,
-          purgeId,
-          start,
-          String(request.batch),
-        ]);
-        const batch = JSON.parse(row!.result!) as {
-          next: number | null;
-          entries: string[];
-          subjects: string[];
-        };
+          const [row] = await ctx.exec.query(LIFECYCLE(ctx.n, 'purge_cleanup'), [
+            request.tenantId,
+            purgeId,
+            start,
+            String(request.batch),
+          ]);
+          const batch = JSON.parse(row!.result!) as {
+            next: number | null;
+            entries: string[];
+            subjects: string[];
+          };
 
-        if (batch.next !== null && request.forgetKeys !== undefined) {
-          await request.forgetKeys({ entryIds: batch.entries, subjectIds: batch.subjects });
-        }
+          if (batch.next !== null && request.forgetKeys !== undefined) {
+            await request.forgetKeys({ entryIds: batch.entries, subjectIds: batch.subjects });
+          }
 
-        return batch.next === null ? null : String(batch.next);
-      });
+          return batch.next === null ? null : String(batch.next);
+        }),
+      );
     }
   }
 
   return pending.length;
 }
 
+const DEADLOCK_RETRIES = 5;
+
+/**
+ * Runs `work` again when Postgres ends it with a deadlock. The batch locks the keys of many
+ * people, and a write that uses two of them in the other order may hold one of them.
+ */
+async function retryDeadlock<T>(work: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await work();
+    } catch (error) {
+      if (attempt >= DEADLOCK_RETRIES || !isDeadlock(error)) throw error;
+    }
+  }
+}
+
+function isDeadlock(error: unknown): boolean {
+  let current = error;
+
+  for (let depth = 0; depth < 5 && typeof current === 'object' && current !== null; depth++) {
+    const { code, cause } = current as { code?: unknown; cause?: unknown };
+
+    if (code === '40P01') return true;
+
+    current = cause;
+  }
+
+  return false;
+}
+
 /** In the app database of split storage, in a transaction: see `KEYS` `forget`. */
 export async function forgetKeys(ctx: Ctx, tenantId: string, gone: PurgedKeys): Promise<void> {
   if (gone.entryIds.length === 0 && gone.subjectIds.length === 0) return;
 
-  await ctx.exec.query(KEYS(ctx.n, 'lock_forgotten'), [tenantId, JSON.stringify(gone.subjectIds)]);
+  const claimed = await ctx.exec.query(KEYS(ctx.n, 'claim_forgotten'), [
+    tenantId,
+    JSON.stringify(gone.subjectIds),
+  ]);
+
   await ctx.exec.query(KEYS(ctx.n, 'forget'), [
     tenantId,
     JSON.stringify(gone.entryIds),
-    JSON.stringify(gone.subjectIds),
+    JSON.stringify(claimed.map((row) => row.subject_id)),
   ]);
+}
+
+/**
+ * In the app database of split storage, in a transaction: see `DatabaseAdapter.destroySubjectKeys`.
+ * The keys stay locked until it commits, so no write gives the person an entry after the check.
+ */
+export async function destroySubjectKeys(
+  ctx: Ctx,
+  tenantId: string,
+  subjectId: string,
+): Promise<string[] | null> {
+  await ctx.exec.query(KEYS(ctx.n, 'lock_forgotten'), [tenantId, JSON.stringify([subjectId])]);
+
+  const waiting = await ctx.exec.query(KEYS(ctx.n, 'outbox_mentions'), [tenantId, subjectId]);
+
+  if (waiting.length > 0) return null;
+
+  const rows = await ctx.exec.query(LIFECYCLE(ctx.n, 'destroy_subject_keys'), [
+    tenantId,
+    subjectId,
+  ]);
+
+  return rows.map((row) => row.kid!);
 }
 
 export async function purgeRecords(ctx: Ctx, tenantId: string): Promise<PurgeRecord[]> {

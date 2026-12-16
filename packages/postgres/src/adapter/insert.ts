@@ -20,17 +20,19 @@ export async function insertEntries(
   if (rows.length === 0) return [];
 
   // Inline sealing holds each tenant's chain head until commit. Taking the tenants' key locks
-  // first, in order, keeps that wait and the waits of key creation from forming a cycle.
-  if (seal) {
-    await ctx.exec.query(KEYS(ctx.n, 'lock'), [
-      JSON.stringify([...new Set(rows.map((row) => row.tenantId))]),
-    ]);
-  }
+  // first, in order, keeps that wait and the waits of key creation from forming a cycle. So
+  // does a new directory row: two transactions that insert them in opposite order would wait
+  // for each other's uncommitted rows. Only a tenant with new rows is locked, and only its
+  // directory rows are sent: a row deleted since the check belongs to a person erased, who
+  // must stay out of the directory, and sending the others could wait without the lock.
+  const locked = await newDirectory(ctx, rows, seal);
+
+  if (locked.length > 0) await ctx.exec.query(KEYS(ctx.n, 'lock'), [JSON.stringify(locked)]);
 
   // Inline entries are sealed below and never enter the sealer's queue.
   const parts = { fresh: '', erased: '', ...(seal ? { queue: '' } : {}) };
   const written = await ctx.exec.query(WRITE(ctx.n, 'insert', parts), [
-    JSON.stringify(rows.map(toInput)),
+    JSON.stringify(rows.map((row, ord) => toInput(row, ord, locked.includes(row.tenantId)))),
   ]);
 
   const recordedAt = new Map(written.map((row) => [Number(row.ord), row.recorded_at!]));
@@ -49,6 +51,25 @@ export async function insertEntries(
   return results.map(
     (result, ord) => result ?? { entry: originals.get(claimKey(rows[ord]!))!, inserted: false },
   );
+}
+
+/** The tenants to lock: all of them when sealing inline, else those with a new directory row. */
+async function newDirectory(ctx: Ctx, rows: NewEntry[], seal: boolean): Promise<string[]> {
+  if (seal) return [...new Set(rows.map((row) => row.tenantId))];
+
+  const wanted = rows.flatMap((row) =>
+    row.directory.map((item) => ({
+      tenant_id: row.tenantId,
+      subject_id: item.subjectId,
+      email_hmac: item.emailHmac,
+    })),
+  );
+
+  if (wanted.length === 0) return [];
+
+  const found = await ctx.exec.query(WRITE(ctx.n, 'new_directory'), [JSON.stringify(wanted)]);
+
+  return found.map((row) => row.tenant_id!);
 }
 
 /**
@@ -76,7 +97,7 @@ export async function insertForwarded(ctx: Ctx, items: readonly IntakeEntry[]): 
   return written.length;
 }
 
-function toInput(row: NewEntry, ord: number): Record<string, unknown> {
+function toInput(row: NewEntry, ord: number, withDirectory = true): Record<string, unknown> {
   return {
     ord,
     tenant_id: row.tenantId,
@@ -101,7 +122,7 @@ function toInput(row: NewEntry, ord: number): Record<string, unknown> {
     idempotency_key: row.index.idempotencyKey,
     tier: row.index.tier,
     subjects: row.subjects.map((ref) => ({ subject_id: ref.subjectId, role: ref.role })),
-    directory: row.directory.map((item) => ({
+    directory: (withDirectory ? row.directory : []).map((item) => ({
       subject_id: item.subjectId,
       email_hmac: item.emailHmac,
     })),

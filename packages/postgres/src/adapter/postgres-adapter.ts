@@ -67,9 +67,14 @@ export function postgresAdapter<Tx>(
     return { exec, n };
   }
 
-  /** The app's transaction when there is one, else the pool. */
+  // Transactions of the adapter's own, handed to the core as `tx` by `ownTransaction`.
+  const owned = new WeakMap<object, SqlExecutor>();
+
+  /** The transaction when there is one, else the pool. */
   function executorOf(tx: Tx | null | undefined): SqlExecutor {
-    return tx === null || tx === undefined ? driver.pool : driver.inTransaction(tx);
+    if (tx === null || tx === undefined) return driver.pool;
+
+    return owned.get(tx as object) ?? driver.inTransaction(tx);
   }
 
   /**
@@ -144,8 +149,17 @@ export function postgresAdapter<Tx>(
 
       if (tx === null) return driver.transaction((exec) => insertEntries(ctx(exec), rows, seal));
 
-      return insertEntries(ctx(driver.inTransaction(tx)), rows, seal);
+      return insertEntries(ctx(executorOf(tx)), rows, seal);
     },
+
+    ownTransaction: (fn) =>
+      driver.transaction((exec) => {
+        const own = {};
+
+        owned.set(own, exec);
+
+        return fn(own as Tx);
+      }),
 
     getById: (tenantId, id) => getById(ctx(driver.pool), tenantId, id),
 
@@ -207,6 +221,13 @@ export function postgresAdapter<Tx>(
 
       return driver.transaction((exec) => lifecycle.forgetKeys(ctx(exec), tenantId, gone));
     },
+    async destroySubjectKeys(tenantId, subjectId) {
+      await ready('app');
+
+      return driver.transaction((exec) =>
+        lifecycle.destroySubjectKeys(ctx(exec), tenantId, subjectId),
+      );
+    },
     purgeRecords: async (tenantId) => lifecycle.purgeRecords(await checkedPool(), tenantId),
     tierCounts: async (tenantId) => lifecycle.tierCounts(await checkedPool(), tenantId),
     uncertifiedErasures: async (listOptions) =>
@@ -247,7 +268,7 @@ export function postgresAdapter<Tx>(
 
       if (tx === null) return driver.transaction((exec) => delivery.insertIntake(ctx(exec), rows));
 
-      return delivery.insertIntake(ctx(driver.inTransaction(tx)), rows);
+      return delivery.insertIntake(ctx(executorOf(tx)), rows);
     },
     intake: async (intakeOptions) => delivery.intake(await checkedPool('app'), intakeOptions.limit),
     deleteIntake: async (keys) => delivery.deleteIntake(await checkedPool('app'), keys),

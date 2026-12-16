@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "description": "Headless Svelte 5 state for Auditeur's audit log blocks: the log, the filter input and stream management.",
   "license": "MIT",
-  "homepage": "https://auditeur.dev",
+  "homepage": "https://github.com/gyenabubakar/auditeur#readme",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/gyenabubakar/auditeur.git",

@@ -72,7 +72,8 @@ In one transaction, `erase()`:
 4. writes a `data.erased` entry.
 
 With split storage, `erase()` first copies the whole outbox to the log database, so the holds check
-and `entriesAffected` include the entries that were still waiting there.
+and `entriesAffected` include the entries that were still waiting there. If one more entry reaches the outbox
+while the keys are being destroyed, the erasure is undone, copies the outbox again and runs again (up to 5 times).
 
 No row of the log is updated and no hash changes. `verify()` still passes after any number of
 erasures. See the [Privacy overview](/docs/privacy/) to learn why.

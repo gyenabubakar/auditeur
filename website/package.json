@@ -2,7 +2,7 @@
   "name": "@auditeur/website",
   "private": true,
   "type": "module",
-  "description": "auditeur.dev: the home page and the docs.",
+  "description": "The Auditeur website: the home page and the docs.",
   "scripts": {
     "dev": "astro dev",
     "build": "astro build && pagefind --site dist",

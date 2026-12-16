@@ -218,8 +218,9 @@ no remaining entry mentions. It runs in batches of 10 000 entries, each in its o
 transaction, so it blocks nothing. On a large purge it takes longer than the delete.
 
 A key is never deleted while a write is using it. If a person who has no entries left is written again at the same
-moment, the cleanup waits for that write to commit, sees the new entry, and keeps the key. A write that starts after the
-key is deleted creates a new one.
+moment, the cleanup leaves that person alone and keeps the key, since the write gives them a new entry. It does not
+wait for the write, so it cannot deadlock with a transaction that writes for several people. A write that starts after
+the key is deleted creates a new one. This holds for writes outside a transaction too.
 
 If two purge jobs overlap, the second one may find that the first already deleted its entries. It then stores no
 purge record and writes no `audit_log.purged` entry, and its report shows `deleted: 0` and `purgeId: null`.

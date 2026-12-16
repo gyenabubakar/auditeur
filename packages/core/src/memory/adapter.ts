@@ -443,6 +443,21 @@ export function memoryAdapter(options: MemoryAdapterOptions = {}): MemoryAdapter
       );
     },
 
+    async destroySubjectKeys(tenantId, subjectId) {
+      const waiting = outbox.some(
+        (item) =>
+          item.entry.tenantId === tenantId &&
+          item.entry.subjects.some((ref) => ref.subjectId === subjectId),
+      );
+
+      if (waiting) return null;
+
+      return (
+        keyStore?.destroyWhere(tenantId, (k) => k.scope === 'subject' && k.owner === subjectId) ??
+        []
+      );
+    },
+
     async insertForwarded(rows) {
       return rows.filter(forwarded).length;
     },

@@ -85,27 +85,41 @@ async function warmUp(db: Scratch, audit: Auditor): Promise<void> {
   );
 }
 
-/** An entry for Sam that happened at `occurredAt`, written in `tx` when there is one. */
-function imported(occurredAt: Date, tx?: unknown) {
+/** An entry for `subject` that happened at `occurredAt`, written in `tx` when there is one. */
+function imported(occurredAt: Date, tx?: unknown, subject = SAM) {
   return {
     ...(tx === undefined ? {} : { tx: tx as never }),
     occurredAt: occurredAt.toISOString(),
-    affectedUser: SAM,
-    metadata: { contact: SAM.email },
+    affectedUser: subject,
+    metadata: { contact: subject.email },
   };
 }
+
+const ZOE = { id: 'usr_zoe', email: 'zoe@example.com', name: 'Zoe' };
 
 /** The app and log databases of split storage, and an instance on them. */
 async function splitStorage(database: Database) {
   const app = await fresh(database, { storage: 'app' });
   const log = await fresh(database, { storage: 'log' });
   const appAdapter = postgresAdapter(app.driver, app.options);
-  const outbox = { hidden: false };
+  const outbox = {
+    hidden: false,
+    beforeDestroy: undefined as (() => Promise<unknown>) | undefined,
+  };
+
   const audit = auditeur({
     database: {
       ...appAdapter,
       intake(options: { limit: number }) {
         return outbox.hidden ? Promise.resolve([]) : appAdapter.intake!(options);
+      },
+      async destroySubjectKeys(tenantId: string, subjectId: string) {
+        const hook = outbox.beforeDestroy;
+
+        outbox.beforeDestroy = undefined;
+        await hook?.();
+
+        return appAdapter.destroySubjectKeys!(tenantId, subjectId);
       },
     },
     storage: { log: postgresAdapter(log.driver, log.options) },
@@ -383,6 +397,180 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
       expect(directory.rows.length).toBe(1);
     });
 
+    it('counts an entry that reaches the outbox while it erases, with split storage', async () => {
+      const { app, audit, outbox } = await splitStorage(database);
+
+      await audit.context.run(OPERATOR, async () => {
+        await app.transaction((tx) => audit.log(RoleChanged, roleChange(tx, 'one')));
+        await audit.forward();
+        await audit.seal();
+
+        outbox.beforeDestroy = () =>
+          app.transaction((tx) => audit.log(RoleChanged, roleChange(tx, 'late')));
+
+        const { entriesAffected } = await audit.erase({ subjectId: 'usr_ada' });
+
+        expect(entriesAffected).toBe(2);
+      });
+    }, 30_000);
+
+    it('checks the holds against an entry that reaches the outbox while it erases, with split storage', async () => {
+      const { app, audit, outbox } = await splitStorage(database);
+
+      await audit.context.run(OPERATOR, async () => {
+        await app.transaction((tx) => audit.log(RoleChanged, roleChange(tx, 'one')));
+        await audit.forward();
+        await audit.seal();
+
+        const hold = await audit.hold({ filter: 'action:billing.imported', reason: 'case 2' });
+
+        outbox.beforeDestroy = () =>
+          app.transaction((tx) =>
+            audit.log(Imported, {
+              tx: tx as never,
+              occurredAt: new Date().toISOString(),
+              affectedUser: { id: 'usr_ada', email: 'ada@example.com', name: 'Ada' },
+              metadata: {},
+            }),
+          );
+
+        await expect(audit.erase({ subjectId: 'usr_ada' })).rejects.toMatchObject({
+          name: 'AuditHoldError',
+          holdId: hold.holdId,
+        });
+
+        const live = await app.admin.query(
+          `select 1 from ${app.schema}.auditeur_keys where subject_id = 'usr_ada' and destroyed_at is null`,
+        );
+
+        expect(live.rows.length).toBe(1);
+      });
+    }, 30_000);
+
+    it('keeps the key of a person who is written outside a transaction while the purge cleans up', async () => {
+      const db = await fresh(database);
+      const signing = { current: { keyId: 'sig_1', privateKey: await generateSigningKey() } };
+      const real = postgresAdapter(db.driver, db.options);
+      const options = {
+        events: [Imported],
+        keys: { kek: KEK },
+        signing,
+        retention: { tiers: { short: '30d' }, default: 'short' },
+      };
+
+      const audit = auditeur({ ...options, database: real });
+      const held = gate();
+
+      const writer = auditeur({
+        ...options,
+        database: {
+          ...real,
+          async insert(tx, rows, insertOptions) {
+            await held.opened;
+
+            return real.insert(tx, rows, insertOptions);
+          },
+        },
+      });
+
+      await audit.context.run(OPERATOR, async () => {
+        await audit.log(Imported, imported(new Date(Date.now() - 90 * DAY)));
+        await audit.seal();
+
+        const writing = writer.context.run(OPERATOR, () =>
+          writer.log(Imported, imported(new Date())),
+        );
+
+        await sleep(300);
+
+        const purging = audit.purge();
+
+        await sleep(700);
+        held.open();
+        await Promise.all([writing, purging]);
+        await audit.seal();
+
+        const { entries } = await audit.query({ filter: 'action:billing.imported' });
+
+        expect(entries.map((item) => item.affectedUser)).toEqual([SAM]);
+      });
+    }, 30_000);
+
+    describe.each<Binding>(['pg', 'drizzle'])('%s', (binding) => {
+      it.each(['deferred', 'inline'] as const)(
+        'writes outside a transaction on a pool of one connection, sealing %s',
+        async (sealing) => {
+          const db = await fresh(database, { binding, poolSize: 1 });
+          const audit = auditeur({
+            database: postgresAdapter(db.driver, db.options),
+            events: [Imported],
+            keys: { kek: KEK },
+            sealing,
+          });
+
+          await within(
+            audit.context.run(CONTEXT, async () => {
+              await audit.log(Imported, imported(new Date()));
+              await audit.log(Imported, imported(new Date()));
+            }),
+            8_000,
+          );
+        },
+        20_000,
+      );
+
+      it('does not deadlock two transactions that insert directory rows in opposite order', async () => {
+        const db = await fresh(database, { binding });
+        const { audit } = instance(db);
+
+        await warmUp(db, audit);
+        await audit.context.run(SYSTEM, async () => {
+          for (const user of ['usr_a', 'usr_b']) {
+            await db.transaction((tx) =>
+              audit.log(RoleChanged, { ...person(user, tx), affectedUser: { id: user } }),
+            );
+          }
+        });
+
+        await within(
+          audit.context.run(SYSTEM, () =>
+            Promise.all([
+              writeTwo(db, audit, ['usr_a', 'usr_b']),
+              writeTwo(db, audit, ['usr_b', 'usr_a']),
+            ]),
+          ),
+          15_000,
+        );
+      }, 30_000);
+
+      it('does not make a write wait when its directory rows are stored already', async () => {
+        const db = await fresh(database, { binding });
+        const { audit } = instance(db);
+        const holding = gate();
+
+        await audit.context.run(SYSTEM, () =>
+          db.transaction((tx) => audit.log(RoleChanged, person('usr_known', tx))),
+        );
+
+        const writing = audit.context.run(SYSTEM, () =>
+          db.transaction(async (tx) => {
+            await audit.log(RoleChanged, person('usr_new', tx));
+            await holding.opened;
+          }),
+        );
+
+        await sleep(300);
+        await within(
+          audit.context.run(SYSTEM, () =>
+            db.transaction((tx) => audit.log(RoleChanged, person('usr_known', tx))),
+          ),
+          3_000,
+        );
+        holding.open();
+        await writing;
+      }, 30_000);
+    });
+
     it('does not bring an erased person back into the email directory when an older outbox entry is copied', async () => {
       const { app, log, audit, outbox } = await splitStorage(database);
       const names = namesFor(log.schema);
@@ -393,8 +581,10 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
         await app.transaction((tx) => audit.log(RoleChanged, roleChange(tx, 'two')));
 
         outbox.hidden = true;
+        outbox.beforeDestroy = async () => {
+          outbox.hidden = false;
+        };
         await audit.erase({ subjectId: 'usr_ada' });
-        outbox.hidden = false;
         await audit.forward();
       });
 
@@ -437,6 +627,46 @@ describe.skipIf(DATABASES.length === 0)('Postgres write safety', () => {
         const { entries } = await audit.query({ filter: 'action:billing.imported' });
 
         expect(entries.map((item) => item.affectedUser)).toEqual([SAM]);
+      });
+    }, 30_000);
+
+    it('does not deadlock the purge cleanup with a transaction that writes for two of its people', async () => {
+      const db = await fresh(database);
+      const audit = auditeur({
+        database: postgresAdapter(db.driver, db.options),
+        events: [Imported],
+        keys: { kek: KEK },
+        signing: { current: { keyId: 'sig_1', privateKey: await generateSigningKey() } },
+        retention: { tiers: { short: '30d' }, default: 'short' },
+      });
+      const second = gate();
+
+      await audit.context.run(OPERATOR, async () => {
+        const old = new Date(Date.now() - 90 * DAY);
+
+        await audit.log(Imported, imported(old));
+        await audit.log(Imported, imported(old, undefined, ZOE));
+        await audit.seal();
+
+        // Sam's key first, then, once the cleanup has started, Zoe's.
+        const writing = db.transaction(async (tx) => {
+          await audit.log(Imported, imported(new Date(), tx));
+          await second.opened;
+          await audit.log(Imported, imported(new Date(), tx, ZOE));
+        });
+
+        await sleep(300);
+
+        const purging = audit.purge();
+
+        await sleep(700);
+        second.open();
+        await within(Promise.all([writing, purging]), 15_000);
+        await audit.seal();
+
+        const { entries } = await audit.query({ filter: 'action:billing.imported' });
+
+        expect(entries.map((item) => item.affectedUser?.name).sort()).toEqual(['Sam', 'Zoe']);
       });
     }, 30_000);
 

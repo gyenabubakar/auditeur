@@ -96,7 +96,7 @@ who was erased and when, not the request references of erasures.
 
 The writer can update `destroyed_at` of a key, but this lets it destroy nothing. Postgres wants the update right to
 lock a row, and a write locks the keys it uses, so the cleanup after a purge, which deletes the keys of people with no
-entries left, waits for a write that is about to use one. A change to `destroyed_at` alone breaks the table's check
+entries left, sees which keys a write is about to use and leaves them. A change to `destroyed_at` alone breaks the table's check
 constraint, so no update can come of it.
 
 ## Give the roles to your logins

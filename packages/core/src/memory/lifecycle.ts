@@ -168,11 +168,12 @@ export function memoryLifecycle(state: MemoryState): MemoryLifecycle {
           }
         }
 
-        const entry = await state.record(request);
+        // Before the entry is stored: when it throws, nothing is left of the erasure.
         const kidsDestroyed = await destroyKeys(
           request,
           (k) => k.scope === 'subject' && k.owner === request.subjectId,
         );
+        const entry = await state.record(request);
 
         for (const listed of state.directory) {
           const [tenant, , subject] = listed.split('\u0000');

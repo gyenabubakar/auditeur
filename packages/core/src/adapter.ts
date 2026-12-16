@@ -665,6 +665,12 @@ export interface DatabaseAdapter<Tx = unknown> {
   readonly capabilities: AdapterCapabilities;
   /** Inserts all rows or none. With `tx`, inside the app's transaction. */
   insert(tx: Tx | null, rows: NewEntry[], options?: InsertOptions): Promise<InsertResult[]>;
+  /**
+   * Runs `fn` in a transaction of the adapter's own and passes it as `tx` to the adapter's
+   * methods and its key store. A write made outside the app's transactions uses it, so the
+   * keys it reads stay locked until its entry is inserted.
+   */
+  ownTransaction?<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
   getById(tenantId: string, id: string): Promise<StoredEntry | null>;
   scan(tenantId: string, options: ScanOptions): Promise<StoredEntry[]>;
   /** One page of the tenant's entries that match the filter. */
@@ -792,6 +798,13 @@ export interface DatabaseAdapter<Tx = unknown> {
    * the log. A person's key stays while an entry in the outbox mentions them.
    */
   forgetKeys?(tenantId: string, gone: PurgedKeys): Promise<void>;
+  /**
+   * With split storage, in the app's database, in one transaction: waits for the writes that
+   * already read the person's keys, then destroys the keys and returns their kids. Returns
+   * `null`, and destroys nothing, when an entry in the outbox mentions the person: an erasure
+   * must count and hold-check it first, once `forward()` has copied it.
+   */
+  destroySubjectKeys?(tenantId: string, subjectId: string): Promise<string[] | null>;
   /**
    * Stores entries copied from an outbox, keeping their `recordedAt`. An entry already stored
    * (a copy that was retried) is skipped. Returns how many were new.

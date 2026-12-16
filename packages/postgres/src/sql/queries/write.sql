@@ -64,6 +64,17 @@ select ord::text as ord,
   to_char(ts at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as recorded_at
 from chosen
 
+-- name: new_directory
+-- The tenants that have a directory row in $1 not stored yet. $1: a JSON list of
+-- { tenant_id, subject_id, email_hmac }.
+select distinct x.tenant_id
+from json_to_recordset($1::json) as x(tenant_id text, subject_id text, email_hmac text)
+where not exists (
+  select 1 from {{subjects}} s
+  where s.tenant_id = x.tenant_id and s.subject_id = x.subject_id
+    and s.email_hmac = decode(x.email_hmac, 'hex')
+)
+
 -- name: queue
 -- Part of insert: puts the new entries in the sealer's queue. Left out when sealing inline.
 ,

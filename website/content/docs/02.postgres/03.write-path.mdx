@@ -121,7 +121,8 @@ Here is what runs between `begin` and `commit`:
 If your transaction rolls back, nothing of the entry is left: not the row, not the key, not the queue place.
 
 A denial (`Event.deny()`) is the one exception. It is written in a transaction of its own, on another connection, so
-it is kept even when your transaction rolls back.
+it is kept even when your transaction rolls back. A denial, or an event with `standalone: true` written without `tx`,
+reads its keys and inserts in that one short transaction, so a purge cleanup sees that its keys are in use too.
 
 ### Connections and locks
 
@@ -133,7 +134,8 @@ is open: with a pool of one, call `deny()` after your transaction ends, or give 
 Two transactions that create keys for new people can wait for each other: one has created the key of Ada and wants the
 key of Lin, the other the reverse. To stop this from ending in a deadlock, a transaction that creates a key first takes a
 lock for the tenant, which it keeps until it ends. Another transaction that creates a key for the same tenant waits
-for it. Transactions that only read existing keys never wait. With [inline sealing](/docs/postgres/sealer/#deferred-or-inline),
+for it. A write that has to insert a new row in the email directory takes the same lock first, for the same reason.
+Transactions that only read existing keys, and writes whose directory rows are stored already, never wait. With [inline sealing](/docs/postgres/sealer/#deferred-or-inline),
 every write takes this lock, because the chain head is locked until the transaction ends anyway.
 
 When Postgres does end a transaction with a deadlock (`40P01`) or a serialization failure (`40001`), the error from

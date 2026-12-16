@@ -118,7 +118,8 @@ export function checkStorage<Tx>(options: AuditeurOptions<Tx>, sealing: SealingM
     database.intake === undefined ||
     database.deleteIntake === undefined ||
     database.intakeHealth === undefined ||
-    database.forgetKeys === undefined
+    database.forgetKeys === undefined ||
+    database.destroySubjectKeys === undefined
   ) {
     throw new AuditConfigError('storage.log needs a database adapter with an outbox');
   }

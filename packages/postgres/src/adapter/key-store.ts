@@ -165,21 +165,37 @@ export function sqlKeyStore(
   async function create(exec: SqlExecutor, tenantId: string, missing: WantedKey[]): Promise<Row[]> {
     await exec.query(KEYS(n, 'lock'), [JSON.stringify([tenantId])]);
 
-    const fresh = await Promise.all(
-      missing.map(async (want) => ({ ...(await newKey(kek, want.scope)).row, ...want })),
-    );
-    const inserted = await exec.query(KEYS(n, 'create'), [tenantId, kek.id, JSON.stringify(fresh)]);
-    const lost = missing.filter((want) => !inserted.some((row) => matches(row, want)));
+    const found: Row[] = [];
+    let wanted = missing;
 
-    if (lost.length === 0) return inserted;
+    // A key another transaction created wins, but an erasure may destroy it before this one
+    // reads it: then the key is missing again, and this transaction creates it after all.
+    for (let attempt = 0; attempt < 3 && wanted.length > 0; attempt++) {
+      const fresh = await Promise.all(
+        wanted.map(async (want) => ({ ...(await newKey(kek, want.scope)).row, ...want })),
+      );
+      const inserted = await exec.query(KEYS(n, 'create'), [
+        tenantId,
+        kek.id,
+        JSON.stringify(fresh),
+      ]);
+      const lost = wanted.filter((want) => !inserted.some((row) => matches(row, want)));
 
-    // A new statement sees the keys the other transactions committed while this one waited.
-    const winners = await exec.query(KEYS(n, 'live', { wanted: '$2' }), [
-      tenantId,
-      JSON.stringify(lost),
-    ]);
+      found.push(...inserted);
 
-    return [...inserted, ...winners];
+      if (lost.length === 0) break;
+
+      // A new statement sees the keys the other transactions committed while this one waited.
+      const winners = await exec.query(KEYS(n, 'live', { wanted: '$2' }), [
+        tenantId,
+        JSON.stringify(lost),
+      ]);
+
+      found.push(...winners);
+      wanted = lost.filter((want) => !winners.some((row) => matches(row, want)));
+    }
+
+    return found;
   }
 
   async function keyOf(tenantId: string, rows: Row[], want: WantedKey): Promise<DataKey> {

@@ -1,6 +1,6 @@
 import { adminTenant } from '~/context.ts';
 import { isEncryptedValue } from '~/crypto.ts';
-import { AuditConfigError, AuditValidationError } from '~/errors.ts';
+import { AuditAdapterError, AuditConfigError, AuditValidationError } from '~/errors.ts';
 import { certificateSignatureValid, signPurge } from '~/integrity/records.ts';
 import {
   formatFilter,
@@ -37,6 +37,12 @@ import {
 } from './events.ts';
 import { cutoff } from './retention.ts';
 import type { RetentionOptions } from './retention.ts';
+
+/** The most times an erasure runs again because an entry reached the outbox while it ran. */
+const ERASE_ATTEMPTS = 5;
+
+/** Thrown inside an erasure that found an entry in the outbox: it is undone and run again. */
+class OutboxChanged extends Error {}
 
 export interface HoldOptions {
   /** Defaults to the context's tenant. */
@@ -327,13 +333,42 @@ export async function erase(deps: LifecycleDeps, options: EraseOptions): Promise
   }
 
   const request = { ...recorded, tenantId, subjectId, requestRef };
+  const { app } = deps;
 
-  // Entries still in the outbox mention the person too: they must be in the log database for
-  // the holds check, the count in the receipt, and the directory to know the person is erased.
-  await deps.drainOutbox();
+  // The log database destroys the keys in the app database, before it commits. An entry
+  // that reached the outbox since the copy has to be counted and hold-checked first: the
+  // erasure is undone and runs again.
+  async function destroyInApp(): Promise<string[]> {
+    const kids = await app!.destroySubjectKeys!(tenantId, subjectId);
 
-  // With split storage, the log database destroys them in the app database before it commits.
-  if (deps.app !== null) return (await deps.db.erase({ ...request, destroyKeys })).receipt;
+    if (kids === null) throw new OutboxChanged();
+
+    await store.destroy(tenantId, kids);
+
+    return kids;
+  }
+
+  if (app !== null) {
+    for (let attempt = 1; ; attempt++) {
+      // Entries in the outbox mention the person too: they must be in the log database for
+      // the holds check, the count in the receipt, and the directory to know the person is
+      // erased.
+      await deps.drainOutbox();
+
+      try {
+        return (await deps.db.erase({ ...request, destroyKeys: destroyInApp })).receipt;
+      } catch (error) {
+        if (!(error instanceof OutboxChanged)) throw error;
+
+        if (attempt === ERASE_ATTEMPTS) {
+          throw new AuditAdapterError(
+            `Entries about ${subjectId} keep reaching the outbox: try the erasure again`,
+            { cause: error },
+          );
+        }
+      }
+    }
+  }
 
   const result = await deps.db.erase(request);
 

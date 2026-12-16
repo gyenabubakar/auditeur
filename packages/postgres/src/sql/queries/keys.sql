@@ -104,6 +104,36 @@ where k.tenant_id = $1 and k.scope = 'subject' and k.destroyed_at is null
 order by k.kid
 for update of k
 
+-- name: claim_forgotten
+-- Run before `forget`, in the same transaction: the subjects whose keys `forget` may delete. A
+-- person whose live key a write is using right now is left out, since that write gives them an
+-- entry, and waiting for it could deadlock with a transaction that writes for several people.
+-- $1: tenant, $2: subject ids as JSON.
+with live as (
+  select k.subject_id
+  from {{keys}} k
+  where k.tenant_id = $1 and k.scope = 'subject' and k.destroyed_at is null
+    and k.subject_id in (select jsonb_array_elements_text($2::jsonb))
+), locked as (
+  select k.subject_id
+  from {{keys}} k
+  where k.tenant_id = $1 and k.scope = 'subject' and k.destroyed_at is null
+    and k.subject_id in (select jsonb_array_elements_text($2::jsonb))
+  order by k.kid
+  for update of k skip locked
+)
+select s.value as subject_id
+from jsonb_array_elements_text($2::jsonb) s
+where s.value not in (select subject_id from live) or s.value in (select subject_id from locked)
+
+-- name: outbox_mentions
+-- Whether an entry in the outbox mentions the subject. $1: tenant, $2: subject.
+select 1 as mentioned
+from {{intake}} i
+where i.tenant_id = $1
+  and i.entry->'subjects' @> jsonb_build_array(jsonb_build_object('subjectId', $2::text))
+limit 1
+
 -- name: forget
 -- Deletes the keys of what a purge removed from the log database of split storage: the
 -- entries' own keys, and the keys of people no entry in the outbox mentions either.
