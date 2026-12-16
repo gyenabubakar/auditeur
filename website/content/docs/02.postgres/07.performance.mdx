@@ -1,0 +1,139 @@
+---
+title: 'Performance'
+description: 'Measured on AWS: what an audit entry adds to a transaction, how fast the sealer runs, and query, verify and purge times on millions of entries.'
+---
+
+These are measured numbers, with the scripts to run them yourself. Read this page when you need to know what Auditeur
+costs your app, or to size a setup.
+
+**The machine:** an AWS `c7i.xlarge` (4 vCPUs, Intel Xeon Platinum 8488C, 8 GB), with Postgres 18 in Docker on the
+same machine, and Node 24. The database and the app share the 4 vCPUs, so a database on a server of its own would do
+better.
+
+**How to read them:** p50 is the median: half the runs were faster. p95 means 95 runs in 100 were faster; it shows the
+slow cases your users will sometimes hit.
+
+## Writing
+
+A "typical entry" here has a user actor and an affected user with emails, a target, a change and metadata: six
+encrypted values and two emails in the subject directory.
+
+| Measure                                            | Result            |
+| -------------------------------------------------- | ----------------- |
+| Business transaction alone (p50 / p95)             | 0.48 ms / 1.55 ms |
+| Same, with one entry, deferred sealing (p50 / p95) | 1.84 ms / 3.71 ms |
+| Added by the entry, `pg` binding (p50 / p95)       | 1.37 ms / 2.16 ms |
+| Added by the entry, Drizzle binding (p50 / p95)    | 2.19 ms / 2.93 ms |
+| Sealer, one tenant, batches of 5000                | 20 940 entries/s  |
+| 8 writers on one tenant, deferred sealing          | 1 480 entries/s   |
+| 8 writers on one tenant, inline sealing            | 1 077 entries/s   |
+
+What this means:
+
+- **An entry costs about 1.4 ms on `pg`.** That is two round trips to the database (its keys, then the entry, as on
+  [the write path](/docs/postgres/write-path/)) and about 0.4 ms of work in your app: checking the input, encrypting,
+  hashing.
+- **Drizzle costs about 0.8 ms more.** The `pg` binding runs its queries as prepared statements, so Postgres plans them
+  once per connection. Drizzle's driver cannot do that for raw SQL, so every write is parsed and planned again.
+- **One sealer is enough for most apps.** At about 21 000 entries per second on one tenant, the sealer is far faster
+  than one tenant writes in practice. If the [backlog](/docs/postgres/sealer/#watch-the-backlog) grows anyway, run a
+  second sealer: they share the work by tenant.
+- **Inline sealing has a ceiling per tenant.** It makes writes for one tenant run one at a time, because each holds the
+  tenant's chain head until it commits. Here that limit is about 1 100 entries per second for one tenant. Above that,
+  or with long business transactions (the lock is held until commit), use
+  [deferred sealing](/docs/postgres/sealer/#deferred-or-inline).
+
+Run it yourself, from the repository:
+
+```bash
+pnpm db:up && pnpm build && node packages/postgres/bench/run.ts
+```
+
+## Querying
+
+`audit.query()` pages on a table of 10 000 000 entries. The [tenant](/docs/getting-started/how-it-works/#tenant) asked holds 5 000 000 of them, over two years.
+50 entries a page, 200 runs each:
+
+| Query                                         | p50    | p95    |
+| --------------------------------------------- | ------ | ------ |
+| `created:` a month, and one `action:`         | 0.7 ms | 8.2 ms |
+| `created:` a month, and an `action:` category | 1.1 ms | 5.2 ms |
+| `actor:` one actor                            | 0.8 ms | 1.2 ms |
+| `outcome:denied`, and `created:` a month      | 0.6 ms | 1.1 ms |
+| no filter, newest first                       | 0.8 ms | 1.1 ms |
+
+Every search column has an index together with the time, such as `(tenant_id, action, time)`. So "this action, newest
+first" reads only the rows it returns, however rare the action is, and the time stays about the same as the table
+grows. The figures are the database's part. Decrypting and describing each entry adds the app's part on top. See
+[querying](/docs/reading/querying/) for the filter syntax.
+
+The test servers in the repository's `compose.yaml` keep their data in memory, which is too little for 10 million
+entries. This benchmark needs a Postgres with its data on disk (about 9 GB). Run it on a machine you are not working
+on: loading the entries keeps the CPU and the disk busy for several minutes.
+
+```bash
+docker run -d --name auditeur-bench-pg -p 54400:5432 -v auditeur-bench-data:/var/lib/postgresql \
+  -e POSTGRES_USER=auditeur -e POSTGRES_PASSWORD=auditeur -e POSTGRES_DB=auditeur postgres:18
+```
+
+Then build the packages and run the benchmark:
+
+```bash
+pnpm build && node packages/postgres/bench/query.ts
+```
+
+`BENCH_URL` points it at another database, and `BENCH_ENTRIES` changes the size. Remove the container and its volume
+when done:
+
+```bash
+docker rm -f auditeur-bench-pg && docker volume rm auditeur-bench-data
+```
+
+## Verifying
+
+`verify()` on one tenant with 1 000 000 entries and a signed [checkpoint](/docs/getting-started/how-it-works/#checkpoint) every 1 000 took **33.6 s**: about 30 000
+entries per second. It reads the chain in pages of 1 000, fetching the next page while it checks the current one, and
+holds only one page in memory. So memory stays flat however long the chain is. See [verify](/docs/integrity/verify/).
+
+```bash
+pnpm db:up && pnpm build && BENCH_ENTRIES=1000000 node packages/postgres/bench/verify.ts
+```
+
+## Monthly partitions
+
+With `--partition monthly`, `auditeur_events` has one table for each month, and a default partition that takes any
+entry whose month has no table, so a write never fails for want of one. The migration creates the tables of this month
+and the next three. Run this once a month, with a job such as `pg_cron`, to create the ones that are still missing:
+
+```sql
+select auditeur_create_partitions();
+```
+
+If a run is missed, entries of the new month are in the default partition until the next run. Postgres does not allow a
+table for a month whose entries are in the default partition, so the function detaches the default partition for a
+moment, creates the month, moves those entries into it, and attaches the default partition again. Writes wait while
+this happens, which is short unless the default partition is big. Moving an entry does not change it, so its seal and
+the chain stay valid. Entries of older months stay in the default partition, where queries still find them.
+
+## Purging
+
+A year of entries, 1 000 000 a month in monthly partitions, all past retention, on the same server and with Postgres's
+default settings (`work_mem` 4 MB):
+
+| Step                                                          | Time    |
+| ------------------------------------------------------------- | ------- |
+| **`purge()`: 12 000 000 entries deleted, record signed**      | 67.2 s  |
+| …finding what is past retention                               | 38.8 s  |
+| …checking each month against the record, dropping the months  | 26.6 s  |
+| Cleanup after: subject references and keys, batches of 10 000 | 368.3 s |
+
+The long numbers do not mean your app waits that long. A month whose every entry is past retention is dropped whole,
+which takes milliseconds, and that is the only moment the app's writes wait. The cleanup runs after, in transactions
+of under 2 seconds each, and blocks nothing. See [retention](/docs/privacy/retention/).
+
+```bash
+pnpm build && node packages/postgres/bench/purge.ts
+```
+
+It uses the same `docker run` as the query benchmark (about 9 GB). It loads the entries with triggers off, so it needs
+a superuser, as the Docker image's user is.

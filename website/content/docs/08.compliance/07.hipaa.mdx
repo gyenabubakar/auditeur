@@ -1,0 +1,224 @@
+---
+title: 'HIPAA audit log requirements'
+description: 'The HIPAA pack: which Security Rule standards the audit log gives evidence for, and how to add reads of health records to audit controls.'
+---
+
+The `hipaa` pack maps the audit, access and authentication standards of the HIPAA Security Rule (45 CFR Part 164,
+Subpart C) to events in your log. Use it when your app holds electronic health information and you must show how
+access to it is controlled and recorded. It does not make your system compliant and it is not legal advice: it lists
+the evidence an audit log can give.
+
+```ts twoslash title="audit.ts"
+import { hipaa } from 'auditeur/packs/hipaa';
+
+const ids = hipaa.controls.map((control) => control.id);
+```
+
+Pass it to `auditeur({ packs: [hipaa] })`. See [Compliance packs](/docs/compliance/packs/) for what that checks, and
+[Evidence](/docs/compliance/evidence/) for how to answer a standard's questions.
+
+:::warning[The pack cannot know your health records]
+The heart of HIPAA audit controls is a record of who read which health record. Only your app knows which screens
+and APIs show health information, so the built-in pack cannot list them. Add them yourself, as shown
+[below](#add-reads-of-health-records). Without them, the pack's evidence for 164.312(b) covers reads of the audit log
+only.
+:::
+
+## About this pack
+
+- **Source:** 45 CFR Part 164, Subpart C (Security Standards for the Protection of Electronic Protected Health
+  Information), at [ecfr.gov](https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-C). The
+  standards are paraphrased, not quoted.
+- **Version:** `1.0.0`.
+- **Retention:** at least `6y` for its events. §164.316(b)(2)(i) keeps required documentation for six years. Whether
+  audit logs fall under it is debated, so the pack takes the safe reading. Startup warns if a
+  [retention](/docs/getting-started/how-it-works/#retention-and-purge) tier keeps one of its events for less.
+- **Alerts:** the pack expects no alert rules.
+- **Events:** from the [catalog](/docs/getting-started/catalog/) modules `auditeur/events/auth`, `members` and
+  `incident` (the optional ones also come from `api-keys` and `impersonation`), plus Auditeur's own `audit_log.viewed` and `audit_log.exported`.
+- **Changes and refusals:** questions about changes count only changes that went through (`outcome:allowed`).
+
+## Standards
+
+An event with <sup>∗</sup> after it is optional: it counts only if your app uses the feature behind it (SSO, passkeys,
+API keys, impersonation). Startup does not require it, but it must be an event of the catalog, and the standard's
+questions include it when you register it. The other events are required.
+
+| Standard             | Title                                 | Events                                                                                                                                                                                                                                                      |
+| -------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 164.312(b)           | Audit controls                        | `audit_log.viewed`, `audit_log.exported`                                                                                                                                                                                                                    |
+| 164.312(a)(1)        | Access control                        | `member.role_updated`, `member.removed`, `impersonation.started`<sup>∗</sup>                                                                                                                                                                                |
+| 164.312(d)           | Person or entity authentication       | `auth.login_succeeded`, `auth.login_failed`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.passkey_added`<sup>∗</sup>, `auth.passkey_removed`<sup>∗</sup>, `auth.sso_enabled`<sup>∗</sup>, `auth.sso_updated`<sup>∗</sup>, `auth.sso_disabled`<sup>∗</sup> |
+| 164.308(a)(1)(ii)(D) | Information system activity review    | `audit_log.viewed`, `audit_log.exported`, `incident.acknowledged`                                                                                                                                                                                           |
+| 164.308(a)(3)(ii)(C) | Termination procedures                | `member.removed`, `auth.sessions_revoked`, `api_key.revoked`<sup>∗</sup>, `api_key.expired`<sup>∗</sup>                                                                                                                                                     |
+| 164.308(a)(4)(ii)(C) | Access establishment and modification | `member.invited`, `member.joined`, `member.role_updated`, `api_key.updated`<sup>∗</sup>                                                                                                                                                                     |
+| 164.308(a)(5)(ii)(C) | Log-in monitoring                     | `auth.login_failed`, `auth.login_blocked`                                                                                                                                                                                                                   |
+| 164.308(a)(6)(ii)    | Response and reporting                | `incident.acknowledged`, `incident.resolved`                                                                                                                                                                                                                |
+
+## Questions and limits, standard by standard
+
+For each standard: what it asks (in the pack's words), the questions `evidence()` answers, and where the log stops.
+
+### 164.312(b): Audit controls
+
+The system keeps a record of what happens in it where health information is held, and that record can be looked at.
+
+| Question                               | Filter                      |
+| -------------------------------------- | --------------------------- |
+| Every reading session of the audit log | `action:audit_log.viewed`   |
+| Every export of the audit log          | `action:audit_log.exported` |
+
+- Reads of health records are evidence only if the app logs them: define access events (with `access: true`) for
+  every screen and API that shows them, and add their actions here in your own copy of the pack.
+
+### 164.312(a)(1): Access control
+
+Only the people and programs that were given access can reach electronic health information.
+
+| Question                               | Filter                                                             |
+| -------------------------------------- | ------------------------------------------------------------------ |
+| Every access that was refused          | `outcome:denied`                                                   |
+| Every change to who may access what    | `action:member.role_updated action:member.removed outcome:allowed` |
+| Every time support acted as a customer | `actor_type:impersonation`                                         |
+
+- Unique user IDs, automatic logoff and encryption are set up in the app; the log can only show their effects.
+
+### 164.312(d): Person or entity authentication
+
+A person or program asking for access is checked to be who they say they are.
+
+| Question                              | Filter                                                                                                                                                                                            |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every sign-in, failed or not          | `action:auth.login_succeeded action:auth.login_failed`                                                                                                                                            |
+| Every change to MFA, passkeys and SSO | `action:auth.mfa_enabled action:auth.mfa_disabled action:auth.passkey_added action:auth.passkey_removed action:auth.sso_enabled action:auth.sso_updated action:auth.sso_disabled outcome:allowed` |
+
+- The log shows sign-ins, not how strong each method is.
+
+### 164.308(a)(1)(ii)(D): Information system activity review
+
+Someone looks at the records of what happened in the system, such as audit logs and incident records, on a regular
+schedule.
+
+| Question                                         | Filter                                              |
+| ------------------------------------------------ | --------------------------------------------------- |
+| Every reading session or export of the audit log | `action:audit_log.viewed action:audit_log.exported` |
+| Every security event someone took on             | `action:incident.acknowledged`                      |
+
+- Reading the log is not the same as reviewing it: a written review procedure and its results are kept outside the
+  log.
+
+### 164.308(a)(3)(ii)(C): Termination procedures
+
+Access ends when a person's work ends or they no longer need it.
+
+| Question                | Filter                                                                                                             |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Every removal of access | `action:member.removed action:auth.sessions_revoked action:api_key.revoked action:api_key.expired outcome:allowed` |
+
+- The log cannot show that access ended on time, because it does not know when someone left.
+
+### 164.308(a)(4)(ii)(C): Access establishment and modification
+
+A person's access is set up, written down, reviewed and changed following policy.
+
+| Question                      | Filter                                                                                                         |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Every access given or changed | `action:member.invited action:member.joined action:member.role_updated action:api_key.updated outcome:allowed` |
+
+- Approval before access was given shows only if the app logs it.
+
+### 164.308(a)(5)(ii)(C): Log-in monitoring
+
+Sign-in attempts are watched, and failures are reported.
+
+| Question                        | Filter                                               |
+| ------------------------------- | ---------------------------------------------------- |
+| Every failed or blocked sign-in | `action:auth.login_failed action:auth.login_blocked` |
+
+### 164.308(a)(6)(ii): Response and reporting
+
+Security incidents are found, responded to, limited and written down.
+
+| Question                           | Filter                                                  |
+| ---------------------------------- | ------------------------------------------------------- |
+| Every incident taken on and closed | `action:incident.acknowledged action:incident.resolved` |
+
+- Steps taken outside the application are not in the log.
+
+## Limits many standards share
+
+Three more limits appear in the pack under several standards:
+
+- **Only what the app logs** (164.312(b), 164.312(a)(1), 164.312(d), 164.308(a)(3)(ii)(C), 164.308(a)(4)(ii)(C),
+  164.308(a)(5)(ii)(C)): a change made by a path that writes no entry, such as a script or a database console, is not
+  in the log. Run [coverage](/docs/compliance/coverage/) to find events that are never written.
+- **Floods are coalesced** (164.312(d), 164.308(a)(5)(ii)(C)): past a limit, a flood of the same failure is stored as
+  one `audit_log.coalesced` entry that holds the exact count, instead of one entry each. So the counts of failed
+  sign-ins are lower than the number of attempts during a flood. See [coalescing](/docs/delivery/alerts/#coalescing).
+- **Reads are grouped** (164.312(b), 164.308(a)(1)(ii)(D)): reads of the audit log are logged once per reader and
+  filter every 10 minutes, so the count is of reading sessions, not of every page read.
+
+## Add reads of health records
+
+Define an access event for every screen and API that shows health information. `access: true` makes it an access
+event: views by one actor of one person are logged once per window (15 minutes by default), however many times the
+page loads. This is the event:
+
+```ts twoslash title="patient-record.ts"
+import { defineEvent } from 'auditeur';
+
+export const PatientRecordViewed = defineEvent('patient_record.viewed', {
+  standalone: true,
+  target: 'patient_record',
+  affectedUser: 'required',
+  access: true,
+});
+```
+
+Then make your own copy of the pack, and add the event and a question for it to the 164.312(b) control:
+
+```ts twoslash title="hipaa-pack.ts"
+// @filename: patient-record.ts
+import { defineEvent } from 'auditeur';
+
+export const PatientRecordViewed = defineEvent('patient_record.viewed', {
+  standalone: true,
+  target: 'patient_record',
+  affectedUser: 'required',
+  access: true,
+});
+// @filename: hipaa-pack.ts
+// ---cut---
+import { definePack } from 'auditeur';
+import { hipaa } from 'auditeur/packs/hipaa';
+import { PatientRecordViewed } from './patient-record';
+
+export const ourHipaa = definePack({
+  ...hipaa,
+  version: '1.0.0-acme.1',
+  controls: hipaa.controls.map((control) =>
+    control.id === '164.312(b)'
+      ? {
+          ...control,
+          events: [...control.events, PatientRecordViewed.action],
+          evidence: [
+            ...control.evidence,
+            { question: 'Every time someone read a patient record', filter: 'action:patient_record.viewed' },
+          ],
+        }
+      : control,
+  ),
+});
+```
+
+Register `PatientRecordViewed` in `events`, pass `ourHipaa` in `packs` instead of `hipaa`, and log the event in each
+place that shows a record. Startup now fails if the event is not registered, and [coverage](/docs/compliance/coverage/)
+fails CI if no test reads a record. The new `version` shows in every README, so the auditor knows which copy of the
+pack answered.
+
+See [access events](/docs/privacy/requests/#access-events) for more.
+
+## Rare events
+
+`incident.acknowledged`, `incident.resolved`, `auth.sso_enabled` and `auth.sso_disabled` can go months with no entry
+in a healthy app. List them in `coverage({ rare })` so that having none is a warning, not an error.

@@ -1,0 +1,370 @@
+---
+title: 'The write path'
+description: 'What one audit.log call does inside your Postgres transaction: the queries it runs, the rows it stores, idempotency and insert-only tables.'
+---
+
+import Figure from '$components/docs/figure.astro';
+import WritePath from '$components/docs/figures/postgres/write-path.svelte';
+
+This page follows one `audit.log.Event()` call into the database: the queries it runs in your transaction, the rows it leaves
+behind, and what stops anyone from changing them later. Read it when you want to know what Auditeur does to your
+database, or when you debug a write.
+
+The examples use the Drizzle setup from the [Drizzle page](/docs/postgres/drizzle/). With
+[node-postgres](/docs/postgres/node-postgres/) the database work is the same.
+
+```ts twoslash title="src/db.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { pgTable, text } from 'drizzle-orm/pg-core';
+import { drizzle } from 'drizzle-orm/postgres';
+
+export const members = pgTable('members', {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  email: text().notNull(),
+  role: text().notNull(),
+});
+
+export const db = drizzle(process.env.DATABASE_URL!);
+```
+
+Then the adapter and the `audit` instance. Its `tx` type comes from the adapter:
+
+```ts twoslash title="src/db.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+const db = drizzle(process.env.DATABASE_URL!);
+// ---cut---
+const database = drizzleAdapter(db);
+
+export const audit = auditeur({
+  database,
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+## In your transaction
+
+Ada Moreau makes Lin Park an admin of Acme:
+
+```ts twoslash title="src/members.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { pgTable, text } from 'drizzle-orm/pg-core';
+import { drizzle } from 'drizzle-orm/postgres';
+export const members = pgTable('members', {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  email: text().notNull(),
+  role: text().notNull(),
+});
+export const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+export const audit = auditeur({
+  database,
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+import { eq } from 'drizzle-orm';
+
+await db.transaction(async (tx) => {
+  await tx.update(members).set({ role: 'admin' }).where(eq(members.id, 'usr_lin'));
+
+  await audit.log.MemberRoleUpdated({
+    tx,
+    tenantId: 'tenant_acme',
+    actor: { type: 'user', user: { id: 'usr_ada', email: 'ada@acme.dev', name: 'Ada Moreau' } },
+    target: { id: 'usr_lin', name: 'Lin Park' },
+    affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },
+    changes: { before: { role: 'member' }, after: { role: 'admin' } },
+  });
+});
+```
+
+Here is what runs between `begin` and `commit`:
+
+<Figure caption="One role change, step by step. While the border is dashed, the new rows exist only inside your transaction. Auditeur adds two queries to it, four when a person needs a new key. The sealer comes later, in another process.">
+  <WritePath client:visible />
+</Figure>
+
+1. **Check and build, in your process.** The input is checked against the event's schemas. Values marked secret are
+   masked. Personal data, such as Lin's name and email, is encrypted with the data key of the person it belongs to
+   ([personal data markers](/docs/getting-started/how-it-works/#personal-data-markers)). The result is the entry's body,
+   and its SHA-256 hash.
+2. **Query 1: the keys.** Auditeur reads the data keys this entry needs from `auditeur_keys`: one per person it
+   mentions, and the [tenant](/docs/getting-started/how-it-works/#tenant)'s own keys (for example the one that hashes emails). A person seen for the first time gets
+   a new key, in two more queries: a lock, then the key. The key is created in your transaction, so if you roll back, it
+   is gone too.
+3. **Query 2: the entry.** One `insert` statement writes everything else at once (the tables are listed in
+   [what is stored](#what-is-stored)).
+4. **Your `commit`.** The role change and the entry become visible together. There is no moment where one exists
+   without the other.
+
+If your transaction rolls back, nothing of the entry is left: not the row, not the key, not the queue place.
+
+A denial (`audit.deny.Event()`) is the one exception. It is written in a transaction of its own, on another connection, so
+it is kept even when your transaction rolls back. A denial, or an event with `standalone: true` written without `tx`,
+reads its keys and inserts in that one short transaction, so a purge cleanup sees that its keys are in use too.
+
+### Connections and locks
+
+A write uses only the connection your transaction holds. The check of the tables, which runs before the first write of
+the process, runs in your transaction too. So a pool of one connection works, which matters on a platform such as
+Cloudflare Workers, where each request gets one connection. A denial needs a second connection while your transaction
+is open: with a pool of one, call `audit.deny.Event()` after your transaction ends, or give the pool at least two connections.
+
+Two transactions that create keys for new people can wait for each other: one has created the key of Ada and wants the
+key of Lin, the other the reverse. To stop this from ending in a deadlock, a transaction that creates a key first takes a
+lock for the tenant, which it keeps until it ends. Another transaction that creates a key for the same tenant waits
+for it. A write that has to insert a new row in the email directory takes the same lock first, for the same reason.
+Transactions that only read existing keys, and writes whose directory rows are stored already, never wait. With [inline sealing](/docs/postgres/sealer/#deferred-or-inline),
+every write takes this lock, because the chain head is locked until the transaction ends anyway.
+
+When Postgres does end a transaction with a deadlock (`40P01`) or a serialization failure (`40001`), the error from
+`audit.log.Event()` is an `AuditAdapterError`, and its `code` is that Postgres code. A retry helper can then tell it from other
+errors:
+
+```ts twoslash
+import { AuditAdapterError } from 'auditeur';
+
+export function canRetry(error: unknown): boolean {
+  return error instanceof AuditAdapterError && (error.code === '40001' || error.code === '40P01');
+}
+```
+
+### Why no sequence number yet?
+
+The entry gets its place in the [hash chain](/docs/getting-started/how-it-works/#hash-chain) later, from the sealer.
+Giving it a number now would mean locking the tenant's chain until your transaction commits, so two requests for the
+same tenant would wait for each other. See [running the sealer](/docs/postgres/sealer/) for why, and for the option to
+[seal inside the transaction](/docs/postgres/sealer/#deferred-or-inline) anyway.
+
+## What is stored
+
+The one `insert` statement writes up to five tables:
+
+| Table                   | Rows for this entry                                                          | Why                                                                                               |
+| ----------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `auditeur_events`       | 1                                                                            | The entry itself.                                                                                 |
+| `auditeur_subject_refs` | 3: `usr_ada` as `actor`, `usr_lin` as `target`, `usr_lin` as `affected_user` | Finds every entry about a person, for their [access request or erasure](/docs/privacy/requests/). |
+| `auditeur_subjects`     | 1 per person and email, if not there yet                                     | An HMAC of each email, so a person can be found by email without storing the email.               |
+| `auditeur_idempotency`  | 1, only with an `idempotencyKey`                                             | Keeps the key unique in the tenant. See [idempotency](#idempotency).                              |
+| `auditeur_pending`      | 1                                                                            | The entry's place in the sealer's queue. The sealer deletes it once the entry is sealed.          |
+
+### The `auditeur_events` row
+
+This is the row for the entry above, as `psql` shows it (`\x` mode):
+
+```text
+tenant_id        | tenant_acme
+recorded_at      | 2026-12-10 09:15:02.481+00
+id               | 01KCB7Q2M9X4T6W2N9B5C7D1E3
+format           | 1
+body             | \x7b22616374696f6e223a226d656d6265722e726f6c655f75706461746564222c...
+body_hash        | \x2d7c9e03f1a84b6e5c0d9a7f3e2b1c48d6f05a9e7b3c2d1e0f4a6b8c9d7e5f31
+action           | member.role_updated
+actor_type       | user
+actor_id         | usr_ada
+affected_user_id | usr_lin
+target_type      | member
+target_id        | usr_lin
+outcome          | allowed
+changed_fields   | {role}
+request_id       |
+call_id          |
+agent_id         |
+agent_name       |
+country          |
+occurred_at      |
+idempotency_key  |
+tier             |
+```
+
+Two kinds of columns:
+
+- **`body` is the truth.** It holds the whole entry as canonical JSON (RFC 8785: keys sorted, one exact way to write
+  each value), stored as raw bytes, never as `jsonb`, which would reorder keys and change the hash. `body_hash` is the
+  SHA-256 of those bytes, and it is what the hash chain covers.
+- **The other columns are copies for searching.** They hold IDs and codes only, never a name or an email, so the
+  indexes on them leak no personal data. `recorded_at` comes from the database clock, not from your app.
+
+Decoded, the `body` above reads like this (pretty-printed here; the stored bytes are one line):
+
+```json title="body"
+{
+  "action": "member.role_updated",
+  "actor": {
+    "type": "user",
+    "user": {
+      "email": { "$enc": { "alg": "A256GCM", "ct": "3vQ9…", "iv": "k2Zp…", "kid": "sk_4f1c9a2e…", "v": 1 } },
+      "id": "usr_ada",
+      "name": { "$enc": { "alg": "A256GCM", "ct": "Hn7c…", "iv": "Qd0w…", "kid": "sk_4f1c9a2e…", "v": 1 } }
+    }
+  },
+  "affectedUser": {
+    "email": { "$enc": { "alg": "A256GCM", "ct": "Zp4R…", "iv": "m8Lx…", "kid": "sk_b70d3e51…", "v": 1 } },
+    "id": "usr_lin",
+    "name": { "$enc": { "alg": "A256GCM", "ct": "c1Wv…", "iv": "T5yb…", "kid": "sk_b70d3e51…", "v": 1 } }
+  },
+  "batchId": null,
+  "callId": null,
+  "causedBy": null,
+  "changes": { "after": { "role": "admin" }, "before": { "role": "member" }, "fields": ["role"] },
+  "denialReason": null,
+  "eventVersion": 1,
+  "format": 1,
+  "id": "01KCB7Q2M9X4T6W2N9B5C7D1E3",
+  "idempotencyKey": null,
+  "metadata": {},
+  "occurredAt": null,
+  "origin": null,
+  "outcome": "allowed",
+  "requestId": null,
+  "source": "internal",
+  "target": {
+    "id": "usr_lin",
+    "name": { "$enc": { "alg": "A256GCM", "ct": "u0Fe…", "iv": "Ga3s…", "kid": "sk_b70d3e51…", "v": 1 } },
+    "type": "member"
+  },
+  "tenantId": "tenant_acme",
+  "tier": null
+}
+```
+
+Each `$enc` value is encrypted with a person's own data key: `sk_4f1c…` is Ada's, `sk_b70d…` is Lin's. Destroying
+Lin's key makes her name and email unreadable in every entry, without changing one byte of the body
+([erasure](/docs/getting-started/how-it-works/#erasure-crypto-shredding)). The `seal` is not in the body: the sealer
+adds it later, in `auditeur_seals`.
+
+## Idempotency
+
+Pass an `idempotencyKey` when the same action may reach your code twice: a retried job, a webhook delivered again, a
+user who clicks twice. The second `audit.log.Event()` with a key already used in the tenant writes nothing and returns the first
+entry.
+
+```ts twoslash title="src/members.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { pgTable, text } from 'drizzle-orm/pg-core';
+import { drizzle } from 'drizzle-orm/postgres';
+export const members = pgTable('members', {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  email: text().notNull(),
+  role: text().notNull(),
+});
+export const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+export const audit = auditeur({
+  database,
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+import { eq } from 'drizzle-orm';
+
+// A job that may run twice for the same request.
+function promoteLin(requestId: string) {
+  return db.transaction(async (tx) => {
+    await tx.update(members).set({ role: 'admin' }).where(eq(members.id, 'usr_lin'));
+
+    return audit.log.MemberRoleUpdated({
+      tx,
+      idempotencyKey: `promote:${requestId}`,
+      tenantId: 'tenant_acme',
+      actor: { type: 'user', id: 'usr_ada' },
+      target: { id: 'usr_lin', name: 'Lin Park' },
+      affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },
+      changes: { before: { role: 'member' }, after: { role: 'admin' } },
+    });
+  });
+}
+
+const first = await promoteLin('req_7f3a');
+const second = await promoteLin('req_7f3a');
+
+console.log(first.id === second.id); // true: one entry, written once
+```
+
+What to know:
+
+- **It never throws in your transaction.** The key's row is inserted with `on conflict do nothing`, so a repeat does
+  not abort your transaction, and the rest of your work goes on. A unique-key error would abort it: Postgres refuses
+  every later query in a transaction after an error.
+- **Two at once.** If two transactions use the same key at the same time, the second waits for the first. If the first
+  commits, the second gets its entry. If the first rolls back, the second writes its own.
+- **It covers the entry, not your change.** In the example the second run still sets Lin's role again. Make your own
+  change idempotent too, or skip it when the entry already exists.
+- **Keys are per tenant.** The same key in two tenants gives two entries.
+- **A key is at most 512 characters.** The same limit holds for every other ID that is stored in a search column: the
+  tenant ID, `requestId`, the ID of a user or target, and a `pii()` subject ID. A longer value, or one with the NUL
+  character, is refused with `AuditValidationError` before anything is written, because a database index cannot hold
+  it.
+- **A retried `logLinked()` writes its effects once.** When the cause has an `idempotencyKey` that was already used,
+  the effects are not written again, and the call returns only the first cause.
+- **The repeat reads the first entry back.** If a person in it was erased since, their name and email come back as
+  `{ $redacted: 'erased' }`, like any read. The `AuditEntry` type says so (`UserView`, `TargetView` and `OriginView`
+  fields are `Hidden<…>`), so check them with `isRedacted()` before you use them as text.
+
+## Insert-only
+
+Triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on the tables that hold the record: `auditeur_events`,
+`auditeur_seals`, `auditeur_checkpoints`, `auditeur_anchor_receipts`, `auditeur_purges`, `auditeur_purge_steps`,
+`auditeur_erasures` and `auditeur_certificates`. Here is what anyone gets who tries, even with full rights on the
+table:
+
+```text
+auditeur=> update auditeur_events set action = 'member.invited' where id = '01KCB7Q2M9X4T6W2N9B5C7D1E3';
+ERROR:  auditeur: UPDATE on auditeur_events is not allowed, audit tables are insert-only
+
+auditeur=> delete from auditeur_events where tenant_id = 'tenant_acme';
+ERROR:  auditeur: DELETE on auditeur_events is not allowed, audit tables are insert-only
+
+auditeur=> truncate auditeur_seals;
+ERROR:  auditeur: TRUNCATE on auditeur_seals is not allowed, audit tables are insert-only
+```
+
+From node-postgres or Drizzle, the error has the SQLSTATE code `P0001`. With monthly partitions, the message for an
+`UPDATE` or a `DELETE` names the partition, such as `auditeur_events_2026_12`.
+
+Two exceptions, both on purpose:
+
+- **Purging.** Entries past their retention period are deleted only by Auditeur's purge function, and only the entries
+  a signed purge record lists ([retention and purge](/docs/getting-started/how-it-works/#retention-and-purge)).
+- **Legal holds** are placed and later released, once. They are never changed in any other way or deleted
+  ([legal hold](/docs/getting-started/how-it-works/#legal-hold)).
+
+:::warning[Triggers stop mistakes, not the database owner]
+A trigger stops a bug, a wrong migration or a careless `psql` session. It does not stop the owner of the tables or a
+superuser, who can drop the trigger first. For that, take the owner's rights
+away from the app with [database roles](/docs/postgres/roles/). The hash chain and
+[signed checkpoints](/docs/getting-started/how-it-works/#checkpoint) make any change visible.
+:::
+
+## Prepared statements
+
+The `pg` binding runs Auditeur's queries as named prepared statements (`auditeur_1`, `auditeur_2` and so on, one name
+per query). Postgres then parses and plans each query once per connection, not on every write. That is a large part of
+why an entry costs 1.37 ms at p50 with `pg` and 2.19 ms with Drizzle, whose driver cannot prepare raw SQL
+([performance](/docs/postgres/performance/)).
+
+A pooler in transaction mode can hand each transaction a different server connection, where a prepared statement does
+not exist. PgBouncer handles this from 1.21, with `max_prepared_statements` set. With an older pooler, or that setting
+off, turn prepared statements off:
+
+```ts twoslash title="src/db.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import pg from 'pg';
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+
+const database = pgAdapter(pool, { prepare: false });
+```

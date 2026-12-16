@@ -1,8 +1,16 @@
 node_modules
 dist
+build
+# Vitest browser mode: failure screenshots
+.vitest-attachments
+__screenshots__
+# Playwright: failure traces and reports
+test-results
+playwright-report
 *.tsbuildinfo
 coverage
 .svelte-kit
+.astro
 
 # IDE
 .idea

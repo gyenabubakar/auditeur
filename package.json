@@ -8,8 +8,11 @@
   },
   "scripts": {
     "prepare": "husky",
-    "build": "pnpm -r --workspace-concurrency=1 run build",
+    "build": "pnpm -r --filter './packages/*' --workspace-concurrency=1 run build",
     "test": "pnpm -r --parallel run test",
+    "test:pg": "pnpm --filter @auditeur/postgres run test:pg",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down -v",
     "typecheck": "pnpm run build && pnpm -r --parallel run typecheck",
     "dup": "jscpd",
     "knip": "knip",
@@ -24,7 +27,8 @@
     "version-packages": "changeset version && pnpm install --lockfile-only && pnpm format",
     "release": "changeset publish",
     "check": "pnpm format && pnpm typecheck && pnpm lint && pnpm knip && pnpm dup && pnpm test",
-    "check:ci": "pnpm format:check && pnpm typecheck && pnpm lint:check && pnpm knip && pnpm dup && pnpm test"
+    "check:ci": "pnpm format:check && pnpm typecheck && pnpm lint:check && pnpm knip && pnpm dup && pnpm test",
+    "site": "pnpm --filter @auditeur/website run dev"
   },
   "devDependencies": {
     "@changesets/cli": "^3.1.0",
@@ -40,6 +44,6 @@
     "oxlint-plugin-eslint": "^1.81.0",
     "prettier": "^3.5.3",
     "typescript": "^6.0.2",
-    "vitest": "^4.1.2"
+    "vite": "^8.4.1"
   }
 }

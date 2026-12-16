@@ -1,0 +1,194 @@
+---
+title: 'ISO 27001 audit logging'
+description: 'The ISO 27001 pack: which Annex A controls of ISO/IEC 27001:2022 the audit log gives evidence for, with the events and questions for each.'
+---
+
+The `iso27001` pack maps ten Annex A controls of ISO/IEC 27001:2022 to events in your log: access control,
+identities, authentication, deletion, logging, monitoring and incident response. Use it when your company is working
+toward ISO 27001 certification and the auditor will ask how these controls work in your application. The pack does
+not certify anything: it lists the evidence an audit log can give, and the auditor decides what is enough.
+
+```ts twoslash title="audit.ts"
+import { iso27001 } from 'auditeur/packs/iso27001';
+
+const ids = iso27001.controls.map((control) => control.id);
+```
+
+Pass it to `auditeur({ packs: [iso27001] })`. See [Compliance packs](/docs/compliance/packs/) for what that checks,
+and [Evidence](/docs/compliance/evidence/) for how to answer a control's questions.
+
+## About this pack
+
+- **Source:** ISO/IEC 27001:2022, Annex A (information security controls reference). The controls are paraphrased,
+  not quoted: ISO owns their text.
+- **Edition:** the 2022 edition. The 2013 edition numbered the controls differently, so if your auditor or your
+  Statement of Applicability uses the old numbers, map them first.
+- **Version:** `1.0.0`.
+- **Retention:** the pack sets no minimum, because the standard sets none. Choose the period in your own policy and
+  set it in your [retention](/docs/getting-started/how-it-works/#retention-and-purge) tiers.
+- **Alerts:** the pack expects no alert rules.
+- **Events:** from the [catalog](/docs/getting-started/catalog/) modules `auditeur/events/auth`, `members`,
+  `workspace` and `incident` (the optional ones also come from `api-keys`, `agents` and `impersonation`), plus events Auditeur writes itself: `data.erased`,
+  `data.redacted`, `audit_log.purged`, `audit_log.viewed` and `audit_log.exported`.
+
+## Controls
+
+An event with <sup>∗</sup> after it is optional: it counts only if your app uses the feature behind it (SSO, passkeys,
+a username or phone number, API keys, AI agents, impersonation). Startup does not require it, but it must be an event of the catalog, and the
+control's questions include it when you register it. The other events are required.
+
+| Control | Title                                      | Events                                                                                                                                                                                     |
+| ------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A.5.15  | Access control                             | `member.role_updated`, `api_key.scopes_updated`<sup>∗</sup>, `agent.scopes_updated`<sup>∗</sup>, `agent.tools_updated`<sup>∗</sup>                                                         |
+| A.5.16  | Identity management                        | `member.invited`, `member.joined`, `member.removed`, `auth.username_changed`<sup>∗</sup>, `auth.phone_number_changed`<sup>∗</sup>                                                          |
+| A.5.17  | Authentication information                 | `auth.password_changed`, `auth.passkey_added`<sup>∗</sup>, `auth.passkey_removed`<sup>∗</sup>, `api_key.created`<sup>∗</sup>, `api_key.updated`<sup>∗</sup>, `api_key.revoked`<sup>∗</sup> |
+| A.5.18  | Access rights                              | `member.role_updated`, `member.removed`, `workspace.owner_transferred`                                                                                                                     |
+| A.5.26  | Response to information security incidents | `incident.acknowledged`, `incident.resolved`                                                                                                                                               |
+| A.8.2   | Privileged access rights                   | `member.role_updated`, `impersonation.started`<sup>∗</sup>, `impersonation.ended`<sup>∗</sup>                                                                                              |
+| A.8.5   | Secure authentication                      | `auth.login_succeeded`, `auth.login_failed`, `auth.login_blocked`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.sso_enabled`<sup>∗</sup>, `auth.sso_disabled`<sup>∗</sup>                |
+| A.8.10  | Information deletion                       | `data.erased`, `data.redacted`, `audit_log.purged`                                                                                                                                         |
+| A.8.15  | Logging                                    | `audit_log.viewed`, `audit_log.exported`                                                                                                                                                   |
+| A.8.16  | Monitoring activities                      | `auth.login_failed`, `impersonation.started`<sup>∗</sup>                                                                                                                                   |
+
+## Questions and limits, control by control
+
+For each control: what it asks (in the pack's words), the questions `evidence()` answers, and where the log stops.
+
+### A.5.15: Access control
+
+Rules for physical and logical access to information are set and enforced, based on business and security needs.
+
+| Question                                                          | Filter                                                                     |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Every change to what an AI agent may do: its scopes and its tools | `action:agent.scopes_updated action:agent.tools_updated outcome:allowed`   |
+| Every access that was refused                                     | `outcome:denied`                                                           |
+| Every change to what a person or key may do                       | `action:member.role_updated action:api_key.scopes_updated outcome:allowed` |
+
+- The log shows the rules being applied, not the written access control policy.
+
+### A.5.16: Identity management
+
+Identities are managed over their whole life: created, used and removed.
+
+| Question                                            | Filter                                                                             |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Every identity added or removed                     | `action:member.invited action:member.joined action:member.removed outcome:allowed` |
+| Every change to a person's username or phone number | `action:auth.username_changed action:auth.phone_number_changed outcome:allowed`    |
+
+- Identities kept in another system, such as a company directory, log there.
+
+### A.5.17: Authentication information
+
+Passwords, keys and other secrets are given out and managed in a controlled way.
+
+| Question                                                                                      | Filter                                                                                                                                                                    |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every password change, every passkey added or removed, and every key made, changed or revoked | `action:auth.password_changed action:auth.passkey_added action:auth.passkey_removed action:api_key.created action:api_key.updated action:api_key.revoked outcome:allowed` |
+
+- The log never holds the secrets themselves. It cannot show how strong a password is.
+
+### A.5.18: Access rights
+
+Access rights are given, reviewed, changed and removed following the access policy.
+
+| Question                      | Filter                                                                                                |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Every change to access rights | `action:member.role_updated action:member.removed action:workspace.owner_transferred outcome:allowed` |
+
+- Periodic reviews of access rights happen outside the log, unless the app records them.
+
+### A.5.26: Response to information security incidents
+
+Incidents are responded to following documented procedures.
+
+| Question                           | Filter                                                  |
+| ---------------------------------- | ------------------------------------------------------- |
+| Every incident taken on and closed | `action:incident.acknowledged action:incident.resolved` |
+
+- Steps taken outside the application are not in the log.
+
+### A.8.2: Privileged access rights
+
+Giving and using privileged access is limited and managed.
+
+| Question                               | Filter                                       |
+| -------------------------------------- | -------------------------------------------- |
+| Every role change                      | `action:member.role_updated outcome:allowed` |
+| Every time support acted as a customer | `actor_type:impersonation`                   |
+
+- Which roles count as privileged is the app's own choice; the log records every role change, not only privileged
+  ones.
+
+### A.8.5: Secure authentication
+
+Sign-in is secure, and fits how sensitive the access is.
+
+| Question                                   | Filter                                                                                                              |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| Every failed or blocked sign-in            | `action:auth.login_failed action:auth.login_blocked`                                                                |
+| Every time MFA or SSO was turned on or off | `action:auth.mfa_enabled action:auth.mfa_disabled action:auth.sso_enabled action:auth.sso_disabled outcome:allowed` |
+
+- The log shows sign-in events, not the strength of the methods used.
+
+### A.8.10: Information deletion
+
+Information is deleted when it is no longer needed.
+
+| Question                           | Filter                                                            |
+| ---------------------------------- | ----------------------------------------------------------------- |
+| Every erasure, redaction and purge | `action:data.erased action:data.redacted action:audit_log.purged` |
+
+- Backups and copies in other systems are not covered by these entries.
+
+All three events are written by Auditeur itself, when you [erase](/docs/getting-started/how-it-works/#erasure-crypto-shredding)
+a person, redact an entry, or [purge](/docs/getting-started/how-it-works/#retention-and-purge) old entries. See
+[Privacy](/docs/privacy/).
+
+### A.8.15: Logging
+
+Logs of activities, exceptions, faults and other events are made, kept, protected and analysed.
+
+| Question                                      | Filter                                              |
+| --------------------------------------------- | --------------------------------------------------- |
+| Every read and export of the audit log itself | `action:audit_log.viewed action:audit_log.exported` |
+
+- The chain and signed [checkpoints](/docs/getting-started/how-it-works/#checkpoint) show the log was not changed: run `verify()` and include its report.
+- Reads are logged once per reader and filter every 10 minutes, so the count is of reading sessions, not of every
+  page read.
+- Logs from servers, networks and other tools are outside this log.
+
+For this control the entries are not enough: the auditor wants to see that the log itself is protected. Give them the
+[verify](/docs/integrity/verify/) report and the `bundle.ndjson` of the export, which they can check with your public
+keys. That needs a [signing key](/docs/getting-started/how-it-works/#signing-key) and an
+[anchor](/docs/getting-started/how-it-works/#anchor).
+
+### A.8.16: Monitoring activities
+
+Networks, systems and applications are watched for unusual behaviour, and action is taken.
+
+| Question           | Filter                     |
+| ------------------ | -------------------------- |
+| Failed sign-ins    | `action:auth.login_failed` |
+| Everything refused | `outcome:denied`           |
+
+- The log gives the activity to watch; whether someone watched it shows only in alert and incident records.
+
+## Limits many controls share
+
+Two more limits appear in the pack under several controls:
+
+- **Only what the app logs** (A.5.15, A.5.16, A.5.17, A.5.18, A.8.2, A.8.5, A.8.10, A.8.16): a change made by a path
+  that writes no entry, such as a script or a database console, is not in the log. Run
+  [coverage](/docs/compliance/coverage/) to find events that are never written.
+- **Floods are coalesced** (A.8.5, A.8.16): past a limit, a flood of the same failure is stored as one
+  `audit_log.coalesced` entry that holds the exact count, instead of one entry each. So the counts of failed sign-ins
+  are lower than the number of attempts during a flood. See [coalescing](/docs/delivery/alerts/#coalescing).
+
+## Rare events
+
+`incident.acknowledged`, `incident.resolved`, `auth.sso_enabled` and `auth.sso_disabled` can go months with no entry
+in a healthy app. List them in `coverage({ rare })` so that having none is a warning, not an error:
+
+```bash
+npx auditeur coverage --config ./audit.js --ci --rare incident.acknowledged,incident.resolved,auth.sso_enabled,auth.sso_disabled
+```

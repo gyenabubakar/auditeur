@@ -1,0 +1,136 @@
+---
+title: 'Audit log for Cloudflare Agents and McpAgent'
+sidebarTitle: 'Cloudflare Agents'
+description: 'Audit log an MCP server on Cloudflare Workers: McpAgent and Durable Objects, building the agent context from this.props, nodejs_compat, and writing the read summaries from a Cron Trigger.'
+icon: ph-cloud
+---
+
+On Cloudflare, an MCP server often runs as an `McpAgent` of the `agents` package: a Worker authenticates the request,
+and a Durable Object runs the tools. This page shows what changes for the audit log. The adapter is the same
+`auditMcpServer()` as in [Audit log for an MCP server](/docs/ai-agents/mcp-server/), and the shared ideas are in
+[AI agents & MCP](/docs/ai-agents/).
+
+## Turn on `nodejs_compat`
+
+Auditeur follows a request with `AsyncLocalStorage`, from `node:async_hooks`. On Workers, Cloudflare provides it with
+the `nodejs_compat` flag, or with `nodejs_als`, which turns on only `AsyncLocalStorage`. A compatibility date of
+2026-08-04 or later turns on `nodejs_compat` by default. On an earlier date, without one of the flags, there is no
+such context, and only `audit.bind({ agent })` works. This is the setup for an earlier date:
+
+```jsonc title="wrangler.jsonc"
+{
+  "compatibility_date": "2026-03-01",
+  "compatibility_flags": ["nodejs_compat"]
+}
+```
+
+## The context does not cross into a Durable Object
+
+The context you set in the Worker stays in the Worker. An `McpAgent` runs the tools inside the Durable Object, where
+`extra.authInfo` is empty. What `agents` gives you there is `this.props`: the data the Worker passed when it
+authenticated the request. So build the context again from the props, with the `context` option. It is called for each
+call, inside the object. The types of `agents` make `this.props` possibly `undefined`, so the code reads it with `!`: it
+is set when a tool runs. First, the data the Worker passes, as a type:
+
+```ts twoslash title="props.ts"
+export interface Env {
+  DATABASE_URL: string;
+}
+
+export type Props = {
+  workspaceId: string;
+  connectionId: string;
+  user: { id: string; email: string; name: string };
+};
+```
+
+Then the class:
+
+```ts twoslash title="docs-mcp.ts"
+// @filename: props.ts
+export interface Env {
+  DATABASE_URL: string;
+}
+
+export type Props = {
+  workspaceId: string;
+  connectionId: string;
+  user: { id: string; email: string; name: string };
+};
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
+// @filename: docs-mcp.ts
+// ---cut---
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpAgent } from 'agents/mcp';
+import { auditMcpServer } from 'auditeur/integrations/mcp';
+import { audit } from './audit';
+import type { Env, Props } from './props';
+
+export class DocsMcp extends McpAgent<Env, unknown, Props> {
+  server = auditMcpServer(audit, new McpServer({ name: 'docs', version: '1.0.0' }), {
+    context: () => {
+      const { workspaceId, connectionId, user } = this.props!;
+
+      return {
+        tenantId: workspaceId,
+        actor: { type: 'user', user },
+        agent: { id: connectionId, name: 'Claude', verified: true, onBehalfOf: user },
+      };
+    },
+  });
+
+  async init() {
+    // register the tools here, as in the MCP server page
+  }
+}
+```
+
+With the context in place, the rest works as in any MCP server: one `agent.tool_called` entry per call, and the entries
+your tools write carry the call's ID and name the agent. The `audit` instance must be created in the Durable Object
+too, with its own database connection. A test of `McpAgent` itself, inside a Durable Object, is not part of Auditeur: its
+`context` option is tested with real MCP servers over stdio, where the context is lost in the same way. After you set
+this up, call one tool and read the log: the entry must name the agent.
+
+## Deliver the read summaries
+
+Reads of tools marked `readOnlyHint` are logged as `agent.tool_read`, which coalesces repeats into one summary entry
+per hour. The summary is written when `audit.deliver()` runs. A Worker has no process that stays up, so run it from a
+Cron Trigger:
+
+```ts twoslash title="scheduled.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { AgentToolRead } from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { AgentToolRead },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: scheduled.ts
+// ---cut---
+import { audit } from './audit';
+
+export default {
+  async scheduled() {
+    await audit.deliver();
+  },
+};
+```
+
+Add the trigger to the Worker's configuration, for example every five minutes:
+
+```jsonc title="wrangler.jsonc"
+{
+  "triggers": { "crons": ["*/5 * * * *"] }
+}
+```
+
+In [Workers and cron jobs](/docs/delivery/workers/), `deliver()` is explained, including how often to run it and what
+one run does.

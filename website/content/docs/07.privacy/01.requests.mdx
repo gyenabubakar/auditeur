@@ -1,0 +1,327 @@
+---
+title: 'Erasure, redaction and access requests'
+description: 'Erase a person from the audit log with a signed certificate, redact one entry, and export everything the log holds about a person.'
+---
+
+When a person asks you to delete their data, or to see what you hold about them, you need these
+calls. They are operator actions: run them from a job, an admin screen or the CLI, not on every
+request. Each one writes its own entry to the log, in the same transaction as the change.
+
+Every example on this page uses this instance:
+
+```ts twoslash title="audit.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import pg from 'pg';
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: {},
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+## Erasing a person
+
+Sam Okafor closed his Acme account and asked to be forgotten. Your support ticket is `DSR-889`.
+
+```ts twoslash title="erase.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const audit = auditeur({ database: pgAdapter(pool), events: {}, keys: { kek: process.env.AUDITEUR_KEK! } });
+// ---cut---
+const request = { tenantId: 'tenant_acme', subjectId: 'usr_sam', requestRef: 'DSR-889' };
+
+const receipt = await audit.erase(request);
+//    ^?
+```
+
+The receipt:
+
+```json title="receipt"
+{
+  "tenantId": "tenant_acme",
+  "eventId": "01JY3T6XQ8M2B7K4D9N1P5R0VW",
+  "subjectId": "usr_sam",
+  "requestRef": "DSR-889",
+  "kidsDestroyed": ["sk_9e27…"],
+  "entriesAffected": 214,
+  "erasedAt": "2026-06-21T10:02:44.913Z"
+}
+```
+
+`kidsDestroyed` lists the keys that were destroyed. It is empty when Sam was already erased, so
+calling `erase()` twice is safe. `entriesAffected` counts the entries that mention Sam, in any
+role. `eventId` is the `data.erased` entry this call wrote; you need it for the certificate.
+
+In one transaction, `erase()`:
+
+1. refuses with `AuditHoldError` when an active [legal hold](/docs/privacy/holds/) covers Sam, or
+   covers any entry that mentions him;
+2. destroys Sam's key, so his personal data in every entry becomes unreadable at once: the email
+   and name in every snapshot, the IP address and user agent of his own actions, and every
+   [`pii()`](/docs/getting-started/how-it-works/#personal-data-markers) field about him;
+3. removes him from the email directory, so a filter such as `affected_user:sam@acme.dev` finds
+   nothing (the filter `affected_user:usr_sam` still works). An entry about him that was written
+   before the erasure and reaches the log later (with
+   [split storage](/docs/delivery/split-storage/), from the outbox) does not put him back;
+4. writes a `data.erased` entry.
+
+With split storage, `erase()` first copies the whole outbox to the log database, so the holds check
+and `entriesAffected` include the entries that were still waiting there. If one more entry reaches the outbox
+while the keys are being destroyed, the erasure is undone, copies the outbox again and runs again (up to 5 times).
+
+No row of the log is updated and no hash changes. `verify()` still passes after any number of
+erasures. See the [Privacy overview](/docs/privacy/) to learn why.
+
+### What is logged
+
+The `data.erased` entry names Sam by ID only. A record that kept his email would bring back what
+was just erased.
+
+```json title="data.erased, as query() returns it"
+{
+  "action": "data.erased",
+  "actor": { "type": "system", "name": "auditeur" },
+  "affectedUser": { "id": "usr_sam", "email": null, "name": null },
+  "metadata": { "requestRef": "DSR-889" },
+  "outcome": "success"
+}
+```
+
+The actor is `system:auditeur` because the call above ran outside a
+[context](/docs/getting-started/how-it-works/#context). From an admin screen, run it inside one,
+so the entry names the person who erased Sam:
+
+```ts twoslash title="routes/admin/erase.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const audit = auditeur({ database: pgAdapter(pool), events: {}, keys: { kek: process.env.AUDITEUR_KEK! } });
+// ---cut---
+// The signed-in support person, from your session.
+declare const staff: { id: string; email: string; name: string };
+
+await audit.context.run(
+  { tenantId: 'tenant_acme', actor: { type: 'user', user: staff } },
+  () => audit.erase({ subjectId: 'usr_sam', requestRef: 'DSR-889' }),
+);
+```
+
+Now the actor is Jon Reyes (`usr_jon`). Inside a context of one [tenant](/docs/getting-started/how-it-works/#tenant), `erase()` acts on that
+tenant, and naming another tenant throws `AuditPermissionError`.
+
+### The erasure certificate
+
+A regulator, or Sam, may want proof that the erasure happened. Auditeur gives a certificate: a
+small JSON document about the erasure, signed with the log's
+[signing key](/docs/getting-started/how-it-works/#signing-key).
+
+Your web app has no signing key, on purpose: a stolen app server must not be able to sign
+anything. The key lives with the [sealer](/docs/getting-started/how-it-works/#sealing-and-the-sealer),
+the background process that seals (hashes into the chain) new entries. Once the sealer has sealed
+the `data.erased` entry, it signs the certificate. Until then there is none:
+
+```ts twoslash title="certificate.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const audit = auditeur({ database: pgAdapter(pool), events: {}, keys: { kek: process.env.AUDITEUR_KEK! } });
+const receipt = await audit.erase({ tenantId: 'tenant_acme', subjectId: 'usr_sam', requestRef: 'DSR-889' });
+// ---cut---
+const certificate = await audit.erasureCertificate({
+  tenantId: 'tenant_acme',
+  eventId: receipt.eventId,
+});
+// null until the sealer has run
+
+if (certificate !== null) {
+  certificate.payload; // canonical JSON text
+  certificate.keyId; // the signing key, such as sig_2026_01
+  certificate.signature; // Ed25519, base64url
+}
+```
+
+The payload, formatted:
+
+```json title="certificate.payload"
+{
+  "entriesAffected": 214,
+  "erasedAt": "2026-06-21T10:02:44.913Z",
+  "eventId": "01JY3T6XQ8M2B7K4D9N1P5R0VW",
+  "keyId": "sig_2026_01",
+  "kidsDestroyed": ["sk_9e27…"],
+  "kind": "auditeur.erasure",
+  "requestRef": "DSR-889",
+  "sequence": 48211,
+  "subjectId": "usr_sam",
+  "tenantId": "tenant_acme",
+  "v": 1
+}
+```
+
+It says who was erased, your request reference, which keys were destroyed, how many entries
+were affected, when, and where the `data.erased` entry sits in the chain (`sequence`). Hand the
+payload and the signature to whoever asked. They can check the signature with your public keys,
+which `audit.publicKeys()` returns as a JWKS (see [signing](/docs/integrity/signing/)).
+
+`erasureCertificate()` checks the signature before it returns the certificate, and throws
+`AuditConfigError` if it does not verify. Without a signing key the sealer signs nothing, so no
+certificate is ever made.
+
+### Limits
+
+- **Other instances.** Each app instance keeps unwrapped keys [in memory](/docs/postgres/backups/#the-key-cache) for reading, 60 seconds by
+  default. After an erase, another instance can still read Sam's data for up to that long. Writes
+  always read keys from the database, so a destroyed key never encrypts anything new.
+- **Backups.** A database backup taken before the erase still has Sam's key. Restoring it brings
+  his data back. Plan your backups for this: see [backups](/docs/postgres/backups/).
+- **Your own tables.** The log keeps `usr_sam`. If your `users` table still maps it to Sam, he can
+  still be found. Delete or replace that row too.
+
+## Redacting one entry
+
+Sometimes one entry holds something it should not, such as a support note where Jon pasted a
+customer's password. You don't want to erase a whole person, only that entry's text.
+`redact()` destroys the entry's own key, so its `sensitive()` values become unreadable:
+
+```ts twoslash title="redact.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const audit = auditeur({ database: pgAdapter(pool), events: {}, keys: { kek: process.env.AUDITEUR_KEK! } });
+// ---cut---
+const redacted = await audit.redact({
+  tenantId: 'tenant_acme',
+  entryId: '01JX9C4M2T7H8B3Q5W6E1R0YKZ',
+  reason: 'support note held a password',
+});
+// { tenantId, entryId, eventId, kidsDestroyed: ['ek_01JX9C…'] }
+```
+
+The entry's `sensitive()` fields, and the IP address and user agent when no person acted, now
+read `{ "$redacted": "erased" }`. Like `erase()`, it respects holds, writes a `data.redacted`
+entry (its target is the redacted entry; the reason is stored encrypted), and changes no hash.
+
+It only works on what was encrypted. Redaction is also the fix for a field you forgot to mark
+`secret()`, **if** it was at least `sensitive()`. A field with no marker is stored in clear text,
+and only a [purge](/docs/privacy/retention/) removes it. So mark fields when you write the event,
+and turn on `dev: true` while you build: it warns about fields that look like an email, an IP
+address or a token and have no marker.
+
+## Access requests
+
+GDPR also gives a person the right to see the data you hold about them (Article 15). For Sam,
+`exportForSubject()` builds one JSON document with every entry that mentions him, in any role:
+
+```ts twoslash title="routes/admin/export.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const audit = auditeur({ database: pgAdapter(pool), events: {}, keys: { kek: process.env.AUDITEUR_KEK! } });
+// ---cut---
+import { createWriteStream } from 'node:fs';
+
+const file = createWriteStream('usr_sam.json');
+
+for await (const chunk of audit.exportForSubject({ tenantId: 'tenant_acme', subjectId: 'usr_sam' })) {
+  file.write(chunk);
+}
+
+file.end();
+```
+
+It streams, so a person with many entries does not fill your memory. The document, shortened:
+
+```json title="usr_sam.json"
+{
+  "tenantId": "tenant_acme",
+  "subjectId": "usr_sam",
+  "exportedAt": "2026-05-04T08:30:00.000Z",
+  "count": 214,
+  "actions": {
+    "member.removed": [
+      {
+        "action": "member.removed",
+        "label": "Member removed",
+        "actor": {
+          "type": "user",
+          "user": { "id": "usr_ada", "email": { "$redacted": "pii" }, "name": { "$redacted": "pii" } }
+        },
+        "affectedUser": { "id": "usr_sam", "email": "sam@acme.dev", "name": "Sam Okafor" },
+        "metadata": { "reason": { "$redacted": "sensitive" } }
+      }
+    ]
+  }
+}
+```
+
+Entries are grouped by action, and each has its `label` and `description`. Only Sam's own personal data is decrypted. Other people in the same
+entries, such as Ada here, show as `{ "$redacted": "pii" }`, and `sensitive()` values stay masked:
+Sam has a right to his data, not to Ada's or to an internal note. Pass `locale` to get the
+descriptions in another language.
+
+The export goes through your [`authorize` function](/docs/reading/querying/#who-may-read-what) with the operation `subject_export`, so you
+decide who may run it. It writes an `audit_log.subject_exported` entry with Sam as the affected
+user and `{ count, complete }` as metadata. `complete` is `false` when the export stopped early,
+for example when the client went away.
+
+## Access events
+
+Reading someone's personal data can itself be worth logging: a support agent who opens a
+customer's profile, for example. Mark such events `access`:
+
+```ts twoslash title="events.ts"
+import { defineEvent } from 'auditeur';
+
+export const ProfileViewed = defineEvent('member.profile_viewed', {
+  standalone: true,
+  affectedUser: 'required',
+  access: true, // or { windowMinutes: 60 }
+});
+```
+
+When Jon opens Sam's profile ten times in a few minutes, that is one entry, not ten: views by one
+actor of one person are logged once per window, 15 minutes by default. Log views of personal data
+only. Page views in general are telemetry, not audit.
+
+## From the command line
+
+The same actions as CLI commands, for an operator without an admin screen. They need
+`@auditeur/postgres` installed, and connect to `DATABASE_URL` (or pass `--url`). With
+[split storage](/docs/delivery/split-storage/), that is the app database, where the keys are, and they connect to
+the log database too: pass `--log-url`, or set `AUDITEUR_LOG_DATABASE_URL`.
+
+```bash
+AUDITEUR_KEK=… npx auditeur erase --tenant tenant_acme --subject usr_sam --ref DSR-889 --by ops:jon
+```
+
+To redact one entry, pass its ID and the reason:
+
+```bash
+AUDITEUR_KEK=… npx auditeur redact --tenant tenant_acme --entry 01JX9C4M2T7H8B3Q5W6E1R0YKZ \
+  --reason "support note held a password" --by ops:jon
+```
+
+To save everything about a person to a file:
+
+```bash
+AUDITEUR_KEK=… npx auditeur export-subject --tenant tenant_acme --subject usr_sam --by ops:jon > usr_sam.json
+```
+
+`erase` and `redact` print their receipt as JSON. `export-subject` prints the document.
+
+- `AUDITEUR_KEK` is the app's KEK: each command writes an entry, and parts of it are encrypted.
+  If the app sets `keys.kekId`, set `AUDITEUR_KEK_ID` to the same ID.
+- `--by` names who ran it. It becomes the actor of the entry the command writes:
+  `{ "type": "system", "name": "ops:jon" }`.
+- `erase` and `redact` need the database rights of the `auditeur_eraser` role. `export-subject`
+  needs only those of `auditeur_writer` (see [roles](/docs/postgres/roles/)).

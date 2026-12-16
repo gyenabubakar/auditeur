@@ -1,0 +1,255 @@
+---
+title: 'Compliance packs'
+description: 'Turn on the SOC 2, ISO 27001, HIPAA and GDPR packs, learn what startup checks, and write a pack of your own with definePack().'
+---
+
+A compliance pack maps a framework's controls to the events in your log. It says which events are evidence for each
+control, which questions an auditor asks (as filters), and where the log stops. Use one whenever you need
+[evidence](/docs/compliance/evidence/) for an audit, or want CI to tell you when that evidence would be empty.
+
+## Turn packs on
+
+Import the packs your audits use and pass them in `packs`. Each pack is a separate import, so the ones you do not use
+are never loaded. First, register the events the packs require. Both packs here take theirs from these catalog modules:
+
+```ts twoslash title="events.ts"
+import * as authEvents from 'auditeur/events/auth';
+import { DataExported, DataImported } from 'auditeur/events/data';
+import * as incidentEvents from 'auditeur/events/incident';
+import * as memberEvents from 'auditeur/events/members';
+import * as workspaceEvents from 'auditeur/events/workspace';
+
+export const events = {
+  ...authEvents,
+  ...memberEvents,
+  ...workspaceEvents,
+  ...incidentEvents,
+  DataExported,
+  DataImported,
+};
+```
+
+Then pass the events and the packs to `auditeur()`:
+
+```ts twoslash title="audit.ts"
+// @filename: events.ts
+import * as authEvents from 'auditeur/events/auth';
+import { DataExported, DataImported } from 'auditeur/events/data';
+import * as incidentEvents from 'auditeur/events/incident';
+import * as memberEvents from 'auditeur/events/members';
+import * as workspaceEvents from 'auditeur/events/workspace';
+
+export const events = {
+  ...authEvents,
+  ...memberEvents,
+  ...workspaceEvents,
+  ...incidentEvents,
+  DataExported,
+  DataImported,
+};
+// @filename: audit.ts
+// ---cut---
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defaultAlerts } from 'auditeur';
+import { webhook } from 'auditeur/destinations';
+import { gdpr } from 'auditeur/packs/gdpr';
+import { soc2 } from 'auditeur/packs/soc2';
+import { drizzle } from 'drizzle-orm/postgres';
+import { events } from './events';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events,
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  retention: { tiers: { standard: '2y' }, default: 'standard' },
+  alerts: defaultAlerts({
+    destination: webhook({
+      url: 'https://ops.acme.dev/audit-alerts',
+      secret: process.env.ALERTS_WEBHOOK_SECRET!,
+    }),
+  }),
+  packs: [soc2, gdpr],
+});
+```
+
+| Pack                                    | Import                    | Controls                                |
+| --------------------------------------- | ------------------------- | --------------------------------------- |
+| [SOC 2](/docs/compliance/soc2/)         | `auditeur/packs/soc2`     | CC6.1 to CC6.7, CC7.1 to CC7.4          |
+| [ISO 27001](/docs/compliance/iso27001/) | `auditeur/packs/iso27001` | 10 Annex A controls of the 2022 edition |
+| [HIPAA](/docs/compliance/hipaa/)        | `auditeur/packs/hipaa`    | 8 standards of the Security Rule        |
+| [GDPR](/docs/compliance/gdpr/)          | `auditeur/packs/gdpr`     | Art. 15, 17, 30 and 32                  |
+
+## What is inside a pack
+
+A pack is plain data, with no code. Here is one control of the `soc2` pack, as it is in the source:
+
+```ts twoslash title="cc6-3.ts"
+import { soc2 } from 'auditeur/packs/soc2';
+
+const control = soc2.controls.find((c) => c.id === 'CC6.3');
+//    ^?
+```
+
+The control is this data:
+
+```json
+{
+  "id": "CC6.3",
+  "title": "Least privilege, and every change to it",
+  "asks": "Access is given, changed and removed based on roles and least privilege, and each change is authorized.",
+  "events": ["member.role_updated", "workspace.owner_transferred"],
+  "optional": ["api_key.scopes_updated", "agent.scopes_updated", "agent.tools_updated"],
+  "evidence": [
+    {
+      "question": "Every change to what an AI agent may do: its scopes and its tools",
+      "filter": "action:agent.scopes_updated action:agent.tools_updated outcome:allowed"
+    },
+    {
+      "question": "Every privilege change in the period",
+      "filter": "action:member.role_updated action:api_key.scopes_updated action:workspace.owner_transferred outcome:allowed"
+    },
+    {
+      "question": "Privilege changes that were refused",
+      "filter": "action:member.role_updated action:api_key.scopes_updated outcome:denied"
+    }
+  ],
+  "limits": [
+    "The log shows each change and who made it; whether a role was right for the person is a judgement it cannot make.",
+    "It shows only what the app logs: a change made by a path that writes no entry (a script, a database console) is not in it. Run `coverage()` to find events that are never written."
+  ]
+}
+```
+
+- `asks` is what the control needs the system to show, in the pack's own words. The packs paraphrase every framework;
+  they never quote it.
+- `events` are the actions that are evidence for the control. Each must be a registered event.
+- `optional` are actions that are evidence only when your app uses the feature behind them, such as SSO, AI agents or
+  API keys. They need not be registered, so an app without that feature starts. A name that is neither registered nor
+  in the [catalog](/docs/getting-started/catalog/) is an error, so a typo fails. If a control has no `events`, at least
+  one of its `optional` actions must be registered. Questions may use them. It can be left out. A registered optional
+  event that is never written is a warning in [coverage](/docs/compliance/coverage/), never an error.
+- `evidence` holds the questions. Each `filter` uses the [query syntax](/docs/reading/querying/). The period is added
+  when you ask, so a filter never has `created:`.
+- `limits` say what the log cannot show for this control. They go into the README the auditor gets. Read them: they
+  tell you what other evidence to prepare.
+
+Besides `controls`, a pack has an `id` (used in `evidence({ pack })`), a `name`, its own `version`, a `source` (the
+framework's title and a note on how it is written), and two optional fields: `retention.minimum` and `alerts`.
+
+## What is checked at startup
+
+`auditeur()` checks every pack against your setup, and refuses to start when it finds an error:
+
+| Problem                                                                      | Why it is an error                                                                                                                                                                |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A control names an action that no registered event writes                    | Its questions would always answer 0, which looks like "nothing happened". The message names the [catalog](/docs/getting-started/catalog/) module that has the event, if one does. |
+| A question's filter does not parse, or uses `created:`                       | The period sets `created:` for you.                                                                                                                                               |
+| A control's `optional` action is neither registered nor in the catalog       | It is most likely a typo, and the question would always answer 0.                                                                                                                 |
+| A control has no `events`, and none of its `optional` actions is registered  | The control would have no evidence at all.                                                                                                                                        |
+| A question asks about an action that its control does not list               | The startup check and coverage only look at `events` and `optional`, so the question would not be checked. Patterns such as `member.*` are allowed.                               |
+| The pack expects an alert rule ID that is not in `alerts`                    | The control is about watching for something, and nothing is watching.                                                                                                             |
+| Two packs have the same `id`, or two controls in one pack have the same `id` | `evidence()` could not tell them apart.                                                                                                                                           |
+| `retention.minimum` is not a duration such as `90d`, `12w`, `18m` or `7y`    | Startup could not compare it with your retention tiers.                                                                                                                           |
+
+Every error is listed at once, in one `AuditConfigError`:
+
+```text
+AuditConfigError: The compliance packs do not fit this setup:
+- soc2 CC6.1: expects auth.login_succeeded, which no registered event writes (the catalog has them: auditeur/events/auth)
+- soc2: expects the alert rule mfa-disabled, which is not in the alerts option
+```
+
+One problem is only a warning: a [retention](/docs/getting-started/how-it-works/#retention-and-purge) tier that keeps
+one of the pack's events for less than `retention.minimum`. Auditeur prints it with `console.warn` and starts:
+
+```text
+auditeur: soc2: member.role_updated is kept 90d (tier short), but the pack asks for at least 1y
+```
+
+It is a warning because how long to keep data is your policy's choice, and the GDPR asks you to keep personal data
+no longer than you need. The same warnings are reported by [Coverage](/docs/compliance/coverage/), so they also show up in CI.
+
+## Write your own pack
+
+The same shape works for an internal policy, PCI DSS, or a national standard. `definePack()` checks the types and
+returns the pack as it is:
+
+```ts twoslash title="access-policy.ts"
+import { definePack } from 'auditeur';
+
+export const accessPolicy = definePack({
+  id: 'access-policy',
+  name: 'Acme access policy',
+  version: '1.0.0',
+  source: { title: 'Acme access policy v3', note: 'Our own policy.' },
+  retention: { minimum: '2y' },
+  controls: [
+    {
+      id: 'AP-4',
+      title: 'Admin rights are reviewed',
+      asks: 'Every admin grant is approved by a second person.',
+      events: ['member.role_updated'],
+      evidence: [
+        {
+          question: 'Every role change',
+          translations: { de: 'Jede Rollenänderung', fr: 'Chaque changement de rôle' },
+          filter: 'action:member.role_updated outcome:allowed',
+        },
+      ],
+      limits: ['The log shows the grant, not the approval, unless the app logs the approval as its own event.'],
+    },
+  ],
+});
+```
+
+Pass it in `packs` next to the built-in ones, as in `packs: [soc2, accessPolicy]`. It gets the same startup checks,
+and `evidence({ pack: 'access-policy', control: 'AP-4', period: '2026-01-01..2026-04-01' })` works the same way.
+
+Write `limits` honestly. They are what the auditor reads when a count looks too low or too high, and a pack that
+hides its limits gives evidence nobody should trust.
+
+### Questions in other languages
+
+`translations` is optional: the question in other languages, keyed by locale such as `de` or `pt-BR`. `evidence()`
+and `evidenceExport()` pick from it with their `locale` option. `presetsOf()` uses it too: it turns a pack's questions
+into saved filters for the [log browser](/docs/reading/browser/), so a security person can open "Every privilege
+change" in one click.
+
+```ts twoslash title="presets.ts"
+import { presetsOf } from 'auditeur';
+import { soc2 } from 'auditeur/packs/soc2';
+
+const presets = presetsOf(soc2, 'fr');
+//    ^?
+```
+
+A language the pack does not have falls back as event labels do, then to the English `question`. The built-in packs
+have their questions in twelve languages.
+
+## Change a built-in pack
+
+The built-in packs are a starting point, not a rule. Your app may name events differently, or log more. Since a pack
+is plain data, make your own copy and change it. Give the copy its own `version`, so the evidence says which one
+answered:
+
+```ts twoslash title="our-soc2.ts"
+import { definePack } from 'auditeur';
+import { soc2 } from 'auditeur/packs/soc2';
+
+export const ourSoc2 = definePack({
+  ...soc2,
+  version: '1.0.0-acme.1',
+  // We have no incident tool in the app yet: these controls get their evidence elsewhere.
+  controls: soc2.controls.filter((control) => control.id !== 'CC7.3' && control.id !== 'CC7.4'),
+});
+```
+
+For larger changes, copy the pack's file from `node_modules/auditeur/dist/packs/` into your app and edit it there.
+A common case, adding the read events of your own health records, is shown in the [HIPAA page](/docs/compliance/hipaa/).
+
+:::warning[Removing a control does not remove the duty]
+A control you take out of the pack still exists in the framework. Taking it out only means the evidence for it comes
+from somewhere other than this log. Write down where.
+:::

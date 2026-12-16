@@ -1,0 +1,5 @@
+---
+'auditeur': minor
+---
+
+Write and privacy fixes found by a bug hunt. `AuditAdapterError` has a `code`: the database's error code, such as the Postgres `40001` (serialization failure) or `40P01` (deadlock), so retry helpers can tell them from other errors. An ID kept in a search column (tenant, user, target, `requestId`, `idempotencyKey`) is limited to 512 characters, and a longer one fails validation before anything is written. `occurredAt` must be a real day (`2026-02-30` is refused, not moved to March) and in years 0001 to 9999. A retried `logLinked()` whose cause has an `idempotencyKey` already used does not write the effects again, and returns only the first cause. `erase()` with split storage first copies the outbox to the log database, so its hold check and `entriesAffected` include the entries still waiting there. When two purge jobs overlap, the second stores no purge record if the first already deleted the entries: `PurgeResult.entry` can be `null`, and the report has `purgeId: null`. `DatabaseAdapter.now()` takes an optional `tx`.

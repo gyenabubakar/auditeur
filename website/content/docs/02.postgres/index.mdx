@@ -1,0 +1,45 @@
+---
+title: 'Postgres'
+description: 'How Auditeur writes, seals, protects and stores audit entries in Postgres, and how to run it well in production.'
+icon: ph-database
+---
+
+`@auditeur/postgres` keeps the audit log in your own Postgres, in the same database as your app's data. This section
+is the deep reference: what happens on each write, how sealing works, how to lock the tables down, and how to keep
+backups and keys safe. To install it and log your first entry, start with the
+[quickstart](/docs/getting-started/setup/).
+
+It supports Postgres 15 to 18, through [node-postgres](/docs/postgres/node-postgres/) (`pg`) or
+[Drizzle's own Postgres driver](/docs/postgres/drizzle/) (`drizzle-orm/postgres`).
+
+## The idea
+
+An audit entry should exist if and only if the change it describes exists. So Auditeur writes the entry in **your**
+transaction, on the same connection as your change
+([same transaction](/docs/getting-started/how-it-works/#same-transaction)). If the transaction commits, both commit.
+If it rolls back, neither is left.
+
+Making the entry tamper-evident is a second step. A separate process, the sealer, gives each committed entry a number
+and links it to the one before it with a hash, in one [hash chain](/docs/getting-started/how-it-works/#hash-chain) per
+[tenant](/docs/getting-started/how-it-works/#tenant)
+([sealing and the sealer](/docs/getting-started/how-it-works/#sealing-and-the-sealer)). It runs after commit, so your
+write never waits for it. With a signing key, it also signs a [checkpoint](/docs/getting-started/how-it-works/#checkpoint)
+now and then: a signed note of where each chain ends.
+
+Every table, function and role Auditeur creates starts with `auditeur_`, so none collides with yours. The tables
+belong to Auditeur: do not add columns to them. Put extra data in an event's `metadata`, where it is checked, hashed
+and can be encrypted.
+
+## The pages, in reading order
+
+| Page                                                    | Read it when                                                                                                                     |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| [Drizzle](/docs/postgres/drizzle/)                      | Your app uses Drizzle. The instance, a full transaction, the limits.                                                             |
+| [node-postgres](/docs/postgres/node-postgres/)          | Your app uses `pg`. The instance, the `begin`/`commit` pattern, the limits.                                                      |
+| [The write path](/docs/postgres/write-path/)            | You want to know what one `audit.log.Event()` call does in your database, what it stores, and why nobody can update it.          |
+| [Running the sealer](/docs/postgres/sealer/)            | Before you go to production. What sealing is, the three ways to run it, and what to alert on.                                    |
+| [Hardening with roles](/docs/postgres/roles/)           | You want database roles with the least rights each job needs.                                                                    |
+| [Unaudited changes](/docs/postgres/unaudited-changes/)  | You want your tests to fail when new code changes data without logging it.                                                       |
+| [Performance](/docs/postgres/performance/)              | You want measured numbers: write cost, sealing speed, queries on 10 million entries.                                             |
+| [Backups and crypto-shredding](/docs/postgres/backups/) | You back up the database. See how backups interact with [erasure](/docs/getting-started/how-it-works/#erasure-crypto-shredding). |
+| [Rotating the KEK](/docs/postgres/rotating-the-kek/)    | The key that protects every data key must change.                                                                                |

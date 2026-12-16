@@ -1,0 +1,256 @@
+---
+title: 'What belongs in the audit log'
+description: 'How to decide what goes in the audit log and what does not, with good and bad examples: an audit log is not an activity feed or an error log.'
+---
+
+An audit log is only useful if you can find the entries that matter. This page helps you decide what to log,
+with examples of good and bad entries. Read it before you go through your app adding `audit.log.Event()` calls.
+
+## The one question
+
+For each thing your app does, ask:
+
+> Would someone ever need to prove that this happened, who did it, and when?
+
+The "someone" is a real person: an admin at Acme who wants to know why Lin is suddenly an admin, an auditor checking
+your [SOC 2 controls](/docs/compliance/soc2/), a customer's security team after an incident, or a lawyer. If one of them could ask about it,
+log it. If none of them would, it is noise. Noise makes the real entries harder to find, and costs storage,
+[retention](/docs/privacy/retention/) and review time.
+
+## What belongs in it
+
+| What                                       | Example from Acme                                       | Catalog event                                                                                  |
+| ------------------------------------------ | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Changes to who can do what                 | Ada makes Lin an admin                                  | `MemberRoleUpdated`                                                                            |
+|                                            | Ada gives the `ci-deploy` key the `billing:write` scope | `ApiKeyScopesUpdated`                                                                          |
+| Changes to how people sign in              | Sam turns off two-factor sign-in (MFA)                  | `AuthMfaDisabled`                                                                              |
+| Sign-ins that failed or were blocked       | Someone tries Sam's password 40 times                   | `AuthLoginFailed`, `AuthLoginBlocked`                                                          |
+| Acting as someone else                     | Jon, from support, works inside Sam's account           | `ImpersonationStarted`, then Jon's actions                                                     |
+| Data leaving the system                    | Ada exports every member as CSV                         | `DataExported`                                                                                 |
+| Data removed on purpose                    | Ada deletes a workspace, or a person is erased          | `WorkspaceDeleted`, `data.erased`                                                              |
+| Settings that weaken security              | Ada widens the IP allow-list to `0.0.0.0/0`             | your own event                                                                                 |
+| Refusals                                   | Lin, still a member, tries to change a role             | `audit.deny.MemberRoleUpdated()`                                                               |
+| Views of sensitive records, where required | Jon opens a patient record in a health app              | your own access event                                                                          |
+| The human response to an incident          | Jon takes on the incident, then closes it               | `IncidentAcknowledged`, `IncidentResolved`                                                     |
+| Money and contract changes made by people  | Staff give Acme a refund, or change its plan            | your own event, or [Stripe](/docs/integrations/stripe/) and [Polar](/docs/integrations/polar/) |
+| Actions an AI agent took for a person      | `support-bot` resets Sam's password because Sam asked   | any event, with the `agent` actor                                                              |
+
+A few of these need more than an `audit.log.Event()` call:
+
+- **Refusals** are logged with `audit.deny.Event({ …, reason })`. A refusal is often the most interesting entry of all:
+  it is where someone tried to go past their rights.
+- **Failed sign-ins** come in floods during an attack. `AuthLoginFailed` [coalesces](/docs/delivery/alerts/#coalescing) them: past 5 tries from the same
+  IP for the same account in 10 minutes, Auditeur counts the rest and writes one summary entry with the exact count.
+  One success per session is enough; the failures are the signal.
+- **Acting as someone else** means everything Jon does while he works as Sam is logged with the impersonation actor,
+  not only the start and the end. See [the actor types](/docs/getting-started/how-it-works/#actor-target-and-affected-user).
+- **AI agents** act with the `agent` actor, naming the person they act for in `onBehalfOf`. Put the agent in the
+  context and each of its tool calls is logged with what it changed. See [AI agents](/docs/ai-agents/).
+
+## What does not belong in it
+
+| What                                    | Why not                                                          | Send it to instead               |
+| --------------------------------------- | ---------------------------------------------------------------- | -------------------------------- |
+| Page views and clicks                   | Nobody will ever need to prove them                              | Your product analytics           |
+| Every read of ordinary data             | Millions of entries that answer no question                      | Nowhere, or your access logs     |
+| Errors and stack traces                 | They describe your code, not what a person did                   | Your error tracker               |
+| Slow queries and other performance data | Same                                                             | Your monitoring                  |
+| An activity feed ("Lin commented")      | A feed is for users to read now; an audit log is proof for later | Your own `activity` table        |
+| Secrets and full request bodies         | The log keeps entries for years, and cannot change them          | Nowhere. Mark secrets `secret()` |
+
+The activity feed is the most common mix-up. They look alike, but they have different jobs. A feed can be edited,
+hidden, and cleaned up after a month. An audit log must never change, and keeps entries for years. If you put your
+feed in the audit log, the log fills up with comments and likes, and the one entry an auditor asks about is hard to
+find.
+
+## Good and bad entries
+
+### Declare your fields, and mark the secrets
+
+Acme's workspace settings hold a session timeout, an IP allow-list and a Slack webhook URL with a token in it. Ada
+changes the Slack webhook.
+
+```ts twoslash title="Bad: a catalog event that cannot know your fields"
+// @filename: server/db.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { WorkspaceSettingsUpdated } from 'auditeur/events/workspace';
+import { drizzle } from 'drizzle-orm/postgres';
+export const db = drizzle(process.env.DATABASE_URL!);
+export const database = drizzleAdapter(db);
+export const audit = auditeur({ database, events: { WorkspaceSettingsUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
+// @filename: settings.ts
+// ---cut---
+import { audit, db } from './server/db';
+
+// Acme's settings before and after Ada's change, as your app holds them.
+declare const before: { sessionTimeoutMinutes: number; slackWebhookUrl: string; ipAllowList: string[] };
+declare const after: typeof before;
+
+await db.transaction(async (tx) => {
+  await audit.log.WorkspaceSettingsUpdated({
+    tx,
+    target: { id: 'tenant_acme', name: 'Acme' },
+    changes: { before, after },
+  });
+});
+```
+
+Auditeur keeps only the fields that changed, so this entry holds `slackWebhookUrl` and nothing else. But
+`WorkspaceSettingsUpdated` accepts any object, because every app has its own settings, and so it marks nothing. The
+old and the new URL, tokens included, are stored in plain text for as long as the entry is kept, and nothing can
+take them out later:
+
+```json title="Stored changes"
+{
+  "fields": ["slackWebhookUrl"],
+  "before": { "slackWebhookUrl": "https://hooks.slack.com/services/T0ACME/B07/x8Kq2…" },
+  "after": { "slackWebhookUrl": "https://hooks.slack.com/services/T0ACME/B07/Lp4Zr…" }
+}
+```
+
+Instead, copy the event, declare your fields, and mark the secret:
+
+```ts twoslash title="Good: your fields, with the secret marked"
+import { defineEvent, secret } from 'auditeur';
+import { z } from 'zod';
+
+export const SettingsUpdated = defineEvent('workspace.settings_updated', {
+  target: 'workspace',
+  changes: z.object({
+    sessionTimeoutMinutes: z.number(),
+    slackWebhookUrl: z.string(),
+    ipAllowList: z.array(z.string()),
+  }),
+  privacy: { 'changes.slackWebhookUrl': secret({ mask: 'fingerprint' }) },
+});
+```
+
+Log it the same way. `diff()` gives the same result Auditeur would compute from whole records, and lets your own
+code see the changed fields first, for example to skip the entry when nothing changed:
+
+```ts twoslash title="Logging it"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { drizzle } from 'drizzle-orm/postgres';
+import { z } from 'zod';
+const db = drizzle(process.env.DATABASE_URL!);
+const SettingsUpdated = defineEvent('workspace.settings_updated', {
+  target: 'workspace',
+  changes: z.object({
+    sessionTimeoutMinutes: z.number(),
+    slackWebhookUrl: z.string(),
+    ipAllowList: z.array(z.string()),
+  }),
+  privacy: { 'changes.slackWebhookUrl': secret({ mask: 'fingerprint' }) },
+});
+const database = drizzleAdapter(db);
+const audit = auditeur({ database, events: { SettingsUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
+// Acme's settings before and after Ada's change, as your app holds them.
+declare const before: { sessionTimeoutMinutes: number; slackWebhookUrl: string; ipAllowList: string[] };
+declare const after: typeof before;
+// ---cut---
+import { auditeur, defineEvent, diff, secret } from 'auditeur';
+
+const changes = diff(before, after);
+
+if (changes.fields.length > 0) {
+  await db.transaction(async (tx) => {
+    // …save the new settings with `tx`…
+
+    await audit.log.SettingsUpdated({ tx, target: { id: 'tenant_acme', name: 'Acme' }, changes });
+  });
+}
+```
+
+The entry still shows that the webhook changed, with two different fingerprints, and never the token:
+
+```json title="Stored changes"
+{
+  "fields": ["slackWebhookUrl"],
+  "before": { "slackWebhookUrl": { "$secret": { "v": 1, "mask": "fingerprint", "value": "5d0e9a17" } } },
+  "after": { "slackWebhookUrl": { "$secret": { "v": 1, "mask": "fingerprint", "value": "c84b2f60" } } }
+}
+```
+
+### Log what a person did, not what the code did
+
+```text
+Bad:   members.update_called      { "rowsAffected": 1, "durationMs": 14 }
+Bad:   http.request               { "method": "PATCH", "path": "/api/members/usr_lin" }
+Good:  member.role_updated        actor usr_ada, affected user usr_lin, role member → admin
+```
+
+The first two describe your code. They change every time you change the code, and an auditor cannot read them. The
+third describes a decision a person made, in words that will mean the same thing in five years.
+
+### Log one entry per thing an auditor would count
+
+When Ada removes three members at once, write three `member.removed` entries, one for each person. An auditor asks
+"when was Sam removed, and by whom?", not "what did the bulk action at 09:41 do?". Write them in one transaction
+with `audit.logBatch()` if you like: they then share a `batchId`.
+
+### Log reads only where a rule asks for them
+
+Logging every read buries the log. But some rules, such as [HIPAA for health records](/docs/compliance/hipaa/#add-reads-of-health-records), ask you to record who looked at
+whose records. For those, define an access event. Views by one actor of one person are then logged once per
+15 minutes, however many times the page loads:
+
+```ts twoslash title="src/server/events.ts"
+import { defineEvent } from 'auditeur';
+
+export const PatientRecordViewed = defineEvent('patient.record_viewed', {
+  standalone: true,
+  affectedUser: 'required',
+  access: true, // or { windowMinutes: 60 }
+});
+```
+
+### Log the response to an incident, not the incident
+
+The outage itself belongs in your monitoring. What belongs in the audit log is what people did about it: Jon took
+the incident on at 03:12 (`incident.acknowledged`) and closed it at 04:40 (`incident.resolved`). An auditor asks
+for exactly that, to see that incidents get a response.
+
+## Find what your app should log
+
+Search your code for the writes, not for the routes: `insert`, `update`, `delete`, `.set(` and `pool.query(` with a
+write in it. For each table they touch, ask the question at the top of this page. Cover at least:
+
+- sign-in, sign-out, failed and blocked sign-ins, MFA, password and email changes;
+- members, invitations, roles and permissions, API keys, support impersonation;
+- billing and plan changes, workspace and security settings;
+- data exports, imports and deletions.
+
+For each one, pick a [catalog event](/docs/getting-started/catalog/) when one fits, or define your own.
+
+Then let Auditeur check that you did not miss one. In development, list the tables whose changes must always come
+with an entry:
+
+```ts twoslash title="src/server/audit.ts"
+// @filename: src/server/db.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { drizzle } from 'drizzle-orm/postgres';
+export const db = drizzle(process.env.DATABASE_URL!);
+export const database = drizzleAdapter(db);
+// @filename: src/server/audit.ts
+// ---cut---
+import { database } from './db';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+
+export const audit = auditeur({
+  database,
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  dev: process.env.NODE_ENV !== 'production' && {
+    auditedTables: ['members', 'api_keys', 'workspace_settings'],
+  },
+});
+```
+
+A transaction that changes one of these tables and commits with no entry then prints a warning that names the
+table, or throws with `onMissing: 'throw'`. Keep `dev` off in production: it reads every statement your app runs.
+See [unaudited changes](/docs/postgres/unaudited-changes/).
+
+Auditeur cannot know about a change your code never tells it about. This check finds the ones it can see; review the
+rest by hand.

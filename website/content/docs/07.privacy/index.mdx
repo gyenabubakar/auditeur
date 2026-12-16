@@ -1,0 +1,178 @@
+---
+title: 'Privacy'
+description: 'How Auditeur deletes personal data from an audit log nobody may change: a key per person, destroyed on erasure, while the hash chain still verifies.'
+icon: ph-lock-key
+---
+
+import Figure from '$components/docs/figure.astro';
+import EraseBeforeAfter from '$components/docs/figures/privacy/erase-before-after.svelte';
+
+An audit log keeps personal data: names, emails, IP addresses. This section shows how Auditeur
+erases that data when a person asks, keeps entries during a lawsuit, and deletes old entries on a
+schedule, without breaking the proof that nobody changed the log.
+
+## The problem
+
+Two rules pull in opposite directions.
+
+- **The law says delete.** [GDPR](/docs/compliance/gdpr/) gives a person the right to have their personal data erased
+  (Article 17). Other privacy laws have similar rules. When Sam Okafor leaves Acme and asks, his
+  name and email must go.
+- **The log says never change.** An audit log is only worth something if nobody can edit it.
+  Auditeur links every [entry](/docs/getting-started/how-it-works/#entry) to the one before it
+  with a [hash chain](/docs/getting-started/how-it-works/#hash-chain): each entry stores a hash
+  of the entry before it. Delete or edit one row and every later link breaks, so `verify()`
+  reports it. The [database roles](/docs/postgres/roles/) also stop the app from running `UPDATE` or `DELETE` on the log.
+
+So you can't delete Sam's rows, and you can't keep his email readable forever. Most audit tools
+pick one side: they never delete (and break the law), or they edit rows (and lose the proof).
+
+## The answer: destroy the key, not the data
+
+Auditeur encrypts personal data before it writes the entry. Each person gets their own data key,
+so everything about Sam is encrypted with Sam's key. The key itself is stored in
+`auditeur_keys`, wrapped (encrypted) with your [KEK](/docs/getting-started/how-it-works/#kek-and-data-keys),
+the one secret your app holds outside the database.
+
+Here is a stored entry, where Ada removed Sam from the workspace. This is the row in
+`auditeur_events`, shortened:
+
+```json title="auditeur_events.body"
+{
+  "action": "member.removed",
+  "actor": {
+    "type": "user",
+    "user": {
+      "id": "usr_ada",
+      "email": { "$enc": { "v": 1, "alg": "A256GCM", "kid": "sk_4f1c…", "iv": "…", "ct": "…" } },
+      "name": { "$enc": { "v": 1, "alg": "A256GCM", "kid": "sk_4f1c…", "iv": "…", "ct": "…" } }
+    }
+  },
+  "affectedUser": {
+    "id": "usr_sam",
+    "email": { "$enc": { "v": 1, "alg": "A256GCM", "kid": "sk_9e27…", "iv": "…", "ct": "Xb2v…" } },
+    "name": { "$enc": { "v": 1, "alg": "A256GCM", "kid": "sk_9e27…", "iv": "…", "ct": "9qLt…" } }
+  },
+  "outcome": "success",
+  "occurredAt": "2026-03-02T09:14:08.112Z",
+  "tier": "critical"
+}
+```
+
+`kid` names the key: `sk_4f1c…` is Ada's, `sk_9e27…` is Sam's. The hash chain covers these
+bytes, the ciphertext, not the plain name.
+
+To erase Sam, `audit.erase()` destroys Sam's key: the wrapped key in `auditeur_keys` is set to
+`null`. Nothing in `auditeur_events` changes. The ciphertext is still there, byte for byte, so
+the hash still matches and `verify()` still passes. But without the key, nobody can decrypt it
+again: not your app, not a database admin, not someone with a backup made after the erase. This
+is called **crypto-shredding**
+([erasure](/docs/getting-started/how-it-works/#erasure-crypto-shredding)).
+
+<Figure caption="Press Erase Sam and watch the three parts. Sam's key goes dashed, the stored entry and its hash do not change, and query() now returns erased for his name and email while Ada's email stays readable.">
+  <EraseBeforeAfter client:visible />
+</Figure>
+
+After the erase, reading that entry gives:
+
+```json title="query() result, after erase"
+{
+  "action": "member.removed",
+  "affectedUser": {
+    "id": "usr_sam",
+    "email": { "$redacted": "erased" },
+    "name": { "$redacted": "erased" }
+  }
+}
+```
+
+`{ "$redacted": "erased" }` is not the same as `null`: a UI can show "erased user" and an
+auditor can see the value existed and was erased on purpose.
+
+One erase reaches every entry at once, however many there are, because they all use the same
+key. Erasing Sam in a log of 50 million entries is one key update, not 50 million row updates.
+
+## What is encrypted, and with whose key
+
+Auditeur encrypts some fields on its own. You mark the rest in the event with
+[personal data markers](/docs/getting-started/how-it-works/#personal-data-markers).
+
+| Value                                                               | Encrypted with                                               | Gone after                |
+| ------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------- |
+| Email and name of the actor and of the affected user                | that person's key                                            | `erase()` of that person  |
+| Name of a target that is a person (`targetIsPerson: true`)          | the target's key                                             | `erase()` of that person  |
+| IP address and user agent, when a person acted                      | that person's key (for an API key, the person who issued it) | `erase()` of that person  |
+| IP address and user agent, when no person acted (anonymous, system) | the entry's own key                                          | `redact()` of the entry   |
+| A field marked `pii('affectedUser')` (or `actor`, `target`)         | that person's key                                            | `erase()` of that person  |
+| A field marked `sensitive()`                                        | the entry's own key                                          | `redact()` of the entry   |
+| A field marked `secret()`                                           | never stored                                                 | always                    |
+| A field with no marker                                              | not encrypted                                                | only `purge()` removes it |
+
+The last row matters most. A field with no marker is stored in clear text, and erase can't reach
+it. Mark fields when you define the event:
+
+```ts twoslash title="events.ts"
+import { defineEvent, pii, sensitive } from 'auditeur';
+import { z } from 'zod';
+
+export const SupportNoteAdded = defineEvent('support.note_added', {
+  standalone: true,
+  affectedUser: 'required',
+  metadata: z.object({ phone: z.string(), note: z.string() }),
+  privacy: {
+    'metadata.phone': pii('affectedUser'),
+    'metadata.note': sensitive(),
+  },
+});
+```
+
+The phone number is Sam's personal data, so it uses Sam's key and goes when Sam is erased. The
+free-text note might name anyone, so it gets the entry's own key, and you can
+[redact](/docs/privacy/requests/#redacting-one-entry) that one entry later.
+
+## What stays, on purpose
+
+Erasure hides who a person is. It does not hide what happened. After Sam is erased, the log
+still shows:
+
+- his ID, `usr_sam`;
+- every action about him or by him, with its time and outcome;
+- values that were never his, such as the IP address of an anonymous visitor who failed to log
+  in as him.
+
+This is on purpose. Acme must still be able to prove that Ada removed a member on 2 March, and
+GDPR allows keeping records you need for legal claims or legal duties (Article 17(3)). The log
+keeps the facts; it loses the name.
+
+### The ID is a pseudonym, not anonymous
+
+`usr_sam` still points to Sam as long as something else maps it to him. If your `users` table
+still has a row `usr_sam, Sam Okafor, sam@acme.dev`, anyone with access to both can join them,
+and the erasure did nothing. Under GDPR that is pseudonymous data, which is still personal data.
+
+So when you erase a person in Auditeur, also delete or replace their row in your own tables.
+Then `usr_sam` points to nobody.
+
+:::warning[Never use an email as a user ID]
+IDs are stored in clear text, because the log must still say who did what after an erase. If your
+user ID is `sam@acme.dev`, erase can't hide it. Use opaque IDs such as `usr_sam` or a UUID.
+:::
+
+## What Auditeur does not do
+
+- **It can't reach copies.** A backup taken before the erase still holds Sam's key. Restoring it
+  brings his data back. Keep `auditeur_keys` on a shorter backup schedule, or keep keys outside
+  the database. See [backups](/docs/postgres/backups/).
+- **It can't reach what you send out.** Entries you already delivered with personal data
+  decrypted, such as through a [stream](/docs/delivery/streams/) with `pii: 'decrypt'`, stay at
+  the other end. Erase them there too.
+- **It can't reach fields with no marker.** See the table above.
+
+## Pages in this section
+
+1. [Erasure, redaction and access requests](/docs/privacy/requests/): `erase()`, the signed
+   erasure certificate, `redact()` for one entry, and exporting everything about a person.
+2. [Legal holds](/docs/privacy/holds/): keep entries from being erased or purged during a lawsuit
+   or an audit.
+3. [Retention and purge](/docs/privacy/retention/): how long each kind of entry is kept, and the
+   job that deletes the rest with a signed record.

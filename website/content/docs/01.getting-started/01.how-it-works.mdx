@@ -1,0 +1,661 @@
+---
+title: 'How it works'
+description: 'Follow one audit entry from the request to the anchor, and learn each word Auditeur uses: seal, checkpoint, KEK, erasure and more.'
+---
+
+import Figure from '$components/docs/figure.astro';
+import EntryLife from '$components/docs/figures/getting-started/entry-life.svelte';
+import HashChain from '$components/docs/figures/getting-started/hash-chain.svelte';
+
+This page follows one audit entry from the moment it is written to the moment a copy of its proof leaves your
+database. On the way, it explains every word the rest of the docs use. Other pages link to the headings below, so
+come back here when a word is new to you.
+
+## One entry, from start to end
+
+Acme is a customer of your app. Ada Moreau is an admin at Acme. She opens the members page and makes Lin Park an
+admin. Your app changes Lin's role, and Auditeur writes down that it happened.
+
+This is the setup the examples on this page use. Each line is explained in
+[Install and log your first entry](/docs/getting-started/setup/).
+
+```ts twoslash title="src/server/audit.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { pgTable, text } from 'drizzle-orm/pg-core';
+import { drizzle } from 'drizzle-orm/postgres';
+
+// Your app's own table.
+export const members = pgTable('members', {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  email: text().notNull(),
+  role: text().notNull(),
+});
+
+export const db = drizzle(process.env.DATABASE_URL!);
+```
+
+Then the adapter and the `audit` object, which the rest of your app imports:
+
+```ts twoslash title="src/server/audit.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+const db = drizzle(process.env.DATABASE_URL!);
+// ---cut---
+const database = drizzleAdapter(db);
+
+export const audit = auditeur({
+  database,
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+And this is the code that runs when Ada saves the form:
+
+```ts twoslash title="src/server/members.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { pgTable, text } from 'drizzle-orm/pg-core';
+import { drizzle } from 'drizzle-orm/postgres';
+const members = pgTable('members', {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  email: text().notNull(),
+  role: text().notNull(),
+});
+const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+const audit = auditeur({ database, events: { MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
+// ---cut---
+import { eq } from 'drizzle-orm';
+
+export async function makeAdmin(memberId: string) {
+  await db.transaction(async (tx) => {
+    const [member] = await tx.select().from(members).where(eq(members.id, memberId)).for('update');
+
+    if (member === undefined) throw new Error(`No member ${memberId}`);
+
+    await tx.update(members).set({ role: 'admin' }).where(eq(members.id, member.id));
+
+    await audit.log.MemberRoleUpdated({
+      tx,
+      target: { id: member.id, name: member.name },
+      affectedUser: { id: member.id, email: member.email, name: member.name },
+      changes: { before: { role: member.role }, after: { role: 'admin' } },
+    });
+  });
+}
+```
+
+Your request handler sets the context once per request: who is acting, and in which customer's workspace.
+
+```ts twoslash title="src/server/request.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+const audit = auditeur({ database, events: { MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
+declare function makeAdmin(memberId: string): Promise<void>;
+// ---cut---
+await audit.context.run(
+  {
+    tenantId: 'tenant_acme',
+    actor: { type: 'user', user: { id: 'usr_ada', email: 'ada@acme.dev', name: 'Ada Moreau' } },
+  },
+  () => makeAdmin('usr_lin'),
+);
+```
+
+Five things happen, in this order:
+
+<Figure caption="Watch the three tags above the drawing. The entry is saved at commit, but it is protected step by step after that: chained when the sealer gives it a number, signed with the checkpoint, and copied out when S3 holds the checkpoint.">
+  <EntryLife client:visible />
+</Figure>
+
+1. `audit.log.MemberRoleUpdated({ tx, … })` builds the [entry](#entry), encrypts the personal data in it, and inserts it
+   with the role change, in the [same transaction](#same-transaction).
+2. The transaction commits. The role change and the entry are saved together, or not at all.
+3. The [sealer](#sealing-and-the-sealer) gives the entry the next number in Acme's [hash chain](#hash-chain). From
+   now on, any change to the entry shows.
+4. The sealer signs a [checkpoint](#checkpoint): a short statement of where Acme's chain ends, signed with the
+   [signing key](#signing-key).
+5. The checkpoint is copied to an [anchor](#anchor), a store outside your database.
+
+The rest of this page explains each word, in the order you meet them.
+
+## The words
+
+### Entry
+
+An entry is one record in the audit log: who did what, to what, when, and whether it was allowed. Auditeur writes an
+entry once and never changes it. Postgres triggers [refuse every `update`](/docs/postgres/write-path/#insert-only) on the entries table, and every `delete`
+except the one a [retention purge](#retention-and-purge) makes.
+
+This is the entry from Ada's change, as a reader with the right to see personal data gets it back:
+
+```json title="The entry, as a reader sees it"
+{
+  "id": "01KCB6Q2X8M4T7RZ5N9VJ3HWPE",
+  "tenantId": "tenant_acme",
+  "action": "member.role_updated",
+  "eventVersion": 1,
+  "source": "internal",
+  "actor": {
+    "type": "user",
+    "user": { "id": "usr_ada", "email": "ada@acme.dev", "name": "Ada Moreau" }
+  },
+  "target": { "type": "member", "id": "usr_lin", "name": "Lin Park" },
+  "affectedUser": { "id": "usr_lin", "email": "lin@acme.dev", "name": "Lin Park" },
+  "outcome": "allowed",
+  "denialReason": null,
+  "changes": {
+    "fields": ["role"],
+    "before": { "role": "member" },
+    "after": { "role": "admin" }
+  },
+  "metadata": {},
+  "origin": { "ip": "203.0.113.24", "userAgent": "Mozilla/5.0 (Macintosh)", "country": null },
+  "requestId": "req_8f2c1a",
+  "callId": null,
+  "causedBy": null,
+  "batchId": null,
+  "idempotencyKey": null,
+  "tier": null,
+  "occurredAt": "2026-12-10T09:41:07.312Z",
+  "recordedAt": "2026-12-10T09:41:07.312Z",
+  "seal": {
+    "sequence": 4821,
+    "prevHash": "41d08ac9e5b7f2031c6d48a9b0e7f35d2c18a64b9e07d3f5a2c61b8e4d09f7a3",
+    "hash": "9f3c51e0b27d4a8c6e13f9d05b7a2c48e61d0f3b9a5c7e2d48b16f0a3c9e5d72",
+    "sealedAt": "2026-12-10T09:41:07.904Z"
+  }
+}
+```
+
+A few fields need a word:
+
+- `changes` holds only the fields that changed, not the whole row. `fields` lists them.
+- `recordedAt` comes from the database clock, not from your app server, so all entries share one clock.
+- `seal` is `null` until the sealer has run. See [sealing](#sealing-and-the-sealer).
+- `outcome` is `denied` when the entry records something a person tried and was not allowed to do.
+
+Postgres does not store this JSON as it is shown here. It stores a **body**: the same object with the personal data
+encrypted, written as canonical JSON bytes, so the same entry always gives the same bytes and the same hash. The
+[KEK and data keys](#kek-and-data-keys) section shows what the stored body looks like.
+
+### Event
+
+An event is the definition of one kind of entry: its action name, the shape of its data, and which fields hold
+personal data. `MemberRoleUpdated` is an event. The entry above is one use of it.
+
+```ts twoslash title="An event and its action name"
+import { MemberRoleUpdated } from 'auditeur/events/members';
+
+const action = MemberRoleUpdated.action;
+//    ^?
+```
+
+You define an event once, with `defineEvent()`, and add it to `events` when you create `audit`. Then you call `audit.log.Event()` wherever that thing happens.
+TypeScript checks every call: a missing target, a wrong field or an event you did not add is a compile error. Auditeur ships ready-made events for
+what most apps need, such as sign-ins, members, roles and API keys. See [the event catalog](/docs/getting-started/catalog/).
+
+### Actor, target and affected user
+
+Each entry names up to three parties:
+
+| Field          | Question it answers       | In Ada's change            |
+| -------------- | ------------------------- | -------------------------- |
+| `actor`        | Who did it?               | Ada (`usr_ada`)            |
+| `target`       | What did they act on?     | The member Lin (`usr_lin`) |
+| `affectedUser` | Which person is it about? | Lin (`usr_lin`)            |
+
+The target and the affected user are often the same person, as here. They differ when the target is a thing: when
+Ada invites Lin, the target is the invitation, and the affected user is Lin.
+
+The actor is not always a signed-in person. Auditeur has one actor type for each kind of "who":
+
+| Actor type      | Example                                     | How you pass it                                                                               |
+| --------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `user`          | Ada changes a role                          | `{ type: 'user', user: { id: 'usr_ada', email, name } }`                                      |
+| `api_key`       | The `ci-deploy` key runs a deploy           | `{ type: 'api_key', key: { id: 'key_9f2', name: 'ci-deploy' }, issuedBy: { id: 'usr_ada' } }` |
+| `agent`         | `support-bot` resets a password for Sam     | `{ type: 'agent', id: 'conn_1', name: 'support-bot', onBehalfOf: { id: 'usr_sam' } }`         |
+| `impersonation` | Jon, from support, works as Sam             | `{ type: 'impersonation', operator: { id: 'usr_jon' }, subject: { id: 'usr_sam' } }`          |
+| `system`        | A nightly job removes old invitations       | `{ type: 'system', name: 'nightly-cleanup' }`                                                 |
+| `anonymous`     | Someone fails to sign in as an unknown user | `{ type: 'anonymous' }`                                                                       |
+
+Auditeur stores a **snapshot** of each person: their ID, email and name as they were at that moment. If Lin changes
+her name next year, this entry still says "Lin Park". That is what an auditor wants: the facts at the time.
+
+### Tenant
+
+A tenant is one customer's space in your app: a company, a workspace, an organization. Acme is one tenant, with the
+ID `tenant_acme`. Every entry belongs to exactly one tenant.
+
+Tenants are kept apart all the way down. Each tenant has its own hash chain and its own data keys, and a reader
+working for Acme [sees only Acme's entries](/docs/reading/querying/#tenants). If your app has no customers in this sense, use
+one fixed tenant ID for everything.
+
+:::warning[Take the tenant from the session]
+Read the tenant ID from the signed-in session, never from the request body or the URL. A tenant ID that a user can
+type is a tenant ID that a user can change.
+:::
+
+### Context
+
+The context is what every entry in a request has in common: the tenant, the actor, the request ID and where the
+request came from. You set it once per request with `audit.context.run()`, and every `audit.log.Event()` inside it uses it. That
+is why the log call in `makeAdmin()` names neither Ada nor Acme.
+
+```ts twoslash title="src/server/handle.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+const audit = auditeur({ database, events: { MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
+// ---cut---
+// Stands for your auth library: who is signed in, and in which workspace.
+declare function getSession(request: Request): Promise<{
+  workspaceId: string;
+  user: { id: string; email: string; name: string };
+}>;
+// Stands for your framework: the client's IP address, and the code that answers the request.
+declare function clientIp(request: Request): string | null;
+declare function route(request: Request): Promise<Response>;
+
+export async function handle(request: Request): Promise<Response> {
+  const session = await getSession(request);
+
+  return audit.context.run(
+    {
+      tenantId: session.workspaceId,
+      actor: { type: 'user', user: session.user },
+      requestId: request.headers.get('x-request-id'),
+      origin: { ip: clientIp(request), userAgent: request.headers.get('user-agent') },
+    },
+    () => route(request),
+  );
+}
+```
+
+The context follows your code through every `await`, with Node's `AsyncLocalStorage`. Any field of the context can
+also be passed to one `audit.log.Event()` call, and then that call's value wins.
+
+### Same transaction
+
+Auditeur writes an entry inside the same database transaction as the change it records. The two commit together, or
+neither commits. This is the main reason `audit.log.Event()` takes your `tx`.
+
+Look at what goes wrong without it:
+
+```ts twoslash title="Two separate writes: do not do this"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { pgTable, text } from 'drizzle-orm/pg-core';
+import { drizzle } from 'drizzle-orm/postgres';
+import { eq } from 'drizzle-orm';
+const members = pgTable('members', {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  email: text().notNull(),
+  role: text().notNull(),
+});
+const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+const audit = auditeur({ database, events: { MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
+// ---cut---
+const [member] = await db.select().from(members).where(eq(members.id, 'usr_lin'));
+
+await db.update(members).set({ role: 'admin' }).where(eq(members.id, member.id));
+// The process crashes here: Lin is an admin, and the log never says so.
+
+await db.transaction((tx) =>
+  audit.log.MemberRoleUpdated({
+    tx,
+    target: { id: member.id, name: member.name },
+    affectedUser: { id: member.id, email: member.email, name: member.name },
+    changes: { before: { role: member.role }, after: { role: 'admin' } },
+  }),
+);
+```
+
+The other order is just as bad: the entry commits, then the update fails, and the log says Lin became an admin when
+she did not. In one transaction, neither can happen. An audit log is only worth something if it never misses a change
+and never invents one.
+
+Two kinds of entries have no change of their own to join, and commit alone:
+
+- A **denial**, written with `audit.deny.Event({ …, reason })`, when someone tries something they may not do. It commits on
+  its own, so it is kept even when the request fails.
+- A **standalone** event, such as a failed sign-in. Its `audit.log.Event()` needs no `tx`.
+
+### Hash chain
+
+A **hash** is a short fingerprint of some data. Auditeur uses SHA-256, which turns any input into 64 hex characters.
+The same input always gives the same hash. Change one character and you get a completely different one:
+
+```text
+SHA-256("Lin Park is an admin")   = 9513a05ec1a8d8823875e885c99b555afdc9cb73814381545b8b2dcc1bd5b197
+SHA-256("Lin Park is an admin.")  = 791ad71deff5f473d1b8187be51ad59a0e7db80c555612eec6c35c7bd065497e
+SHA-256("Lin Park is a member")   = 431cab5c2e0440f354387384399e90cd5a1a368cfc604ae1b894402157bd2e1c
+```
+
+You cannot go back from a hash to the input, and you cannot find a second input with the same hash. So if you kept
+the hash of an entry, you can later prove the entry was not changed.
+
+A **hash chain** goes one step further. Each entry's hash also covers the hash of the entry before it. Auditeur
+computes it with `sealHash()`, over these exact fields:
+
+```ts twoslash title="The hash of entry #2 in a chain"
+import { sealHash } from 'auditeur';
+
+const hash = await sealHash({
+  tenantId: 'tenant_acme',
+  sequence: 2,
+  eventId: '01JF6Z3M4K7Q8R9S0T1V2W3X4Z',
+  recordedAt: '2026-01-31T09:15:00.001Z',
+  // SHA-256 of entry #2's stored body.
+  bodyHash: '137913cd7a746cbb951f93786054ec2fd2611df124f61950199a5d69a8c6a3cb',
+  // The hash of entry #1.
+  prevHash: '892a0f0157ac486a1dbeebfb6b5c4045b2b5decb8b947604c9fb63d85525d870',
+});
+// 'db720c521f6ad75d2435646966feec0cef5acbc9897ae5ec0db3f9fd3a04fe8a'
+```
+
+These values come from the test vectors of the entry format, so you can run the code and get the same result.
+Because `prevHash` goes into the hash, a change to one entry does not stay in that entry:
+
+<Figure caption="The first three entries of Acme's chain, with real hashes. Press the red button to change Lin's role in #2, then press it again to try to hide the change. Each try moves the break that verify() reports one step further, until every later hash is rewritten.">
+  <HashChain client:visible />
+</Figure>
+
+To hide the edit, someone would have to compute every later hash again, up to the newest entry. That is possible
+for a person with full database access, which is why [checkpoints](#checkpoint) and [anchors](#anchor) exist.
+
+There is one chain per tenant, and its `sequence` numbers start at 1 and go up by exactly 1. A missing number is a
+gap, and a gap means an entry was removed.
+
+### Sealing and the sealer
+
+To **seal** an entry is to give it the next `sequence` number in its tenant's chain and compute its hash from the
+hash before it. An entry that is sealed is in the chain, and any change to it shows. An entry that is not sealed yet
+is stored, but not yet protected.
+
+The **sealer** is the code that seals. It runs after commit, separate from your requests. You can run it in three
+ways: as the `npx auditeur seal --watch` command, as a loop in your server with `audit.startSealer()`, or as a cron
+job that calls `audit.seal()`. See [running the sealer](/docs/postgres/sealer/).
+
+Before and after the sealer runs, the entry's `seal` field looks like this:
+
+```json title="seal, before and after"
+{ "seal": null }
+
+{
+  "seal": {
+    "sequence": 4821,
+    "prevHash": "41d08ac9e5b7f2031c6d48a9b0e7f35d2c18a64b9e07d3f5a2c61b8e4d09f7a3",
+    "hash": "9f3c51e0b27d4a8c6e13f9d05b7a2c48e61d0f3b9a5c7e2d48b16f0a3c9e5d72",
+    "sealedAt": "2026-12-10T09:41:07.904Z"
+  }
+}
+```
+
+Why not seal inside the request? To compute entry 4821's hash, you need entry 4820's hash. So only one writer at a
+time can add to Acme's chain. If every request sealed its own entry, every request that writes an entry for Acme
+would wait in one line for the one before it to commit. With a separate sealer, requests commit at full speed, and
+the sealer links their entries in order a moment later, usually within a second.
+
+The price is a short **unsealed window**: between commit and seal, an entry is not yet in the chain.
+`npx auditeur health` shows [how many entries are waiting](/docs/postgres/sealer/#watch-the-backlog) and for how long. If your app cannot run anything outside
+requests, [`sealing: 'inline'`](/docs/postgres/sealer/#deferred-or-inline) seals in the request instead, and writes for one tenant then run one at a time.
+
+:::note
+The chain proves the order of **sealing**, not the exact order things happened in. A transaction that started first
+but committed later gets the later number. `occurredAt` and `recordedAt` carry the time.
+:::
+
+### Checkpoint
+
+A checkpoint is a signed statement of the form: "at sequence 4821, Acme's chain ended with this hash". Because each
+hash covers every hash before it, one checkpoint covers every entry from 1 to 4821.
+
+```json title="A checkpoint"
+{
+  "tenantId": "tenant_acme",
+  "sequence": 4821,
+  "headHash": "9f3c51e0b27d4a8c6e13f9d05b7a2c48e61d0f3b9a5c7e2d48b16f0a3c9e5d72",
+  "createdAt": "2026-12-10T09:45:12.000Z",
+  "keyId": "sig_2026_12",
+  "signature": "a72hYtIkUpQLgAz9Xg0IwmzIw83b78t0v-W5r5bY-9gvdWIm3TT_7oUPF6280W41pAnO2ebctUpWOR8oDg0JCQ"
+}
+```
+
+The chain alone has a weak point: someone with full database access can change an entry and then compute every later
+hash again. The chain would look whole. A checkpoint stops that, because a rewritten chain no longer matches the
+signed head hash, and a new signature needs the private [signing key](#signing-key), which the database does not hold.
+
+The sealer signs a checkpoint for a tenant when its chain has grown by 1000 entries since the last one, or when the
+oldest unsigned entry has waited 5 minutes. Checkpoints are kept forever.
+
+### Signing key
+
+The signing key is an Ed25519 key pair. A key pair has two halves:
+
+- The **private key** signs. Only the sealer (and the purge job, see [retention](#retention-and-purge)) holds it, as
+  `AUDITEUR_SIGNING_KEY`. Your web app never gets it.
+- The **public key** checks signatures. It cannot sign, so it is safe to give to anyone: your web app, an auditor, a
+  customer. You can [publish it](/docs/integrity/signing/#publish-the-public-keys) as a JWKS file, the standard format for public keys.
+
+`npx auditeur keys generate` makes a pair. Each key has an ID, such as `sig_2026_12`, which every checkpoint names.
+When you replace the key, you keep the old public key, so old checkpoints still check. See
+[signing](/docs/integrity/signing/).
+
+Keeping the private key out of the web app matters. If someone breaks into the app, they get its database access and
+its secrets, but they still cannot sign a checkpoint.
+
+### Anchor
+
+An anchor is a place outside your database that keeps a copy of every checkpoint, where nobody can change the copies
+afterwards. Auditeur has anchors for Amazon S3 with Object Lock in compliance mode, a Cloudflare R2 bucket lock, a
+webhook to a server someone else runs (for example, your customer's), and a folder.
+
+Here is why it matters. Someone who holds both the database and the signing key could rewrite the chain and sign new
+checkpoints for it. Everything inside your systems would agree with the new story. The copies at the anchor would
+not, because they were sent out before the rewrite and cannot be changed. `verify({ anchors: true })` compares them.
+
+You list anchors in the `anchors` option of `auditeur()`, and the sealer sends them copies, oldest first. An anchor
+that fails is tried again on the next run. Only a sealer that runs from your own code (`audit.startSealer()` or
+`audit.seal()`) sends copies; the `npx auditeur seal` command does not. See [anchors](/docs/integrity/anchors/).
+
+### KEK and data keys
+
+Audit entries are full of personal data: names, emails, IP addresses. Auditeur encrypts it before it is stored, with
+**data keys**, and protects the data keys with one more key, the **KEK** (key-encryption key).
+
+- Each person gets their own data key in each tenant: one for Ada, one for Lin. Everything about Ada is encrypted
+  with Ada's key. Some entries also get a key of their own, for values marked [`sensitive()`](#personal-data-markers).
+- Data keys are stored in the `auditeur_keys` table, **wrapped**: encrypted with the KEK. A wrapped key is useless
+  without the KEK.
+- The KEK is 32 random bytes that you keep in your secret store, as `AUDITEUR_KEK`. It never goes into the database.
+
+This is part of the stored body of Ada's entry. The IDs stay readable, so you can search by them. The emails, names,
+IP address and user agent are encrypted (`$enc`), and `kid` names the data key that can open each one:
+
+```json title="Part of the stored body"
+{
+  "actor": {
+    "type": "user",
+    "user": {
+      "id": "usr_ada",
+      "email": {
+        "$enc": {
+          "v": 1,
+          "alg": "A256GCM",
+          "kid": "sk_4be1a07c9d2f4e3b8a6c5d1e0f9b2a73",
+          "iv": "m8pbLusMsOqYFBda",
+          "ct": "_jRj9iKvt2SZnmpaCOpyQ485cP8Ppr4KFyRbeZ2E"
+        }
+      },
+      "name": { "$enc": { "v": 1, "alg": "A256GCM", "kid": "sk_4be1a07c9d2f4e3b8a6c5d1e0f9b2a73", "iv": "CFjosiKPWnu_247M", "ct": "H_PuqaH8qtGpsjUwmlbfbDEwlWHJ13jKE6MYKw" } }
+    }
+  },
+  "affectedUser": {
+    "id": "usr_lin",
+    "email": { "$enc": { "v": 1, "alg": "A256GCM", "kid": "sk_91c0e6f2b3a84d7c9e1f0a5b6c2d8e47", "iv": "YwnX7X24wner1JP7", "ct": "fxAXifSzLmTGB28ZIAv6EFsPYFA86MZCXyGhcaWT" } },
+    "name": { "$enc": { "v": 1, "alg": "A256GCM", "kid": "sk_91c0e6f2b3a84d7c9e1f0a5b6c2d8e47", "iv": "IGnDJ7rWXH76_fY-", "ct": "2CmepLIIrN6jmO7yWalozy2VokXbyyqsPz0" } }
+  },
+  "changes": { "after": { "role": "admin" }, "before": { "role": "member" }, "fields": ["role"] }
+}
+```
+
+Why two levels of keys and not one? Because of what you need to do later:
+
+- To [erase](#erasure-crypto-shredding) Lin, Auditeur destroys Lin's one small data key. Every entry about Lin becomes
+  unreadable at once, and no entry is touched.
+- To replace the KEK, Auditeur wraps each data key again with the new KEK. The entries are not touched either. See
+  [rotating the KEK](/docs/postgres/rotating-the-kek/).
+
+:::danger[Back up the KEK]
+If you lose the KEK, every encrypted value in the log is lost with it: every name, email and IP address. The entries
+and the chain stay, but nobody can read the personal data again. Keep the KEK in a secret store with its own backup.
+:::
+
+The KEK protects privacy, not integrity. Someone who steals it, with a copy of the database, can read personal data,
+but they cannot change the log without being caught. The signing key is the other way around.
+
+### Personal data markers
+
+Auditeur already encrypts the names and emails of the actor, the target (when the target is a person) and the
+affected user, and the IP address and user agent of the request. The data your own event adds, in `changes` and
+`metadata`, is yours to mark. There are three markers:
+
+| Marker         | For                                                     | What is stored                                                                                   |
+| -------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `pii('actor')` | Data about a person (also `'target'`, `'affectedUser'`) | Encrypted with that person's data key. Erasing them hides it.                                    |
+| `sensitive()`  | Free text that may need to be hidden later              | Encrypted with the entry's own key. Masked for most readers, and can be redacted entry by entry. |
+| `secret()`     | Passwords, tokens, signing secrets                      | Never stored. Replaced by a mask, or by a short keyed fingerprint that shows it changed.         |
+
+`pii` means "personally identifiable information". Each marker is shown on a real event in the [catalog page](/docs/getting-started/catalog/#privacy-markers), with what
+ends up in the database.
+
+### Erasure (crypto-shredding)
+
+When a person asks you to delete their data, as the GDPR allows, you erase them:
+
+```ts twoslash title="Erase Lin"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+const audit = auditeur({ database, events: { MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
+// ---cut---
+const receipt = await audit.erase({
+  tenantId: 'tenant_acme',
+  subjectId: 'usr_lin',
+  requestRef: 'DSR-889',
+});
+```
+
+Erasure destroys Lin's data key. This is called **crypto-shredding**: the encrypted data is still there, but no key in
+the world can open it. In every entry about Lin, at once:
+
+```json title="Lin, in the entry from Ada's change, before and after the erasure"
+{ "affectedUser": { "id": "usr_lin", "email": "lin@acme.dev", "name": "Lin Park" } }
+
+{ "affectedUser": { "id": "usr_lin", "email": null, "name": null } }
+```
+
+Why not delete or update the rows? Because the log must stay provable. Deleting entries would break the chain, and
+changing them would change their hashes. Destroying a key changes no stored byte, so `verify()` still passes after
+any number of erasures. Erasure also writes a `data.erased` entry, and the sealer signs an [erasure certificate](/docs/privacy/requests/#the-erasure-certificate) you
+can hand to the person.
+
+What stays, on purpose: Lin's ID, what happened, when, and the outcome. The ID is a pseudonym, not an anonymous
+value: if your own tables still map `usr_lin` to Lin, erase that too. Data you stored in a field with no
+[marker](#personal-data-markers) stays readable, and a database backup taken before the erasure still holds the key.
+See [privacy requests](/docs/privacy/requests/) and [backups](/docs/postgres/backups/).
+
+### Retention and purge
+
+Retention is how long the log keeps entries. You give each **tier** a period, and each event a tier:
+
+```ts twoslash title="src/server/audit.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+// ---cut---
+export const audit = auditeur({
+  database,
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  retention: {
+    tiers: { standard: '1y', critical: '7y' },
+    default: 'standard',
+  },
+});
+```
+
+`audit.purge()`, run as a job, deletes the entries that are past their tier's period. Deleting entries from a chain
+would look like tampering, so each purge writes a signed **purge record** that lists the sequence numbers it removed.
+The seals of purged entries stay, so the chain stays whole, and `verify()` accepts a missing entry only when a
+signed purge record lists it. That signature is why the purge job needs the signing key.
+
+Without a `retention` option, Auditeur never deletes anything, and warns once at startup. See
+[retention](/docs/privacy/retention/).
+
+### Legal hold
+
+A legal hold stops Auditeur from erasing, redacting or purging some entries, for example during a lawsuit, when you
+must keep everything about one person or one matter:
+
+```ts twoslash title="Hold everything about Sam"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+const audit = auditeur({ database, events: { MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
+// ---cut---
+const hold = await audit.hold({
+  tenantId: 'tenant_acme',
+  subjectId: 'usr_sam',
+  reason: 'Case 2026-17',
+});
+
+// Later, when the case is closed:
+await audit.release({ tenantId: 'tenant_acme', holdId: hold.holdId });
+```
+
+While the hold is active, `erase()` refuses Sam, and `purge()` keeps what the hold covers, even past its retention.
+Placing and releasing a hold are themselves logged. See [legal holds](/docs/privacy/holds/).
+
+## What Auditeur cannot prove
+
+The log is **tamper-evident**, not tamper-proof: nothing can stop a person with enough access from changing rows, but
+Auditeur makes the change show up. And some things no log can prove:
+
+- **That everything was logged.** A code path that changes data and never calls `audit.log.Event()` leaves no trace. In
+  development, Auditeur can warn about these: see [unaudited changes](/docs/postgres/unaudited-changes/).
+- **That an entry was true.** If your code logs the wrong user, the log keeps a well-signed wrong entry.
+- **That nothing happened before the seal.** An entry is protected once it is sealed, and signed once a checkpoint
+  covers it. Keep the sealer running.
+
+Each kind of attacker, and what stops them, is covered in the [threat model](/docs/integrity/threat-model/).
+
+Next: [install Auditeur and log your first entry](/docs/getting-started/setup/).

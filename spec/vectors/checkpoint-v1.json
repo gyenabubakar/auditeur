@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "about": "The RFC 8032 test 1 key, as PKCS#8. Ed25519 is deterministic, so the signature is exact.",
+  "privateKey": "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v_VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g",
+  "publicKey": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+  "checkpoint": {
+    "tenantId": "tenant_acme",
+    "sequence": 3,
+    "headHash": "a6f0c6d2e1b6f0f8f7c0e1d2c3b4a5968778695a4b3c2d1e0f1a2b3c4d5e6f70",
+    "createdAt": "2026-01-31T09:20:00.000Z",
+    "keyId": "sig_2026_01",
+    "signature": "a72hYtIkUpQLgAz9Xg0IwmzIw83b78t0v-W5r5bY-9gvdWIm3TT_7oUPF6280W41pAnO2ebctUpWOR8oDg0JCQ"
+  },
+  "payload": "{\"createdAt\":\"2026-01-31T09:20:00.000Z\",\"headHash\":\"a6f0c6d2e1b6f0f8f7c0e1d2c3b4a5968778695a4b3c2d1e0f1a2b3c4d5e6f70\",\"keyId\":\"sig_2026_01\",\"kind\":\"auditeur.checkpoint\",\"sequence\":3,\"tenantId\":\"tenant_acme\",\"v\":1}"
+}

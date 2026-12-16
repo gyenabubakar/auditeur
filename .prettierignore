@@ -12,3 +12,6 @@
 **/.svelte-kit/
 
 pnpm-lock.yaml
+
+# Written by website/scripts/check-code.ts
+website/src/lib/twoslash-cache.json

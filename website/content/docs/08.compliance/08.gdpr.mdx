@@ -1,0 +1,112 @@
+---
+title: 'GDPR audit logging'
+description: 'The GDPR pack: which articles of the GDPR the audit log gives evidence for (access, erasure, records of processing, security), with events and questions.'
+---
+
+The `gdpr` pack maps four articles of the GDPR (Regulation (EU) 2016/679) to events in your log: the right of access,
+the right to erasure, records of processing, and security of processing. Use it when you handle personal data of
+people in the EU and want to show how you answered their requests and protected their data. It does not make your
+processing lawful and it is not legal advice: it lists the evidence an audit log can give.
+
+```ts twoslash title="audit.ts"
+import { gdpr } from 'auditeur/packs/gdpr';
+
+const ids = gdpr.controls.map((control) => control.id);
+```
+
+Pass it to `auditeur({ packs: [gdpr] })`. See [Compliance packs](/docs/compliance/packs/) for what that checks, and
+[Evidence](/docs/compliance/evidence/) for how to answer an article's questions.
+
+## About this pack
+
+- **Source:** Regulation (EU) 2016/679 (General Data Protection Regulation), at
+  [eur-lex.europa.eu](https://eur-lex.europa.eu/eli/reg/2016/679/oj). The articles are paraphrased, not quoted.
+- **Version:** `1.0.0`.
+- **Retention:** no minimum. The GDPR asks you to keep personal data no longer than you need it, so choose tiers that
+  fit your purposes, and let [retention](/docs/privacy/retention/) purge the rest.
+- **Alerts:** the pack expects no alert rules.
+- **Events:** from the [catalog](/docs/getting-started/catalog/) modules `auditeur/events/auth`, `members` and `data` (the
+  optional ones also come from `impersonation`), plus events Auditeur writes itself: `audit_log.subject_exported`, `data.erased` and
+  `data.redacted`.
+
+## Articles
+
+An event with <sup>∗</sup> after it is optional: it counts only if your app uses the feature behind it (SSO, impersonation). Startup
+does not require it, but it must be an event of the catalog, and the article's questions include it when you register
+it. The other events are required.
+
+| Article | Title                            | Events                                                                                                                                |
+| ------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Art. 15 | Right of access                  | `audit_log.subject_exported`                                                                                                          |
+| Art. 17 | Right to erasure                 | `data.erased`, `data.redacted`                                                                                                        |
+| Art. 30 | Records of processing activities | `data.exported`, `data.imported`                                                                                                      |
+| Art. 32 | Security of processing           | `auth.login_failed`, `auth.mfa_disabled`, `auth.sso_disabled`<sup>∗</sup>, `member.role_updated`, `impersonation.started`<sup>∗</sup> |
+
+## Questions and limits, article by article
+
+For each article: what it asks (in the pack's words), the questions `evidence()` answers, and where the log stops.
+
+### Art. 15: Right of access
+
+A person can get a copy of the personal data held about them, and information about how it is used.
+
+| Question                                                 | Filter                              |
+| -------------------------------------------------------- | ----------------------------------- |
+| Every export of a person's entries for an access request | `action:audit_log.subject_exported` |
+
+- The export covers the audit log only; personal data in the rest of the application needs its own answer.
+- The log shows when an export was made, not when the request came in: the one-month deadline is tracked elsewhere.
+
+Auditeur writes `audit_log.subject_exported` itself each time you run a
+[subject export](/docs/privacy/requests/#access-requests) (`exportForSubject()` or `auditeur export-subject`).
+
+### Art. 17: Right to erasure
+
+Personal data is erased without undue delay when a person asks and a reason in the article applies.
+
+| Question             | Filter                 |
+| -------------------- | ---------------------- |
+| Every person erased  | `action:data.erased`   |
+| Every entry redacted | `action:data.redacted` |
+
+- An erasure destroys the person's keys in the log; signed [erasure certificates](/docs/privacy/requests/#the-erasure-certificate) prove it. Data in backups and other
+  systems needs its own process.
+- A legal hold can stop an erasure on purpose: list holds with `holds()`.
+
+Erasure in Auditeur is [crypto-shredding](/docs/getting-started/how-it-works/#erasure-crypto-shredding): the person's
+personal data in the log was encrypted with a key of its own, and erasing destroys that key. The entries stay, so the
+[hash chain](/docs/getting-started/how-it-works/#hash-chain) still verifies, but nobody can read the personal data
+again. A [legal hold](/docs/getting-started/how-it-works/#legal-hold) can block an erasure. See
+[Privacy requests](/docs/privacy/requests/) and [Legal holds](/docs/privacy/holds/).
+
+### Art. 30: Records of processing activities
+
+The organisation keeps a written record of its processing: purposes, kinds of data and people, recipients, transfers
+and time limits.
+
+| Question                          | Filter                                                      |
+| --------------------------------- | ----------------------------------------------------------- |
+| Every bulk move of data in or out | `action:data.exported action:data.imported outcome:allowed` |
+
+- The record this article asks for is a register the organisation writes. An audit log is not that register; it can
+  only show some processing as it happened.
+
+### Art. 32: Security of processing
+
+Technical and organisational measures give security that fits the risk, including a way to test them regularly.
+
+| Question                               | Filter                                                              |
+| -------------------------------------- | ------------------------------------------------------------------- |
+| Every access that was refused          | `outcome:denied`                                                    |
+| Every role change                      | `action:member.role_updated outcome:allowed`                        |
+| Every time support acted as a customer | `actor_type:impersonation`                                          |
+| Every time MFA or SSO was turned off   | `action:auth.mfa_disabled action:auth.sso_disabled outcome:allowed` |
+
+- Encryption, pseudonymisation and resilience are measures in the system itself; the log shows access to it, and its
+  own integrity through `verify()`.
+
+## A note on coverage
+
+Art. 15 and Art. 17 use only events Auditeur writes itself. Those are never reported as "not written" by
+[Coverage](/docs/compliance/coverage/), because no call site in your app can be missing for them. If no one asked for their data in the
+period, an answer of 0 is correct.

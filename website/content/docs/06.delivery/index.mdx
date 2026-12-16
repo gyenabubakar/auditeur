@@ -1,0 +1,55 @@
+---
+title: 'Delivery'
+description: 'How Auditeur sends sealed entries out of Postgres: to each customer SIEM, to your own alerts, and to a separate log database.'
+icon: ph-paper-plane-tilt
+---
+
+Delivery is everything that moves [entries](/docs/getting-started/how-it-works/#entry) out of Postgres after they
+are written. You need it when a customer wants their audit log in their own SIEM (a security tool such as Splunk or
+Datadog that collects logs), when your security team wants a message the moment someone turns off MFA, or when the
+log must live in a different database from your app's data.
+
+Auditeur has three kinds of delivery:
+
+| What          | Who sets it                      | Where entries go                            | Page                                            |
+| ------------- | -------------------------------- | ------------------------------------------- | ----------------------------------------------- |
+| Log stream    | Each tenant, for its own entries | Webhook, S3, Datadog, Splunk, OpenTelemetry | [Log streams](/docs/delivery/streams/)          |
+| Alert rule    | You, in code, for every tenant   | Any destination, usually your own webhook   | [Alerts and coalescing](/docs/delivery/alerts/) |
+| Split storage | You, at setup                    | A second Postgres database                  | [Split storage](/docs/delivery/split-storage/)  |
+
+## Only sealed entries leave
+
+Streams and alerts read the **sealed** log. Sealing is the step where the sealer gives each committed entry its
+place (a sequence number) in its [tenant](/docs/getting-started/how-it-works/#tenant)'s [hash chain](/docs/getting-started/how-it-works/#hash-chain), so a change
+to it can be seen later (see [sealing and the sealer](/docs/getting-started/how-it-works/#sealing-and-the-sealer)).
+Delivery waits for that step on purpose: an entry whose transaction rolled back is never sealed, so it is never sent,
+and every entry that is sent has a fixed sequence that the receiver can check.
+
+There is no separate queue. Each stream and each alert rule keeps a **cursor**: the last sequence it has handled. A
+worker run reads the sealed entries after the cursor, sends them, and moves the cursor only when the destination
+accepts them.
+
+The worker is code in your app, `audit.deliver()`, not a separate service. It needs your event definitions, your
+keys and your destinations, so the `auditeur` CLI cannot run it. Nothing is sent while no worker runs; entries wait
+in the log, and a worker that starts late catches up.
+
+## What delivery does not do
+
+- **It is at least once, not exactly once.** A receiver will sometimes get the same entry twice and must drop
+  copies by `entry.id`. See the [streams page](/docs/delivery/streams/#only-sealed-entries-at-least-once) to learn why.
+- **A copy that left cannot be called back.** If a stream sends personal data in clear and you later
+  [erase](/docs/getting-started/how-it-works/#erasure-crypto-shredding) that person, the copy in the customer's SIEM
+  is not touched. Streams mask personal data by default for this reason.
+- **It is not a backup.** A stream sends what is sealed from the moment it is created, unless you ask for the whole
+  log. For backups, see [Backups](/docs/postgres/backups/).
+
+## Pages in this section
+
+1. [Log streams](/docs/delivery/streams/): let each tenant send its own entries to its SIEM or bucket, what a
+   delivered batch looks like, retries, and how a customer checks a webhook signature.
+2. [Running the workers](/docs/delivery/workers/): run `deliver()` in a long-running process or from a cron job,
+   with several instances, and watch it.
+3. [Alerts and coalescing](/docs/delivery/alerts/): alert rules, `defaultAlerts()`, and how a flood of failed
+   logins becomes a few entries and one exact count.
+4. [Split storage](/docs/delivery/split-storage/): keep the log in another database, with an outbox and
+   `forward()`. Most apps do not need it.

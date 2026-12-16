@@ -1,0 +1,219 @@
+{
+  "$schema": "https://shadcn-svelte.com/schema/registry.json",
+  "name": "auditeur",
+  "homepage": "https://auditeur.gyen.dev",
+  "aliases": {
+    "ui": "$lib/components/ui",
+    "utils": "$lib/utils"
+  },
+  "items": [
+    {
+      "name": "audit-shared",
+      "title": "Audit shared",
+      "description": "The filter input and the child list the audit blocks share.",
+      "registryDependencies": ["input"],
+      "dependencies": ["@auditeur/svelte"],
+      "type": "registry:component",
+      "files": [
+        {
+          "path": "src/lib/registry/audit-shared/filter-field.svelte",
+          "type": "registry:component",
+          "target": "audit-shared/filter-field.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-shared/registry.svelte.ts",
+          "type": "registry:component",
+          "target": "audit-shared/registry.svelte.ts"
+        }
+      ]
+    },
+    {
+      "name": "audit-log",
+      "title": "Audit log",
+      "description": "An audit log screen: a filter, saved questions, export, a table that stays fast with long lists, and a detail sheet with a before and after view of each change.",
+      "registryDependencies": [
+        "./audit-shared.json",
+        "badge",
+        "button",
+        "popover",
+        "sheet",
+        "skeleton",
+        "table"
+      ],
+      "dependencies": ["@auditeur/svelte", "auditeur", "@lucide/svelte"],
+      "type": "registry:block",
+      "files": [
+        {
+          "path": "src/lib/registry/audit-log/audit-log-actor.svelte",
+          "type": "registry:component",
+          "target": "audit-log/audit-log-actor.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-log/audit-log-cell.svelte",
+          "type": "registry:component",
+          "target": "audit-log/audit-log-cell.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-log/audit-log-column.svelte",
+          "type": "registry:component",
+          "target": "audit-log/audit-log-column.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-log/audit-log-description.svelte",
+          "type": "registry:component",
+          "target": "audit-log/audit-log-description.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-log/audit-log-detail.svelte",
+          "type": "registry:component",
+          "target": "audit-log/audit-log-detail.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-log/audit-log-diff.svelte",
+          "type": "registry:component",
+          "target": "audit-log/audit-log-diff.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-log/audit-log-export.svelte",
+          "type": "registry:component",
+          "target": "audit-log/audit-log-export.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-log/audit-log-filter.svelte",
+          "type": "registry:component",
+          "target": "audit-log/audit-log-filter.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-log/audit-log-hidden.svelte",
+          "type": "registry:component",
+          "target": "audit-log/audit-log-hidden.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-log/audit-log-pagination.svelte",
+          "type": "registry:component",
+          "target": "audit-log/audit-log-pagination.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-log/audit-log-parts.svelte",
+          "type": "registry:component",
+          "target": "audit-log/audit-log-parts.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-log/audit-log-preset.svelte",
+          "type": "registry:component",
+          "target": "audit-log/audit-log-preset.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-log/audit-log-presets.svelte",
+          "type": "registry:component",
+          "target": "audit-log/audit-log-presets.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-log/audit-log-root.svelte",
+          "type": "registry:component",
+          "target": "audit-log/audit-log-root.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-log/audit-log-table.svelte",
+          "type": "registry:component",
+          "target": "audit-log/audit-log-table.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-log/audit-log-target.svelte",
+          "type": "registry:component",
+          "target": "audit-log/audit-log-target.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-log/audit-log-toolbar.svelte",
+          "type": "registry:component",
+          "target": "audit-log/audit-log-toolbar.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-log/audit-log-user.svelte",
+          "type": "registry:component",
+          "target": "audit-log/audit-log-user.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-log/context.ts",
+          "type": "registry:component",
+          "target": "audit-log/context.ts"
+        },
+        {
+          "path": "src/lib/registry/audit-log/format.ts",
+          "type": "registry:component",
+          "target": "audit-log/format.ts"
+        },
+        {
+          "path": "src/lib/registry/audit-log/index.ts",
+          "type": "registry:component",
+          "target": "audit-log/index.ts"
+        },
+        {
+          "path": "src/lib/registry/audit-log/text.ts",
+          "type": "registry:component",
+          "target": "audit-log/text.ts"
+        }
+      ]
+    },
+    {
+      "name": "audit-streams",
+      "title": "Audit log streams",
+      "description": "Lets a customer send their own audit log to a webhook, Datadog, Splunk, S3 or OpenTelemetry: create, pause, test and remove streams, and see which ones fail.",
+      "registryDependencies": ["./audit-shared.json", "badge", "button", "input", "table"],
+      "dependencies": ["@auditeur/svelte", "auditeur"],
+      "type": "registry:block",
+      "files": [
+        {
+          "path": "src/lib/registry/audit-streams/audit-streams-create.svelte",
+          "type": "registry:component",
+          "target": "audit-streams/audit-streams-create.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-streams/audit-streams-destination.svelte",
+          "type": "registry:component",
+          "target": "audit-streams/audit-streams-destination.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-streams/audit-streams-filter.svelte",
+          "type": "registry:component",
+          "target": "audit-streams/audit-streams-filter.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-streams/audit-streams-list.svelte",
+          "type": "registry:component",
+          "target": "audit-streams/audit-streams-list.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-streams/audit-streams-root.svelte",
+          "type": "registry:component",
+          "target": "audit-streams/audit-streams-root.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-streams/audit-streams-status.svelte",
+          "type": "registry:component",
+          "target": "audit-streams/audit-streams-status.svelte"
+        },
+        {
+          "path": "src/lib/registry/audit-streams/context.ts",
+          "type": "registry:component",
+          "target": "audit-streams/context.ts"
+        },
+        {
+          "path": "src/lib/registry/audit-streams/destinations.ts",
+          "type": "registry:component",
+          "target": "audit-streams/destinations.ts"
+        },
+        {
+          "path": "src/lib/registry/audit-streams/index.ts",
+          "type": "registry:component",
+          "target": "audit-streams/index.ts"
+        },
+        {
+          "path": "src/lib/registry/audit-streams/text.ts",
+          "type": "registry:component",
+          "target": "audit-streams/text.ts"
+        }
+      ]
+    }
+  ]
+}

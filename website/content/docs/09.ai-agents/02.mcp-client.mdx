@@ -1,0 +1,170 @@
+---
+title: 'Audit log for an MCP client'
+sidebarTitle: 'MCP client'
+description: 'Log each tool call your app or agent makes to an MCP server with client.callTool(), for the MCP SDK v1 and v2 and the @ai-sdk/mcp client: outcome, timeouts, aborts and protocol errors.'
+icon: ph-plugs-connected
+---
+
+Your app can be the agent: it connects to someone else's MCP server and calls its tools for a user.
+`auditMcpClient(audit, client)` wraps `callTool()` and logs each call as `agent.tool_called`, with the agent from the context.
+It works with the `Client` of the MCP SDK v1 (`@modelcontextprotocol/sdk`) and v2 (`@modelcontextprotocol/client`),
+and with the client of `@ai-sdk/mcp`. The ideas behind it are in [AI agents & MCP](/docs/ai-agents/).
+
+## Setup
+
+Add the agent events to `events`:
+
+```ts twoslash title="audit.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import * as agents from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { ...agents },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+## A worked example
+
+Wrap the client once, when you create it. `keep` names the arguments whose values are safe to store. All others are
+logged by name only:
+
+```ts twoslash title="client.ts"
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
+// @filename: client.ts
+// ---cut---
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { auditMcpClient } from 'auditeur/integrations/mcp';
+import { audit } from './audit';
+
+export const client = auditMcpClient(audit, new Client({ name: 'support-bot', version: '1.0.0' }), {
+  keep: { get_ticket: ['ticketId'] },
+});
+
+await client.connect(new StreamableHTTPClientTransport(new URL('https://tickets.example.com/mcp')));
+```
+
+Then call the tool inside the context that holds the agent. The agent is the bot, acting for Lin:
+
+```ts twoslash title="get-ticket.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import * as agents from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { ...agents },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: client.ts
+import type { Client } from '@modelcontextprotocol/client';
+export declare const client: Client;
+// @filename: get-ticket.ts
+// ---cut---
+import { audit } from './audit';
+import { client } from './client';
+
+const lin = { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' };
+
+export function getTicket(ticketId: string) {
+  return audit.context.run(
+    {
+      tenantId: 'tenant_acme',
+      actor: { type: 'user', user: lin },
+      agent: { id: 'support-bot', name: 'support-bot', verified: true, onBehalfOf: lin },
+    },
+    () => client.callTool({ name: 'get_ticket', arguments: { ticketId } }),
+  );
+}
+```
+
+The entry has the tool, `ticketId` as an argument that was kept, the names of the others, the outcome and the time the
+call took. The content of the result is never copied, only what it says about the call.
+
+## Reads
+
+A tool that only reads is logged as `agent.tool_read`, which coalesces repeats. See [Reads](/docs/ai-agents/#reads).
+The client knows a tool is read-only from its `annotations.readOnlyHint`, as `listTools()` returns it. The adapter
+remembers the hints of every `listTools()` result it sees. If the tool is not known yet when you call it, the adapter
+reads all pages of `listTools()` next to the call. The call never waits for it: the list only decides which event is
+written, after the call. If the list takes more than two seconds or fails, the tool is not read-only, and the adapter
+tries again after 30 seconds. It does not list when there is no agent in the context. A tool the server did not list, or
+that has no hint, is not read-only.
+
+Two options change this. `readOnly` is `true` for all tools, a list of names, or a function of the tool name, and it
+replaces the hint. `reads` is `'coalesce'` (default), `'log'` to write every successful read as `agent.tool_called`, or
+`'skip'` to write none:
+
+```ts twoslash title="reads.ts"
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
+// @filename: reads.ts
+// ---cut---
+import { Client } from '@modelcontextprotocol/client';
+import { auditMcpClient } from 'auditeur/integrations/mcp';
+import { audit } from './audit';
+
+export const client = auditMcpClient(audit, new Client({ name: 'support-bot', version: '1.0.0' }), {
+  readOnly: ['get_ticket', 'search_tickets'],
+  reads: 'log',
+});
+```
+
+## Outcomes
+
+The adapter reads what the SDK gives:
+
+| What the SDK gives                                                      | Outcome                         |
+| ----------------------------------------------------------------------- | ------------------------------- |
+| A result, or the old `{ toolResult }` of servers before 2024-11-05      | `succeeded`                     |
+| A result with `isError: true`                                           | `tool_error`                    |
+| A result with `resultType: 'input_required'`                            | `input_required`                |
+| A JSON-RPC error (`McpError` in v1, `ProtocolError` in v2)              | `protocol_error`, with its code |
+| A timeout (`McpError` -32001 in v1, `SdkError` `REQUEST_TIMEOUT` in v2) | `timeout`                       |
+| An abort of the request                                                 | `cancelled`                     |
+
+Both SDKs give an abort the code of a timeout. The adapter tells them apart by the error's message.
+
+## The `@ai-sdk/mcp` client
+
+`createMCPClient()` of `@ai-sdk/mcp` returns a client with the same `callTool()`. Wrap it the same way. It retries a
+failed call inside `callTool()`: the retries are one entry, not several.
+
+```ts twoslash title="ai-sdk-client.ts"
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
+// @filename: ai-sdk-client.ts
+// ---cut---
+import { createMCPClient } from '@ai-sdk/mcp';
+import { auditMcpClient } from 'auditeur/integrations/mcp';
+import { audit } from './audit';
+
+export const client = auditMcpClient(
+  audit,
+  await createMCPClient({ transport: { type: 'http', url: 'https://tickets.example.com/mcp' } }),
+);
+```
+
+The tools of this client, from `client.tools()`, call `callTool()` too, so they are logged. They carry the server's
+`readOnlyHint`, and `auditTools()` reads it. See [Vercel AI SDK](/docs/ai-agents/vercel-ai-sdk/#mcp-tools). If an AI SDK
+tool calls an audited client with the same tool name, both are your own agent using one tool, so they are one entry
+with one call ID. This also holds for two audited client calls for the same tool, one inside the other. Only a client
+call made inside a tool your app serves with `auditMcpServer()`, such as a proxy, is its own entry.
+
+## Approvals
+
+An MCP server that needs more input answers with `resultType: 'input_required'`. That call is logged as
+`input_required`. The second `tools/call`, with the answer, is its own entry. See [Approvals](/docs/ai-agents/#approvals).

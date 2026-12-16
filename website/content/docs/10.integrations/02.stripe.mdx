@@ -1,0 +1,285 @@
+---
+title: 'Stripe'
+description: 'Turn verified Stripe webhook events into audit entries, written once even when Stripe sends the same event again.'
+---
+
+Stripe tells your app about payments, subscriptions and refunds with webhooks. `fromStripeEvent()`, from
+`auditeur/integrations/stripe`, turns one verified webhook event into the input of `audit.log.Event()`. Use it when a
+change in Stripe should show up in a workspace's audit log, such as "invoice paid" or "subscription canceled".
+
+## Define the event
+
+A Stripe event is something that happened somewhere else, at a time Stripe knows. So you define it with
+`source: 'external'`: the entry then has two times, `occurredAt` (when Stripe says it happened) and `recordedAt`
+(when Auditeur wrote it). An internal event has only `recordedAt`. See [Event](/docs/getting-started/how-it-works/#event)
+for what an event is.
+
+```ts twoslash title="audit.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const InvoicePaid = defineEvent('billing.invoice_paid', {
+  source: 'external',
+  standalone: true,
+  target: 'invoice',
+  metadata: z.object({
+    eventType: z.string(),
+    livemode: z.boolean(),
+    account: z.string().optional(),
+  }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { InvoicePaid },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+- `standalone: true`: a webhook has no transaction of yours to join, so the entry is written on its own. See
+  [Same transaction](/docs/getting-started/how-it-works/#same-transaction).
+- `target: 'invoice'`: the Stripe object the event is about. The helper fills in its ID.
+- `metadata`: the fields the helper returns. Keep this schema, or the entry fails validation.
+
+## The webhook route
+
+Stripe signs each webhook with your endpoint's secret. Check the signature first, with Stripe's own
+`stripe.webhooks.constructEvent()`. It throws when the signature is wrong. `fromStripeEvent()` trusts what you give
+it, so never call it on a body you did not check. This function does the check, and returns `null` when it fails:
+
+```ts twoslash title="stripe-event.ts"
+import Stripe from 'stripe';
+
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
+
+export async function verifiedEvent(request: Request): Promise<Stripe.Event | null> {
+  try {
+    // The raw body, byte for byte: the signature is over it.
+    return stripe.webhooks.constructEvent(
+      await request.text(),
+      request.headers.get('stripe-signature') ?? '',
+      process.env.STRIPE_WEBHOOK_SECRET!,
+    );
+  } catch {
+    return null;
+  }
+}
+```
+
+The route answers 400 when the check fails. Otherwise it writes the entry for the events you care about:
+
+```ts twoslash title="routes/stripe-webhook.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const InvoicePaid = defineEvent('billing.invoice_paid', {
+  source: 'external',
+  standalone: true,
+  target: 'invoice',
+  metadata: z.object({
+    eventType: z.string(),
+    livemode: z.boolean(),
+    account: z.string().optional(),
+  }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { InvoicePaid },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: stripe-event.ts
+import Stripe from 'stripe';
+
+export declare function verifiedEvent(request: Request): Promise<Stripe.Event | null>;
+// @filename: route.ts
+// ---cut---
+import { fromStripeEvent } from 'auditeur/integrations/stripe';
+import Stripe from 'stripe';
+import { audit } from './audit';
+import { verifiedEvent } from './stripe-event';
+
+// Your own lookup: which workspace pays with this Stripe customer.
+declare function tenantOfCustomer(customer: Stripe.Invoice['customer']): Promise<string>;
+
+export async function POST(request: Request): Promise<Response> {
+  const event = await verifiedEvent(request);
+
+  if (!event) {
+    return new Response('Bad signature', { status: 400 });
+  }
+
+  if (event.type === 'invoice.paid') {
+    const tenantId = await tenantOfCustomer(event.data.object.customer);
+
+    await audit.log.InvoicePaid({ tenantId, ...fromStripeEvent(event) });
+  }
+
+  return new Response(null, { status: 200 });
+}
+```
+
+Answer 200 only after `audit.log.InvoicePaid()` returns. If the write fails, the route throws, Stripe sees an error, and it sends the
+event again later. That retry is safe, as the next part shows.
+
+## What it returns
+
+```ts twoslash title="stripe-input.ts"
+import { fromStripeEvent } from 'auditeur/integrations/stripe';
+import Stripe from 'stripe';
+
+declare const event: Stripe.Event; // a verified event, from constructEvent()
+// ---cut---
+const input = fromStripeEvent(event);
+//    ^?
+```
+
+For an `invoice.paid` event, it looks like this:
+
+```json title="input"
+{
+  "actor": { "type": "system", "name": "stripe" },
+  "target": { "id": "in_1QbX4c2eZvKYlo2C" },
+  "occurredAt": "2026-12-09T14:03:21.000Z",
+  "idempotencyKey": "stripe:evt_1QbX4d2eZvKYlo2CmT0kq8sJ",
+  "metadata": { "eventType": "invoice.paid", "livemode": true }
+}
+```
+
+| Field            | Value                                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `actor`          | `{ type: 'system', name: 'stripe' }`. A webhook says what happened, not which person clicked in Stripe's dashboard. |
+| `target`         | `{ id: event.data.object.id }`: the invoice, subscription or other object.                                          |
+| `occurredAt`     | Stripe's `created` (seconds since 1970) as an RFC 3339 UTC time with milliseconds.                                  |
+| `idempotencyKey` | `stripe:` and the event ID.                                                                                         |
+| `metadata`       | `eventType` and `livemode`, plus `account` for an event from a connected account (Stripe Connect).                  |
+
+The helper reads only `id`, `type`, `created`, `livemode`, `account` and `data.object.id`. It does not need the
+`stripe` package at run time: any object with those fields works. It does not return `tenantId` (only your app
+knows which workspace a customer belongs to) or `source` (that is part of the event, not of each entry).
+
+## Retried webhooks are written once
+
+Stripe may send the same event more than once: when your route was slow, when it answered with an error, or
+sometimes for no reason you can see. Each delivery has the same event ID, so each gets the same
+`idempotencyKey`.
+
+An [idempotency key](/docs/postgres/write-path/#idempotency) is a name you give an entry so that writing it twice has no effect. When `audit.log.InvoicePaid()` gets a key that
+is already used in the same [tenant](/docs/getting-started/how-it-works/#tenant), it writes nothing and returns the entry that is already there. It does not
+throw. So the second delivery of `evt_1QbX4d…` returns the first entry, and the log has one "invoice paid", not two.
+
+```ts twoslash title="retry.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const InvoicePaid = defineEvent('billing.invoice_paid', {
+  source: 'external',
+  standalone: true,
+  target: 'invoice',
+  metadata: z.object({
+    eventType: z.string(),
+    livemode: z.boolean(),
+    account: z.string().optional(),
+  }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { InvoicePaid },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: retry.ts
+import { fromStripeEvent } from 'auditeur/integrations/stripe';
+import Stripe from 'stripe';
+import { audit } from './audit';
+
+declare const event: Stripe.Event;
+// ---cut---
+const first = await audit.log.InvoicePaid({ tenantId: 'tenant_acme', ...fromStripeEvent(event) });
+const again = await audit.log.InvoicePaid({ tenantId: 'tenant_acme', ...fromStripeEvent(event) });
+
+first.id === again.id; // true: one entry
+```
+
+The key is unique per tenant, not across tenants. That is fine here: one Stripe event belongs to one workspace.
+
+## Adding fields from the object
+
+The helper copies nothing else from the Stripe object, on purpose. Stripe objects hold names, emails, addresses and
+client secrets, and an audit entry is kept for years. If you need a field, such as the amount, add it to the
+metadata schema and pass it yourself:
+
+```ts twoslash title="routes/stripe-webhook.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const InvoicePaid = defineEvent('billing.invoice_paid', {
+  source: 'external',
+  standalone: true,
+  target: 'invoice',
+  metadata: z.object({
+    eventType: z.string(),
+    livemode: z.boolean(),
+    account: z.string().optional(),
+    amountPaid: z.number(),
+    currency: z.string(),
+  }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { InvoicePaid },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: route.ts
+import { fromStripeEvent } from 'auditeur/integrations/stripe';
+import Stripe from 'stripe';
+import { audit } from './audit';
+
+declare const event: Stripe.InvoicePaidEvent;
+declare const tenantId: string;
+// ---cut---
+// In audit.ts, the schema gains: amountPaid: z.number(), currency: z.string()
+const input = fromStripeEvent(event);
+const invoice = event.data.object;
+
+await audit.log.InvoicePaid({
+  tenantId,
+  ...input,
+  metadata: { ...input.metadata, amountPaid: invoice.amount_paid, currency: invoice.currency },
+});
+```
+
+If a field is personal data, such as the customer's email, mark it in the event's `privacy` with `pii()` or
+`sensitive()`, so it is stored encrypted and can be erased later. See
+[Personal data markers](/docs/getting-started/how-it-works/#personal-data-markers).
+
+## Limits
+
+- **Snapshot events only.** The helper reads `data.object`, which only snapshot events have (`"object": "event"`).
+  Thin events, which carry only a reference to the object, are not covered.
+- **The object needs an ID.** An object without `id` cannot be a target: the helper throws `AuditValidationError`.
+  It also throws for an event with no `id`, or a `created` that is not whole seconds.
+- **No `requestId`.** Stripe's `request.id` names a request to Stripe's API, not one of your requests, so it is not
+  used.
+- **Test mode lands in the same log.** A test-mode event has `livemode: false` in its metadata. Log test events to
+  another tenant, or drop them in the route, if you do not want them next to real payments.

@@ -1,0 +1,457 @@
+---
+title: 'Install and log your first entry'
+description: 'Install Auditeur, make the KEK, create the tables in Postgres, log a first entry in a transaction, seal it, and check that it all works.'
+---
+
+This page takes an app with no audit log to a first sealed entry. It uses Drizzle in the examples. With
+node-postgres, the steps are the same. The two lines that differ are shown in the
+[node-postgres page](/docs/postgres/node-postgres/).
+
+If a word here is new, such as "seal" or "KEK", it is explained in
+[How it works](/docs/getting-started/how-it-works/).
+
+## What you need
+
+- **Postgres 15 to 18.**
+- **One of these drivers:**
+  - Drizzle 1.0 (`drizzle-orm` `1.0.0-rc.6` or later) with its own Postgres driver, `drizzle-orm/postgres`. Drizzle
+    on another driver, such as `drizzle-orm/node-postgres` or `drizzle-orm/postgres-js`, is not supported.
+  - node-postgres (`pg` 8.11 or later), with a `Pool`.
+
+Prisma, Kysely and postgres.js are not supported yet.
+
+## 1. Install
+
+```bash
+npm install auditeur @auditeur/postgres
+```
+
+`auditeur` is the core: events, encryption, hashing and the `auditeur` command. `@auditeur/postgres` stores the log
+in your Postgres database.
+
+## 2. Make the KEK
+
+The [KEK](/docs/getting-started/how-it-works/#kek-and-data-keys) (key-encryption key) protects every piece of
+personal data in the log. It is 32 random bytes, written as base64url text:
+
+```bash
+node -e "import('auditeur').then((m) => console.log(m.generateKek()))"
+```
+
+The command prints the KEK:
+
+```text
+kq3J0rX9cZ4mVb7yH2tLwP8eN5uA1sD6fG0jK4oQx-E
+```
+
+Put it in your secret store, and give it to your app as the `AUDITEUR_KEK` environment variable. Never commit it,
+and never store it in the database it protects.
+
+:::danger[Back up the KEK]
+Every encrypted value in the log needs this key. If you lose it, you lose every name, email and IP address in the
+log, for good. Keep a backup of it apart from your database backups.
+:::
+
+## 3. Create the tables
+
+Auditeur keeps its data in tables whose names all start with `auditeur_`, so they never clash with yours:
+`auditeur_events` for the entries, `auditeur_seals` for the [hash chain](/docs/getting-started/how-it-works/#hash-chain), `auditeur_keys` for the wrapped data keys,
+and a few more.
+
+The tables belong to Auditeur. Do not add columns to them or write to them yourself: a column you add is not covered
+by the hash chain, and an added `NOT NULL` column with no default makes every write fail. Put extra data in an
+event's `metadata` instead.
+
+### With Drizzle
+
+Re-export Auditeur's tables from your schema file, so drizzle-kit creates and upgrades them with yours:
+
+```ts twoslash title="src/server/db/schema.ts"
+import { pgTable, text } from 'drizzle-orm/pg-core';
+
+export * from '@auditeur/postgres/drizzle/schema';
+
+export const members = pgTable('members', {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  email: text().notNull(),
+  role: text().notNull(),
+});
+```
+
+Generate the migration for the tables:
+
+```bash
+npx drizzle-kit generate
+```
+
+drizzle-kit cannot make triggers, and Auditeur uses triggers to [stop anyone from changing or deleting entries](/docs/postgres/write-path/#insert-only). Make an
+empty custom migration for them, then write Auditeur's trigger SQL into the file drizzle-kit made:
+
+```bash
+npx drizzle-kit generate --custom --name=auditeur-triggers
+npx auditeur generate --orm drizzle --out drizzle/<the folder it made>/migration.sql
+```
+
+The second command tells you where it wrote the SQL:
+
+```text
+Wrote drizzle/20261210094107_auditeur-triggers/migration.sql
+```
+
+Then apply both migrations:
+
+```bash
+npx drizzle-kit migrate
+```
+
+When a later version of Auditeur adds to the tables, `drizzle-kit generate` shows the change like any other.
+Auditeur only ever adds tables, columns with defaults and indexes; it never renames or drops anything. To keep the
+tables in a Postgres schema of their own, see the [Drizzle page](/docs/postgres/drizzle/).
+
+### With plain SQL
+
+Write the migration files and apply them with the migrator you already use:
+
+```bash
+npx auditeur generate --out migrations
+```
+
+It names the file it wrote:
+
+```text
+Wrote migrations/auditeur-0001-init.sql
+```
+
+Or let Auditeur apply them itself. It keeps track of what it applied, and a lock stops two deploys from applying the
+same migration at once:
+
+```bash
+npx auditeur migrate --url "$DATABASE_URL"
+```
+
+It reports the schema version it reached:
+
+```text
+Migrated from schema version 0 to 1.
+```
+
+Both commands take `--schema <name>` to put the tables in a Postgres schema of their own, and `--partition monthly`
+to split `auditeur_events` by month, which helps very large logs. See [performance](/docs/postgres/performance/).
+With [split storage](/docs/delivery/split-storage/), run them once per database, with `--storage app` and
+`--storage log`.
+
+## 4. Create the instance
+
+Make one module that the whole server imports. It creates the Auditeur instance, which you call `audit`:
+
+```ts twoslash title="src/server/audit.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+
+// Your app's Drizzle instance. Import it if you already have one.
+export const db = drizzle(process.env.DATABASE_URL!);
+
+const database = drizzleAdapter(db);
+
+export const audit = auditeur({
+  database,
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+- `database` is the adapter: how Auditeur reaches your Postgres. With node-postgres, it is `pgAdapter(pool)` from
+  `@auditeur/postgres/pg`.
+- `events` holds every [event](/docs/getting-started/how-it-works/#event) this app writes, by the name you call it
+  with: `MemberRoleUpdated` gives you `audit.log.MemberRoleUpdated()`. An event that is not in the object has no
+  method, so a typo or a missing event is a compile error. `MemberRoleUpdated` comes from the
+  [catalog](/docs/getting-started/catalog/) of ready-made events.
+- `keys.kek` is the KEK from step 2.
+
+The instance also types the `tx` that `audit.log.Event()` takes: it is your adapter's transaction, so you add no
+setup for it.
+
+Before its first write, Auditeur checks that the tables are as it expects, and refuses to write if they are not. When
+the instance starts, it also warns that you have set no `retention`: until you choose how long to keep entries,
+nothing is ever deleted. That is fine for now. See [retention](/docs/privacy/retention/) when you are ready.
+
+## 5. Set the context for each request
+
+Every entry needs a [tenant](/docs/getting-started/how-it-works/#tenant) and an
+[actor](/docs/getting-started/how-it-works/#actor-target-and-affected-user). You set them once per request with
+`audit.context.run()`, in the place where your app already knows who is signed in: a middleware, a server hook, or a
+wrapper around your routes. Every `audit.log.Event()` inside it uses them.
+
+```ts twoslash title="src/server/handle.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+const audit = auditeur({ database, events: { MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
+// ---cut---
+// Stands for your auth library: who is signed in, and in which workspace.
+declare function getSession(request: Request): Promise<{
+  workspaceId: string;
+  user: { id: string; email: string; name: string };
+}>;
+// Stands for your framework: the client's IP address, and the code that answers the request.
+declare function clientIp(request: Request): string | null;
+declare function route(request: Request): Promise<Response>;
+
+export async function handle(request: Request): Promise<Response> {
+  const session = await getSession(request);
+
+  return audit.context.run(
+    {
+      tenantId: session.workspaceId,
+      actor: { type: 'user', user: session.user },
+      requestId: request.headers.get('x-request-id'),
+      origin: { ip: clientIp(request), userAgent: request.headers.get('user-agent') },
+    },
+    () => route(request),
+  );
+}
+```
+
+- Take `tenantId` from the session, never from the request body or the URL.
+- A single-tenant app uses one fixed ID, such as `'main'`.
+- Background jobs need a [context](/docs/getting-started/how-it-works/#context) too, with a `system` actor: `{ type: 'system', name: 'nightly-cleanup' }`. The
+  other actor types are listed on the [How it works](/docs/getting-started/how-it-works/#actor-target-and-affected-user) page.
+
+The context is carried by Node's `AsyncLocalStorage`. On Cloudflare Workers, turn on the `nodejs_compat` flag, or
+pass the context by hand with `audit.bind(context)`.
+
+## 6. Log your first entry
+
+Call `audit.log.Event()` in the same transaction as the change it records, and pass it the transaction as `tx`. Here, Ada makes
+Lin an admin:
+
+```ts twoslash title="src/server/members.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { pgTable, text } from 'drizzle-orm/pg-core';
+import { drizzle } from 'drizzle-orm/postgres';
+const members = pgTable('members', {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  email: text().notNull(),
+  role: text().notNull(),
+});
+const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+const audit = auditeur({ database, events: { MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
+// ---cut---
+import { eq } from 'drizzle-orm';
+
+export async function changeRole(memberId: string, role: string) {
+  return db.transaction(async (tx) => {
+    // Read `before` inside the transaction, locked, so it is the value this change really replaces.
+    const [member] = await tx.select().from(members).where(eq(members.id, memberId)).for('update');
+
+    if (member === undefined) throw new Error(`No member ${memberId}`);
+
+    await tx.update(members).set({ role }).where(eq(members.id, member.id));
+
+    return audit.log.MemberRoleUpdated({
+      tx,
+      target: { id: member.id, name: member.name },
+      affectedUser: { id: member.id, email: member.email, name: member.name },
+      changes: { before: { role: member.role }, after: { role } },
+    });
+  });
+}
+```
+
+Now call it inside a context, and look at the `seal` of the entry it returns:
+
+```ts twoslash title="src/server/members.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { pgTable, text } from 'drizzle-orm/pg-core';
+import { drizzle } from 'drizzle-orm/postgres';
+import { eq } from 'drizzle-orm';
+const members = pgTable('members', {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  email: text().notNull(),
+  role: text().notNull(),
+});
+const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+const audit = auditeur({ database, events: { MemberRoleUpdated }, keys: { kek: process.env.AUDITEUR_KEK! } });
+async function changeRole(memberId: string, role: string) {
+  return db.transaction(async (tx) => {
+    const [member] = await tx.select().from(members).where(eq(members.id, memberId)).for('update');
+    if (member === undefined) throw new Error(`No member ${memberId}`);
+    await tx.update(members).set({ role }).where(eq(members.id, member.id));
+    return audit.log.MemberRoleUpdated({
+      tx,
+      target: { id: member.id, name: member.name },
+      affectedUser: { id: member.id, email: member.email, name: member.name },
+      changes: { before: { role: member.role }, after: { role } },
+    });
+  });
+}
+// ---cut---
+const entry = await audit.context.run(
+  {
+    tenantId: 'tenant_acme',
+    actor: { type: 'user', user: { id: 'usr_ada', email: 'ada@acme.dev', name: 'Ada Moreau' } },
+  },
+  () => changeRole('usr_lin', 'admin'),
+);
+
+entry.seal;
+//    ^?
+```
+
+If the update fails, the entry rolls back with it. If the entry is not valid, `audit.log.Event()` throws and the update rolls
+back. Either both are saved, or neither is. Pass anything other than the transaction as `tx`, such as `db`, and
+Auditeur [refuses it](/docs/postgres/drizzle/#pass-tx-never-db).
+
+`audit.log.Event()` returns the entry. Its `seal` is `null`: the entry is stored, but not yet in the hash chain. That is the
+next step.
+
+Two more calls you will need soon:
+
+- When someone tries something they may not do, log it with `audit.deny.Event({ …, reason })`. It takes no `tx` and
+  commits on its own, so it is kept even when the request fails.
+- Events with no change of their own, such as a failed sign-in, are `standalone`: their `audit.log.Event()` needs no `tx`.
+
+## 7. Run the sealer
+
+The [sealer](/docs/getting-started/how-it-works/#sealing-and-the-sealer) links committed entries into each tenant's
+hash chain. Until it runs, entries are stored but not tamper-evident. The quickest way to see it work is to run it
+once from the command line:
+
+```bash
+npx auditeur seal --url "$DATABASE_URL"
+```
+
+It says how many entries it sealed:
+
+```text
+Sealed 1 entry.
+```
+
+In production, keep it running. The simplest choice is the same command with `--watch`, as a process of its own next
+to your app (a second service in `compose.yaml`, a line in a `Procfile`, a second container):
+
+```bash
+npx auditeur seal --watch --url "$DATABASE_URL"
+```
+
+The sealer needs no KEK: it reads hashes and never decrypts. It does need the
+[signing key](/docs/getting-started/how-it-works/#signing-key), to sign
+[checkpoints](/docs/getting-started/how-it-works/#checkpoint). Make one:
+
+```bash
+npx auditeur keys generate
+```
+
+It prints the key ID, both keys and the config to use:
+
+```text
+Key id: sig_2026_12
+
+Private key (put it in a secret manager; only the sealer and the purge job need it):
+MC4CAQAwBQYDK2VwBCIEIGx0Rk8bQ3pZ1nVc6yT9wJ2hL5sU8mA4eD7fR0kN3qXo
+
+Public key, as JWK (keep it forever in signing.publicKeys, and publish it):
+{"kty":"OKP","crv":"Ed25519","x":"pL7wq0VZb4nF2eR9tH6yK1cM8sA3dJ5uX0gN4iT7oQE","kid":"sig_2026_12","alg":"EdDSA","use":"sig"}
+
+In your config:
+  signing: {
+    current: { keyId: 'sig_2026_12', privateKey: process.env.AUDITEUR_SIGNING_KEY! },
+    publicKeys: {
+      // The public keys you used before, so their checkpoints still verify.
+    },
+  },
+```
+
+[Give the private key to the sealer only](/docs/integrity/signing/#give-the-private-key-to-the-sealer-only), as `AUDITEUR_SIGNING_KEY`, with the key ID as `AUDITEUR_SIGNING_KEY_ID`:
+
+```bash
+AUDITEUR_SIGNING_KEY=… AUDITEUR_SIGNING_KEY_ID=sig_2026_12 npx auditeur seal --watch --url "$DATABASE_URL"
+```
+
+Give the web app only the public half (the JWK's `x`), so it can check checkpoints but never sign one:
+
+```ts twoslash title="src/server/audit.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/postgres';
+const db = drizzle(process.env.DATABASE_URL!);
+const database = drizzleAdapter(db);
+// ---cut---
+export const audit = auditeur({
+  database,
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  signing: {
+    publicKeys: { sig_2026_12: process.env.AUDITEUR_SIGNING_PUBLIC_KEY! },
+  },
+});
+```
+
+The sealer signs a tenant's first checkpoint once 1000 entries are past the last one, or once the oldest of them has
+waited 5 minutes. So with one test entry, the "Signed 1 checkpoint." line shows about 5 minutes later.
+
+Other ways to run the sealer:
+
+- **A serverless app** (Vercel, Cloudflare Workers): a cron job that calls `audit.seal()` on an instance that has
+  the signing key, apart from the web app.
+- **A loop inside a long-running server**: `audit.startSealer()`. To sign checkpoints, that server then needs the
+  private signing key, and a break-in on it could use the key. Prefer a process of its own.
+- **An app that can run nothing outside requests**: `sealing: 'inline'`. Each write seals its own entries, and writes
+  for one tenant then run one at a time. Checkpoints still need a process with the signing key.
+
+Each one is covered in [Running the sealer](/docs/postgres/sealer/). One thing the command cannot do is send checkpoints to
+[anchors](/docs/getting-started/how-it-works/#anchor). When you add anchors, run the sealer from your own script
+with `audit.startSealer()` and the `anchors` option.
+
+## 8. Check it
+
+```bash
+npx auditeur health --url "$DATABASE_URL"
+```
+
+When all is well, it prints this:
+
+```text
+Unsealed entries: 0
+Oldest unsealed: none
+Tables: ok
+```
+
+It exits with 0 when the tables are right. When they are not, it names each problem and exits with 1. This is what
+you see if the Drizzle trigger migration from step 3 was never applied:
+
+```text
+Unsealed entries: 0
+Oldest unsealed: none
+Problem: auditeur_events has no auditeur_insert_only trigger: apply Auditeur's triggers (auditeur generate)
+Problem: auditeur_events has no auditeur_no_truncate trigger: apply Auditeur's triggers (auditeur generate)
+Problem: auditeur_seals has no auditeur_insert_only trigger: apply Auditeur's triggers (auditeur generate)
+…
+Problem: auditeur_meta has no schema_version: apply Auditeur's triggers
+```
+
+The command does not fail when the sealer is behind. [Watch "Oldest unsealed"](/docs/postgres/sealer/#watch-the-backlog) yourself, and alert when it passes about
+a minute: the sealer is not running, or cannot keep up. In code, `audit.health()` gives the same numbers and more,
+such as anchors and warnings.
+
+## Next
+
+- [The event catalog](/docs/getting-started/catalog/): the ready-made events, and how to define your own.
+- [What to log](/docs/getting-started/what-to-log/): how to decide what belongs in the log.
+- [Anchors](/docs/integrity/anchors/): copy each checkpoint where nobody can change it.
+- [Reading the log](/docs/reading/): show it to your users and your auditors.

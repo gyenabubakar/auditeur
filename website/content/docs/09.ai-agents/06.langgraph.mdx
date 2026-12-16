@@ -1,0 +1,245 @@
+---
+title: 'Audit log for LangChain.js and LangGraph agents'
+sidebarTitle: 'LangChain.js and LangGraph'
+description: 'Log every tool call of a LangGraph ToolNode or LangChain.js tool with auditToolCall(), including interrupt() approvals and Command resume: the agent, the person it acts for and what the tool changed.'
+icon: ph-graph
+---
+
+LangChain.js and LangGraph have no adapter of their own. You wrap the function of each tool with `auditToolCall()`, the
+function every adapter of Auditeur uses. It runs your function, logs the call with the agent from the context, and
+throws again what your function threw. The entries your function writes carry the call's ID. The ideas behind it are in
+[AI agents & MCP](/docs/ai-agents/).
+
+## Setup
+
+Add the agent events and your own event to `events`. `document.updated` is the event the tool writes:
+
+```ts twoslash title="audit.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import * as agents from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const DocumentUpdated = defineEvent('document.updated', {
+  standalone: true,
+  target: 'document',
+  changes: z.object({ title: z.string() }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { ...agents, DocumentUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+## A worked example
+
+First, write the work of the tool as a function. It logs `document.updated` where the change happens:
+
+```ts twoslash title="rename.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import * as agents from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const DocumentUpdated = defineEvent('document.updated', {
+  standalone: true,
+  target: 'document',
+  changes: z.object({ title: z.string() }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { ...agents, DocumentUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: rename.ts
+// ---cut---
+import { audit } from './audit';
+
+export async function rename(id: string, title: string) {
+  await audit.log.DocumentUpdated({
+    target: { id },
+    changes: { before: null, after: { title } },
+  });
+
+  return 'Renamed';
+}
+```
+
+Create the tool with `tool()` of `@langchain/core` and wrap that work. A tool's function gets the call's ID in
+`config.toolCall.id`: pass it as `toolCallId`. `keep` names the arguments whose values are stored:
+
+```ts twoslash title="rename-tool.ts"
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
+// @filename: rename.ts
+export declare function rename(id: string, title: string): Promise<string>;
+// @filename: rename-tool.ts
+// ---cut---
+import { tool } from '@langchain/core/tools';
+import { auditToolCall } from 'auditeur/integrations/agents';
+import * as z from 'zod';
+import { audit } from './audit';
+import { rename } from './rename';
+
+export const renameDocument = tool(
+  (input: { id: string; title: string }, config) =>
+    auditToolCall(
+      audit,
+      {
+        tool: 'rename_document',
+        toolCallId: config?.toolCall?.id,
+        arguments: input,
+        keep: ['id'],
+      },
+      () => rename(input.id, input.title),
+    ),
+  {
+    name: 'rename_document',
+    description: 'Rename a document',
+    schema: z.object({ id: z.string(), title: z.string() }),
+  },
+);
+```
+
+Put the tool in a graph. Here the graph is only a `ToolNode`:
+
+```ts twoslash title="graph.ts"
+// @filename: rename-tool.ts
+import { tool } from '@langchain/core/tools';
+import * as z from 'zod';
+
+export const renameDocument = tool((input: { id: string; title: string }) => input.title, {
+  name: 'rename_document',
+  description: 'Rename a document',
+  schema: z.object({ id: z.string(), title: z.string() }),
+});
+// @filename: graph.ts
+// ---cut---
+import { END, MessagesAnnotation, START, StateGraph } from '@langchain/langgraph';
+import { ToolNode } from '@langchain/langgraph/prebuilt';
+import { renameDocument } from './rename-tool';
+
+export const graph = new StateGraph(MessagesAnnotation)
+  .addNode('tools', new ToolNode([renameDocument]))
+  .addEdge(START, 'tools')
+  .addEdge('tools', END)
+  .compile();
+```
+
+Run the graph inside the context that holds the agent. The context follows the call into the `ToolNode`:
+
+```ts twoslash title="ask.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import * as agents from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const DocumentUpdated = defineEvent('document.updated', {
+  standalone: true,
+  target: 'document',
+  changes: z.object({ title: z.string() }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { ...agents, DocumentUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: rename-tool.ts
+import { tool } from '@langchain/core/tools';
+import * as z from 'zod';
+
+export const renameDocument = tool((input: { id: string; title: string }) => input.title, {
+  name: 'rename_document',
+  description: 'Rename a document',
+  schema: z.object({ id: z.string(), title: z.string() }),
+});
+// @filename: graph.ts
+import { END, MessagesAnnotation, START, StateGraph } from '@langchain/langgraph';
+import { ToolNode } from '@langchain/langgraph/prebuilt';
+import { renameDocument } from './rename-tool';
+
+export const graph = new StateGraph(MessagesAnnotation)
+  .addNode('tools', new ToolNode([renameDocument]))
+  .addEdge(START, 'tools')
+  .addEdge('tools', END)
+  .compile();
+// @filename: ask.ts
+// ---cut---
+import { AIMessage, HumanMessage } from '@langchain/core/messages';
+import { audit } from './audit';
+import { graph } from './graph';
+
+const lin = { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' };
+
+export function run(toolCall: { id: string; name: string; args: Record<string, unknown> }) {
+  return audit.context.run(
+    {
+      tenantId: 'tenant_acme',
+      actor: { type: 'user', user: lin },
+      agent: { id: 'assistant', name: 'Assistant', verified: true, onBehalfOf: lin },
+    },
+    () =>
+      graph.invoke({
+        messages: [new HumanMessage('Rename it'), new AIMessage({ content: '', tool_calls: [toolCall] })],
+      }),
+  );
+}
+```
+
+In a real app the model produces the `AIMessage` with the tool call. The log has one `agent.tool_called` entry per call,
+and the `document.updated` entry with the agent as its actor and the same `callId`. A tool that throws is `tool_error`.
+Pass `readOnly: true` to `auditToolCall()` for a tool that only reads. See [Reads](/docs/ai-agents/#reads).
+
+## Approvals
+
+A tool can stop for a person with `interrupt()`. It throws a `GraphInterrupt`, which is a stop and not a failure.
+`auditToolCall()` logs it as `awaiting_approval` and throws it again, so the graph still stops. When your app resumes
+with `Command({ resume })`, LangGraph runs the whole tool again. That second run is its own entry, with its own call ID,
+and it runs in the request that resumes, so that request must set the agent in the context again:
+
+```ts twoslash title="delete-tool.ts"
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
+// @filename: delete-tool.ts
+// ---cut---
+import { tool } from '@langchain/core/tools';
+import { interrupt } from '@langchain/langgraph';
+import { auditToolCall } from 'auditeur/integrations/agents';
+import * as z from 'zod';
+import { audit } from './audit';
+
+export const deleteFile = tool(
+  (input: { path: string }) =>
+    auditToolCall(audit, { tool: 'delete_file', arguments: input }, async () => {
+      const answer = interrupt({ question: `Delete ${input.path}?` });
+
+      return answer === 'yes' ? `Deleted ${input.path}` : 'Not deleted';
+    }),
+  {
+    name: 'delete_file',
+    description: 'Delete a file',
+    schema: z.object({ path: z.string() }),
+  },
+);
+```
+
+LangGraph does not record who answered. To store it, add `approval: { decision: 'approved', by, at, via: 'app' }` to
+the call argument of `auditToolCall()`, from where your app stored the answer. See
+[Approvals](/docs/ai-agents/#approvals) for the fields.

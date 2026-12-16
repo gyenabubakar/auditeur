@@ -1,0 +1,188 @@
+---
+import type { Chapter } from '$lib/course';
+import Icon from './icon.astro';
+
+interface Props {
+  chapters: Chapter[];
+  currentId: string;
+}
+
+const { chapters, currentId } = Astro.props;
+const currentFolder = currentId.split('/')[0];
+---
+
+<nav aria-label="Docs" class="sidebar text-sm text-foreground">
+  <ol class="space-y-0.5">
+    {chapters.map((chapter) => {
+      const current = chapter.id.split('/')[0] === currentFolder;
+      const { icon, iconify } = chapter.entry.data;
+      return (
+        <li>
+          <details open={current} class="group">
+            <summary
+              class:list={[
+                'flex cursor-pointer list-none items-center gap-2 px-2 py-1.5 select-none hover:bg-muted [&::-webkit-details-marker]:hidden',
+                current ? 'text-ch-e' : 'text-muted-foreground',
+              ]}
+            >
+              <span class="w-3 shrink-0 font-mono text-[10px] uppercase tabular-nums">
+                {chapter.label}
+              </span>
+              <span class="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
+              {icon && <Icon name={icon} iconify={iconify} class="size-4 shrink-0" />}
+              <span
+                class:list={[
+                  'min-w-0 flex-1 truncate leading-snug',
+                  current ? 'font-medium' : 'text-foreground/80',
+                ]}
+                title={chapter.title}
+              >
+                {chapter.title}
+              </span>
+              <span class="toggle grid size-3 shrink-0 text-muted-foreground" aria-hidden="true">
+                <Icon name="ph-plus" iconify={{ weight: 'bold' }} class="toggle-plus size-3" />
+                <Icon name="ph-minus" iconify={{ weight: 'bold' }} class="toggle-minus size-3" />
+              </span>
+            </summary>
+            <ol class="relative mt-0.5 mb-2 ml-7 border-l pl-3">
+              {[chapter, ...chapter.pages].map((lesson, index) => {
+                const active = lesson.id === currentId;
+                return (
+                  <li>
+                    <a
+                      href={lesson.href}
+                      data-lesson={lesson.id}
+                      data-overview={index === 0 ? '' : undefined}
+                      aria-current={active ? 'page' : undefined}
+                      class:list={[
+                        'lesson relative flex items-center gap-2 px-2 py-1 leading-snug transition-colors',
+                        active
+                          ? 'bg-muted font-medium text-ch-e'
+                          : 'text-muted-foreground hover:text-foreground',
+                      ]}
+                    >
+                      {active && <span class="marker" aria-hidden="true" />}
+                      <span
+                        class:list={[
+                          'w-4 shrink-0 font-mono text-[10px] tabular-nums',
+                          !active && 'text-muted-foreground',
+                        ]}
+                      >
+                        {index === 0 ? '·' : index}
+                      </span>
+                      <span
+                        class="min-w-0 flex-1 truncate"
+                        title={index === 0 ? undefined : lesson.sidebarTitle}
+                      >
+                        {index === 0 ? 'Overview' : lesson.sidebarTitle}
+                      </span>
+                    </a>
+                  </li>
+                );
+              })}
+            </ol>
+          </details>
+        </li>
+      );
+    })}
+  </ol>
+</nav>
+
+<style>
+  .sidebar {
+    interpolate-size: allow-keywords;
+  }
+  /* Animate open/close where ::details-content is supported; other browsers just toggle. */
+  .sidebar details::details-content {
+    block-size: 0;
+    overflow: clip;
+    transition:
+      block-size 0.25s cubic-bezier(0.2, 0.8, 0.2, 1),
+      content-visibility 0.25s allow-discrete;
+  }
+  .sidebar details[open]::details-content {
+    block-size: auto;
+  }
+  /* + when closed, − when open: the + turns a quarter and fades into the −. */
+  .toggle > :global(svg) {
+    grid-area: 1 / 1;
+    transition:
+      opacity 0.2s,
+      rotate 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  /* The icons are injected HTML (icon.astro), so they carry no scoped-style attribute: target them with :global. */
+  .toggle :global(.toggle-minus) {
+    opacity: 0;
+    rotate: -90deg;
+  }
+  details[open] .toggle :global(.toggle-plus) {
+    opacity: 0;
+    rotate: 90deg;
+  }
+  details[open] .toggle :global(.toggle-minus) {
+    opacity: 1;
+    rotate: 0deg;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .toggle > :global(svg) {
+      transition: none;
+    }
+  }
+  .marker {
+    position: absolute;
+    top: 0.3rem;
+    bottom: 0.3rem;
+    left: -13px;
+    width: 2px;
+    background: var(--ch-e);
+    view-transition-name: lesson-marker;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .sidebar details::details-content {
+      transition: none;
+    }
+  }
+</style>
+
+<script>
+  // Module scripts run once; the client router swaps the sidebar's HTML on every navigation.
+  let carriedScrollTop: number | null = null;
+
+  function setup() {
+    const scroller = document.querySelector<HTMLElement>('[data-sidebar-scroll]');
+    if (!scroller) return;
+
+    if (carriedScrollTop !== null) {
+      scroller.scrollTop = carriedScrollTop;
+      carriedScrollTop = null;
+      return;
+    }
+
+    const current = scroller.querySelector<HTMLElement>('[aria-current="page"]');
+
+    if (current) {
+      scroller.scrollTop =
+        current.getBoundingClientRect().top -
+        scroller.getBoundingClientRect().top -
+        scroller.clientHeight / 2;
+    }
+  }
+
+  document.addEventListener('astro:before-swap', (event) => {
+    const scroller = document.querySelector<HTMLElement>('[data-sidebar-scroll]');
+    const incoming = event.newDocument.querySelector<HTMLElement>('[data-sidebar-scroll]');
+    carriedScrollTop = null;
+    if (!scroller || !incoming) return;
+
+    // Keep the chapters the reader had open (the new page also opens its own). This has to happen on the
+    // incoming page *before* it is inserted: opening them afterwards plays the expand animation, which pushes
+    // the list down after the scroll position has been restored, so the sidebar visibly jumps.
+    const wasOpen = [...scroller.querySelectorAll('details')].map((details) => details.open);
+    incoming.querySelectorAll('details').forEach((details, index) => {
+      if (wasOpen[index]) details.open = true;
+    });
+    carriedScrollTop = scroller.scrollTop;
+  });
+  document.addEventListener('astro:after-swap', setup);
+  setup();
+</script>

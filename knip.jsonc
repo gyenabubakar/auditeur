@@ -11,7 +11,61 @@
       "project": ["scripts/**", "lint-rules/**", "*.{js,ts}"],
     },
     "packages/core": {
-      "project": ["src/**/*.ts"],
+      // Only tsc checks the type tests: `src/**/*.test-d.ts`, and `type-tests/`, its own project.
+      // The CLI entry is built under another name, so list it.
+      "entry": ["src/**/*.test-d.ts", "type-tests/*.ts", "src/cli/main.ts"],
+      // `cloudflare:workers` is a workerd built-in, which only the Workers specs import.
+      "ignoreDependencies": ["cloudflare"],
+      "project": ["src/**/*.ts", "type-tests/*.ts"],
+    },
+    "examples/sveltekit": {
+      // SvelteKit reads src/env.ts itself.
+      "entry": ["src/env.ts", "scripts/*.ts"],
+      // shadcn-svelte writes these: the ui components, and the blocks from this repo's registry.
+      "ignore": ["src/lib/components/**", "src/lib/utils.ts"],
+    },
+    "shadcn-registries/svelte": {
+      // shadcn-svelte writes src/lib/utils.ts and the ui components, so their exports are its
+      // own. Each block's index.ts is what an app imports once the block is installed.
+      "entry": ["src/lib/utils.ts", "src/lib/registry/*/index.ts"],
+      "ignore": ["src/lib/components/ui/**"],
+    },
+    "website": {
+      // shadcn-svelte writes the ui components, so their exports are its own.
+      "ignore": ["src/lib/components/ui/**"],
+      // The Cloudflare deploy configs are read by the cf and wrangler CLIs; the content collection loads the
+      // docs pages by glob; src/lib/og.ts reads the static @fontsource files from node_modules by path.
+      "entry": ["cloudflare.config.ts", "wrangler.config.ts", "content/**/*.mdx"],
+      // @lucide/svelte is imported by the shadcn-svelte blocks the docs render through the $registry alias. The
+      // rest are imported only by the docs' twoslash code blocks, which the build type-checks.
+      "ignoreDependencies": [
+        "@fontsource/geist",
+        "@fontsource/merriweather",
+        "@langchain/core",
+        "@langchain/langgraph",
+        "@lucide/svelte",
+        "@mastra/core",
+        "agents",
+        "@auditeur/postgres",
+        "@auditeur/svelte",
+        "@polar-sh/sdk",
+        "@valibot/to-json-schema",
+        "stripe",
+      ],
+      "ignoreExportsUsedInFile": true,
+    },
+    "packages/postgres": {
+      // The build names its entries itself (dist/pg.js is src/pg/index.ts), so list them.
+      "entry": [
+        "src/index.ts",
+        "src/pg/index.ts",
+        "src/drizzle/index.ts",
+        "src/drizzle/schema.ts",
+        "src/cli/index.ts",
+        "bench/*.ts",
+        "chaos/*.ts",
+      ],
+      "project": ["src/**/*.ts", "test/**/*.ts", "bench/**/*.ts", "chaos/**/*.ts"],
     },
   },
 }

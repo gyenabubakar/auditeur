@@ -1,2 +1,14 @@
 packages:
   - packages/*
+  - examples/*
+  - shadcn-registries/*
+  - website
+
+allowBuilds:
+  core-js-pure: false
+  esbuild: true
+  workerd: true
+
+minimumReleaseAgeExclude:
+  - '@tanstack/svelte-virtual@3.13.59'
+  - '@tanstack/virtual-core@3.19.18'

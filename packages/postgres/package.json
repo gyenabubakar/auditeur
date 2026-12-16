@@ -1,0 +1,84 @@
+{
+  "name": "@auditeur/postgres",
+  "version": "0.0.0",
+  "description": "Postgres storage for auditeur: tables, the write path, the sealer, the key store and the CLI.",
+  "license": "MIT",
+  "homepage": "https://auditeur.gyen.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gyenabubakar/auditeur.git",
+    "directory": "packages/postgres"
+  },
+  "keywords": [
+    "audit",
+    "audit-log",
+    "postgres",
+    "drizzle",
+    "tamper-evident"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./pg": {
+      "types": "./dist/pg/index.d.ts",
+      "import": "./dist/pg.js"
+    },
+    "./drizzle": {
+      "types": "./dist/drizzle/index.d.ts",
+      "import": "./dist/drizzle.js"
+    },
+    "./drizzle/schema": {
+      "types": "./dist/drizzle/schema.d.ts",
+      "import": "./dist/drizzle-schema.js"
+    },
+    "./cli": {
+      "types": "./dist/cli/index.d.ts",
+      "import": "./dist/cli.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "vite build",
+    "prepack": "pnpm run build",
+    "test": "vitest run",
+    "test:pg": "AUDITEUR_PG_URLS=pg15=postgres://auditeur:auditeur@localhost:54315/auditeur,pg16=postgres://auditeur:auditeur@localhost:54316/auditeur,pg17=postgres://auditeur:auditeur@localhost:54317/auditeur,pg18=postgres://auditeur:auditeur@localhost:54318/auditeur vitest run",
+    "test:watch": "vitest",
+    "bench": "node bench/run.ts",
+    "chaos": "node chaos/run.ts",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist node_modules"
+  },
+  "peerDependencies": {
+    "auditeur": "workspace:^",
+    "drizzle-orm": ">=1.0.0-rc.6",
+    "pg": "^8.11.0"
+  },
+  "peerDependenciesMeta": {
+    "drizzle-orm": {
+      "optional": true
+    },
+    "pg": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1",
+    "auditeur": "workspace:*",
+    "better-auth": "^1.7.30",
+    "drizzle-kit": "1.0.0-rc.6",
+    "drizzle-orm": "1.0.0-rc.6",
+    "pg": "^8.23.1",
+    "vite": "^8.0.8",
+    "vite-plugin-dts": "^4.5.4",
+    "vitest": "^4.1.12",
+    "zod": "^4.6.7"
+  }
+}

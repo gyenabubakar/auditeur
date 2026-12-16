@@ -1,0 +1,199 @@
+---
+title: 'Audit log for the OpenAI Agents SDK'
+sidebarTitle: 'OpenAI Agents SDK'
+description: 'Log every tool call of the OpenAI Agents SDK (@openai/agents) with auditToolOptions(): the agent, the person it acts for, errors, needsApproval decisions and what the tool changed.'
+icon: ph-brain
+---
+
+`auditToolOptions(audit, options)` wraps the `execute` of the options you pass to `tool()` in the OpenAI Agents SDK
+(`@openai/agents`). Each call of `run()` is then logged with the agent from the context, and the entries the tool
+writes carry the call's ID. The ideas behind it are in [AI agents & MCP](/docs/ai-agents/).
+
+## Setup
+
+Add the agent events and your own event to `events`. `document.updated` is the event the tool writes:
+
+```ts twoslash title="audit.ts"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import * as agents from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const DocumentUpdated = defineEvent('document.updated', {
+  standalone: true,
+  target: 'document',
+  changes: z.object({ title: z.string() }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { ...agents, DocumentUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+## A worked example
+
+Wrap the options, not the tool the SDK returns: the SDK's `invoke` turns an error into text for the model, so the error
+would never reach a wrapper around the tool.
+
+```ts twoslash title="rename.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur, defineEvent } from 'auditeur';
+import * as agents from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+import * as z from 'zod';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const DocumentUpdated = defineEvent('document.updated', {
+  standalone: true,
+  target: 'document',
+  changes: z.object({ title: z.string() }),
+});
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { ...agents, DocumentUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: rename.ts
+// ---cut---
+import { tool } from '@openai/agents';
+import { auditToolOptions } from 'auditeur/integrations/openai-agents';
+import * as z from 'zod';
+import { audit } from './audit';
+
+export const rename = tool(
+  auditToolOptions(
+    audit,
+    {
+      name: 'rename_document',
+      description: 'Rename a document',
+      parameters: z.object({ id: z.string(), title: z.string() }),
+      execute: async ({ id, title }: { id: string; title: string }) => {
+        await audit.log.DocumentUpdated({
+          target: { id },
+          changes: { before: null, after: { title } },
+        });
+
+        return 'Renamed';
+      },
+    },
+    { keep: ['id'] },
+  ),
+);
+```
+
+Then build the agent and run it in the context that holds the agent of the audit log:
+
+```ts twoslash title="run-agent.ts"
+// @filename: audit.ts
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import * as agents from 'auditeur/events/agents';
+import { drizzle } from 'drizzle-orm/postgres';
+
+const db = drizzle(process.env.DATABASE_URL!);
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { ...agents },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// @filename: rename.ts
+export declare const rename: import('@openai/agents').FunctionTool;
+// @filename: run-agent.ts
+// ---cut---
+import { Agent, run } from '@openai/agents';
+import { audit } from './audit';
+import { rename } from './rename';
+
+const agent = new Agent({ name: 'Assistant', instructions: 'Help with documents.', tools: [rename] });
+
+const lin = { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' };
+
+export function ask(input: string) {
+  return audit.context.run(
+    {
+      tenantId: 'tenant_acme',
+      actor: { type: 'user', user: lin },
+      agent: { id: 'assistant', name: 'Assistant', verified: true, onBehalfOf: lin },
+    },
+    () => run(agent, input),
+  );
+}
+```
+
+An error the tool throws is logged as `tool_error`, with the message, and thrown again, so the SDK still handles it.
+When the model calls several tools at once, each call gets its own call ID. Options have `keep` for the argument
+values to keep, `readOnly: true` for a tool that only reads (the SDK has no such flag), and `reads` to choose how reads
+are logged. See [Reads](/docs/ai-agents/#reads).
+
+## Approvals
+
+A tool with `needsApproval` does not run at once. `run()` returns `result.interruptions`, the app asks a person, then
+calls `state.approve()` and runs again with the state. The tool runs in that second request, so that request must set
+the agent in the context again. The SDK does not record who approved. The `approval` option is a function that gets
+the SDK's ID of the call and returns the approval your app stored for it:
+
+```ts twoslash title="approval.ts"
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
+// @filename: approval.ts
+// ---cut---
+import { tool } from '@openai/agents';
+import { auditToolOptions } from 'auditeur/integrations/openai-agents';
+import type { Approval } from 'auditeur/integrations/agents';
+import * as z from 'zod';
+import { audit } from './audit';
+
+// Filled in by your app when a person approves: the SDK's call ID, and who and when.
+export const approvals = new Map<string, Approval>();
+
+export const deleteFile = tool(
+  auditToolOptions(
+    audit,
+    {
+      name: 'delete_file',
+      description: 'Delete a file',
+      parameters: z.object({ path: z.string() }),
+      needsApproval: true,
+      execute: async ({ path }: { path: string }) => `Deleted ${path}`,
+    },
+    { approval: ({ toolCallId }) => approvals.get(toolCallId ?? '') },
+  ),
+);
+```
+
+The entry of the approved call has `approval: { decision, by, at, via }` with the approver's ID. See
+[Approvals](/docs/ai-agents/#approvals) for the fields.
+
+A call that a person denies never reaches `execute`, so the `approval` option logs nothing for it. Log the denial
+yourself, in the request that rejects it, with `agentDenied()`. It needs the agent in the context:
+
+```ts twoslash title="reject.ts"
+// @filename: audit.ts
+import type { Auditeur } from 'auditeur';
+export declare const audit: Auditeur<unknown>;
+// @filename: reject.ts
+// ---cut---
+import type { RunToolApprovalItem } from '@openai/agents';
+import { agentDenied } from 'auditeur/integrations/agents';
+import { audit } from './audit';
+
+const lin = { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' };
+
+export async function logDenial(interruption: RunToolApprovalItem) {
+  await agentDenied(audit, {
+    reason: 'approval_denied',
+    tool: interruption.name ?? 'unknown',
+    approval: { decision: 'denied', by: lin, at: new Date().toISOString(), via: 'app' },
+  });
+}
+```

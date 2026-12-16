@@ -1,0 +1,140 @@
+---
+title: 'Unaudited changes (dev only)'
+description: 'Catch new code that changes audited tables without logging an event, while you develop and in tests. How it works and what it misses.'
+---
+
+The easiest way to lose audit coverage is new code: a cron job or an endpoint that changes data and never logs an
+event. Nobody notices, because nothing fails. Auditeur can watch your queries while you develop and test, and tell you
+when a transaction changes an audited table and commits with no entry.
+
+It is a development tool. Never turn it on in production: it parses every statement your app runs.
+
+## Turn it on
+
+Pass `dev` with the tables whose changes must always come with an entry:
+
+```ts twoslash title="src/audit.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+
+export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+
+export const database = pgAdapter(pool);
+
+export const audit = auditeur({
+  database,
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  dev:
+    process.env.APP_ENV === 'production'
+      ? false
+      : { auditedTables: ['members', 'api_keys'], onMissing: 'throw' },
+});
+```
+
+It is off unless you pass `dev`. Auditeur never reads `NODE_ENV` for this, so the choice above is yours to make.
+
+From then on, a transaction that inserts, updates, deletes, merges or truncates one of `auditedTables`, and commits
+with no audit entry written in it, is reported with the table and a stack:
+
+```text
+auditeur: a transaction changed members and reached its commit with no audit entry. Log an event with the transaction's tx before it commits.
+    at downgradeInactiveMembers (src/jobs/cleanup.ts:14:9)
+    at runNightly (src/jobs/index.ts:8:3)
+```
+
+`onMissing` chooses what happens then:
+
+| `onMissing`        | The transaction | You see                                                               |
+| ------------------ | --------------- | --------------------------------------------------------------------- |
+| `'warn'` (default) | commits         | `console.warn` with the table and the stack, once per table and stack |
+| `'throw'`          | does not commit | an `AuditError` where your code commits                               |
+
+### What counts as an entry
+
+An entry counts when it is written in the same transaction: `audit.log.Event({ tx, ... })`, the outbox write with
+[split storage](/docs/delivery/split-storage/), or a coalesced entry that was held back. Savepoints are followed:
+
+- A transaction that rolls back is not reported. Neither is a savepoint that rolls back.
+- An entry written inside a savepoint that then rolls back does not count.
+
+A change made outside any transaction, such as `pool.query('update members …')` on its own, can never have an entry
+in its transaction. It is always reported. In `throw` mode it is refused before it runs.
+
+## How it sees your queries
+
+Your queries do not go through Auditeur, so `auditeur()` wraps the adapter's pool once, at startup:
+
+- **node-postgres**: it wraps `query` on each client the pool hands out, so `pool.query()` and `pool.connect()` are
+  both seen. It follows `begin`, `commit`, `rollback` and savepoints from the SQL text. In `throw` mode, a `commit`
+  with no entry is sent to Postgres as `rollback` instead, and the `query('commit')` call rejects.
+- **Drizzle**: it wraps `query` and `transaction` on `db.$client`. Each `db.transaction()` callback gets a connection
+  that records its statements, nested transactions included. In `throw` mode the error is thrown at the end of the
+  callback, so Drizzle rolls back. Stacks point to the code that opened the transaction, because the app's frames are
+  lost once a Drizzle query is awaited.
+
+Only the pool given to the adapter is watched. A second pool, or a client made with `new pg.Client()`, is not.
+
+## In tests
+
+`expectEveryMutationAudited()` on the adapter throws, listing each change with no entry since the last call, in
+either mode. Call it after the code under test:
+
+```ts twoslash title="src/jobs/cleanup.test.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+export const database = pgAdapter(pool);
+export const audit = auditeur({
+  database,
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  dev: { auditedTables: ['members', 'api_keys'] },
+});
+// ---cut---
+import { test } from 'node:test';
+
+// The job under test: it changes members and forgets to log.
+async function downgradeInactiveMembers() {
+  await pool.query("update members set role = 'viewer' where last_seen_at < now() - interval '1 year'");
+}
+
+test('the nightly cleanup is audited', async () => {
+  await downgradeInactiveMembers();
+
+  database.expectEveryMutationAudited(); // throws: members was changed outside a transaction
+});
+```
+
+The test fails with this error:
+
+```text
+AuditError: Changes with no audit entry:
+
+auditeur: members was changed outside a transaction, so no audit entry can commit with it. Run the change in a transaction and log an event with its tx.
+    at downgradeInactiveMembers (src/jobs/cleanup.test.ts:8:14)
+```
+
+The fix is to run the change in a transaction and log an event with its `tx`, as on the
+[node-postgres page](/docs/postgres/node-postgres/#a-complete-transaction).
+
+## What it misses
+
+It is a heuristic. It reads the statement verbs and the table names after them, not the full SQL:
+
+- **Table names only.** `auditedTables` are matched without the schema, so `members` matches `members`,
+  `app.members` and `"app"."members"`. Unquoted names are matched in lowercase. If you quote a name in your SQL, such
+  as `"ApiKeys"`, list it as written: `ApiKeys`.
+- **Changes it cannot see**: changes made by triggers, by functions (`select archive_member($1)`), by rules, by views
+  that write to an audited table, by `copy`, and, with Drizzle, by `bulkUpdate()`.
+- **Drizzle's `db.batch()`** runs outside a transaction the check can see, so its changes to an audited table are
+  always reported, even when the batch also writes an entry. In `throw` mode they are refused. Use `db.transaction()`
+  for audited changes.
+- **Any entry counts.** It checks that the transaction wrote an entry, not that the entry is about the change.
+- **Statements that fail still count** as changes, since they are recorded before they run. With node-postgres, a
+  transaction whose change failed, and that the app still ends with `commit` (which Postgres turns into a rollback),
+  is reported.

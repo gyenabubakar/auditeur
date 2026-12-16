@@ -1,0 +1,204 @@
+---
+title: 'Hardening with roles'
+description: 'Create least-privilege Postgres roles for the app, the sealer, privacy requests and the purge job, so no single login can rewrite the log.'
+---
+
+Many apps connect to Postgres as one user that owns every table. Supabase, Neon and PlanetScale set it up this way by
+default. The triggers that make entries [insert-only](/docs/postgres/write-path/#insert-only) still apply to that user, but an owner can
+drop a trigger and then change rows. Separate roles close that gap: each process gets only the rights its job needs,
+and none of them owns the tables. Do this before production.
+
+## Generate the roles
+
+```bash
+npx auditeur generate --roles --out migrations
+```
+
+It writes the roles file next to the init file:
+
+```text
+Wrote migrations/auditeur-0001-init.sql
+Wrote migrations/auditeur-roles.sql
+```
+
+`auditeur-roles.sql` creates four roles. They have no login (`nologin`): you grant them to your own login roles. The
+file is safe to run again: a role that exists is left alone. With `--schema audit`, the grants name the tables in that
+schema.
+
+| Role              | Who uses it                                   | Can                                                                                                                                                                                                                          |
+| ----------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auditeur_writer` | your web app                                  | insert and read entries, keys, subject rows and the sealer's queue; read seals, chain heads, checkpoints, receipts, holds, purge records and certificates; manage log streams, alert state, coalescing counts and the outbox |
+| `auditeur_sealer` | the [sealer](/docs/postgres/sealer/)          | read entries and the queue; insert seals; remove sealed entries from the queue; move chain heads; insert checkpoints, anchor receipts and erasure certificates                                                               |
+| `auditeur_eraser` | whoever handles privacy requests              | everything the writer can, plus: place and release [holds](/docs/privacy/holds/), destroy keys (erase, redact), rewrap keys after a [KEK rotation](/docs/postgres/rotating-the-kek/), remove people from the email directory |
+| `auditeur_purger` | the [retention job](/docs/privacy/retention/) | everything the writer can, plus: store purge records and call the purge functions, the only way to delete entries                                                                                                            |
+
+None of them can update, delete or truncate entries, seals, checkpoints, receipts, purge records or certificates. The
+app can read checkpoints but cannot write one: only the sealer signs.
+
+### The grants
+
+This is the part of the file that matters, for tables in the default schema:
+
+```sql title="migrations/auditeur-roles.sql (excerpt)"
+-- Privacy requests and the purge job each write their own entry, so they have the app's rights.
+grant auditeur_writer to auditeur_eraser;
+grant auditeur_writer to auditeur_purger;
+grant select on auditeur_meta to auditeur_writer;
+
+-- The app: writes entries and reads them back.
+grant select, insert on auditeur_events, auditeur_pending, auditeur_subjects, auditeur_subject_refs,
+  auditeur_idempotency to auditeur_writer;
+grant select on auditeur_seals, auditeur_chain_heads, auditeur_checkpoints, auditeur_anchor_receipts,
+  auditeur_holds, auditeur_purges, auditeur_certificates to auditeur_writer;
+-- Copying entries from an outbox leaves out the email of a person erased since.
+grant select (tenant_id, subject_id, erased_at) on auditeur_erasures to auditeur_writer;
+grant select, insert, update, delete on auditeur_streams to auditeur_writer;
+grant select, insert, update on auditeur_alert_states to auditeur_writer;
+```
+
+Next, the sealer and the privacy requests:
+
+```sql title="migrations/auditeur-roles.sql (excerpt)"
+-- The sealer: reads the queue and entries, writes seals, moves chain heads, signs.
+grant select on auditeur_events, auditeur_seals, auditeur_meta, auditeur_erasures to auditeur_sealer;
+grant select, delete on auditeur_pending to auditeur_sealer;
+grant insert on auditeur_seals to auditeur_sealer;
+grant select, insert, update on auditeur_chain_heads to auditeur_sealer;
+grant select, insert on auditeur_checkpoints, auditeur_anchor_receipts, auditeur_certificates to auditeur_sealer;
+
+-- Privacy requests: holds, erasure and redaction, never deleting an entry.
+grant insert, update (released_by, released_at) on auditeur_holds to auditeur_eraser;
+grant delete on auditeur_subjects to auditeur_eraser;
+grant select, insert on auditeur_erasures to auditeur_eraser;
+```
+
+Last, the purge job and what every write needs:
+
+```sql title="migrations/auditeur-roles.sql (excerpt)"
+-- The purge job: deletes entries only through the purge functions, with a signed record.
+grant insert on auditeur_purges to auditeur_purger;
+grant execute on function auditeur_purge(text, text), auditeur_drop_purged(text, text, jsonb),
+  auditeur_purge_cleanup(text, text, bigint, int) to auditeur_purger;
+grant select on auditeur_purge_steps to auditeur_purger;
+
+-- What every write needs: data keys, coalescing counts and the outbox.
+grant select, insert on auditeur_keys to auditeur_writer;
+grant update (destroyed_at) on auditeur_keys to auditeur_writer;
+grant select, insert, update, delete on auditeur_coalesce to auditeur_writer;
+grant select, insert, delete on auditeur_intake to auditeur_writer;
+-- Privacy requests destroy keys (erase, redact) and rewrap them after a KEK rotation.
+grant update (kek_id, wrapped, destroyed_at) on auditeur_keys to auditeur_eraser;
+```
+
+Note the column lists. The eraser can update only `kek_id`, `wrapped` and `destroyed_at` of a key, which is what
+destroying or rewrapping a key needs, and only `released_by` and `released_at` of a hold. The writer can read only
+who was erased and when, not the request references of erasures.
+
+The writer can update `destroyed_at` of a key, but this lets it destroy nothing. Postgres wants the update right to
+lock a row, and a write locks the keys it uses, so the cleanup after a purge, which deletes the keys of people with no
+entries left, sees which keys a write is about to use and leaves them. A change to `destroyed_at` alone breaks the table's check
+constraint, so no update can come of it.
+
+## Give the roles to your logins
+
+Make one login per process, and grant each the role it needs:
+
+```sql
+create role app_user login password '…';
+create role sealer_user login password '…';
+create role privacy_ops login password '…';
+create role retention_job login password '…';
+
+grant auditeur_writer to app_user;
+grant auditeur_sealer to sealer_user;
+grant auditeur_eraser to privacy_ops;
+grant auditeur_purger to retention_job;
+```
+
+Then each process connects with its own login:
+
+| Process                                                            | Login           | Holds                                       |
+| ------------------------------------------------------------------ | --------------- | ------------------------------------------- |
+| Web app (`audit.log`, `audit.deny`, `audit.query`)                 | `app_user`      | `DATABASE_URL` and the KEK                  |
+| Sealer (`npx auditeur seal --watch` or `startSealer()`)            | `sealer_user`   | `DATABASE_URL` and the signing key          |
+| Privacy requests (`erase()`, `redact()`, `hold()`, `rewrapKeys()`) | `privacy_ops`   | `DATABASE_URL` and the KEK                  |
+| Retention job (`purge()`)                                          | `retention_job` | `DATABASE_URL`, the KEK and the signing key |
+
+Give `auditeur_eraser` only to the people, or the admin screen, that handle privacy requests. Give `auditeur_purger`
+only to the retention job.
+
+Now the app cannot delete what it wrote, even with a bug or an attacker inside it:
+
+```text
+app=> delete from auditeur_events where tenant_id = 'tenant_acme';
+ERROR:  permission denied for table auditeur_events
+```
+
+:::warning[The tables must belong to a fourth role]
+Grants limit everyone except the owner. The tables must be owned by the role that runs migrations, and no process
+above may log in as it. An app that connects as the owner keeps every right, whatever you grant.
+:::
+
+If you call `audit.startSealer()` inside the web app, its login needs `auditeur_sealer` as well. That works, but the
+app can then write seals, which is the separation this page is for. Run the sealer as its own process when you can.
+
+## With inline sealing
+
+With [inline sealing](/docs/postgres/sealer/#deferred-or-inline), the app seals its own entries inside its transaction,
+so the writer needs the sealer's rights on seals and chain heads:
+
+```bash
+npx auditeur generate --roles --inline --out migrations
+```
+
+It adds these two lines for `auditeur_writer`:
+
+```sql
+grant insert on auditeur_seals to auditeur_writer;
+grant select, insert, update on auditeur_chain_heads to auditeur_writer;
+```
+
+Signing still happens in a separate sealer process with the signing key, so `auditeur_sealer` is still needed.
+
+## With split storage
+
+With [split storage](/docs/delivery/split-storage/), each database has its own tables, so each gets its own roles
+file. Run each in its database:
+
+```bash
+npx auditeur generate --roles --storage app --out migrations/app
+npx auditeur generate --roles --storage log --out migrations/log
+```
+
+Each command writes an init file and a roles file for its database:
+
+```text
+Wrote migrations/app/auditeur-0001-init-app.sql
+Wrote migrations/app/auditeur-roles-app.sql
+Wrote migrations/log/auditeur-0001-init-log.sql
+Wrote migrations/log/auditeur-roles-log.sql
+```
+
+The roles have the same names in both. In the app database they reach only the outbox, the keys and the coalescing
+counters; in the log database, everything else:
+
+| Role              | In the app database                                                                                                                  | In the log database                     |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------- |
+| `auditeur_writer` | create and read keys, count coalesced entries, fill and empty the outbox                                                             | as in the table above, without the keys |
+| `auditeur_sealer` | nothing: the sealer needs only the log database                                                                                      | as in the table above                   |
+| `auditeur_eraser` | the writer's rights, plus destroy and rewrap keys                                                                                    | as in the table above, without the keys |
+| `auditeur_purger` | the writer's rights, plus delete the keys of purged entries (the purge functions are in the log database, so they cannot do it here) | as in the table above                   |
+
+A process that reads the log, handles privacy requests or purges connects to both databases, so give its login the
+same role in each. The forwarder copies entries into the log database as `auditeur_writer` there.
+
+## The limit
+
+A database owner or a superuser can still drop triggers and change rows. Roles and triggers stop mistakes, bugs and a
+compromised app. They do not stop a hostile database administrator.
+
+What catches that is the [hash chain](/docs/getting-started/how-it-works/#hash-chain): a changed or deleted entry
+breaks it. And because an administrator could rebuild the whole chain, the sealer signs
+[checkpoints](/docs/getting-started/how-it-works/#checkpoint) with a key the database never holds, and copies them
+outside the database to [anchors](/docs/getting-started/how-it-works/#anchor). See
+[the threat model](/docs/integrity/threat-model/).

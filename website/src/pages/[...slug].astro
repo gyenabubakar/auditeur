@@ -1,0 +1,139 @@
+---
+import { render } from 'astro:content';
+import Docs from '$layouts/docs.astro';
+import { flatten, getCourse } from '$lib/course';
+import { getPages, hrefOf } from '$lib/pages';
+import { editUrl } from '$site';
+import type { Chapter, Lesson } from '$lib/course';
+import type { Page } from '$lib/pages';
+
+// Every page in content/, at the URL its path gives it (src/lib/pages.ts). Docs pages, under content/docs/, also
+// get their section label and previous/next links.
+export async function getStaticPaths() {
+  const chapters = await getCourse();
+  const lessons = flatten(chapters);
+
+  return (await getPages()).map((page) => {
+    const index = lessons.findIndex((lesson) => lesson.entry.id === page.id);
+
+    return {
+      params: { slug: hrefOf(page.id).slice(1, -1) },
+      props: {
+        page,
+        chapters,
+        lesson: lessons[index],
+        previous: lessons[index - 1],
+        next: lessons[index + 1],
+      },
+    };
+  });
+}
+
+const { page, chapters, lesson, previous, next } = Astro.props as {
+  page: Page;
+  chapters: Chapter[];
+  lesson?: Lesson;
+  previous?: Lesson;
+  next?: Lesson;
+};
+const chapter =
+  lesson && chapters.find((candidate) => candidate.id.split('/')[0] === lesson.id.split('/')[0])!;
+const isOverview = chapter?.id === lesson?.id;
+const { Content, headings } = await render(page);
+const edit = page.filePath ? editUrl(page.filePath) : null;
+---
+
+<Docs
+  title={page.data.title}
+  description={page.data.description}
+  chapters={chapters}
+  currentId={lesson?.id ?? ''}
+  headings={headings}
+>
+  {!lesson || !chapter ? (
+    <article>
+      <h1 class="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
+        {page.data.title}
+      </h1>
+      <p class="mt-3 text-lg text-pretty text-muted-foreground">{page.data.description}</p>
+      <div class="prose mt-10">
+        <Content />
+      </div>
+    </article>
+  ) : (
+    <>
+      <article data-pagefind-body>
+        <p class="label-mono mb-4 flex items-center gap-2" data-pagefind-ignore>
+          <span class="text-ch-e">{isOverview ? `Section ${chapter.label}` : lesson.label}</span>
+          <span aria-hidden="true">/</span>
+          <span>{chapter.title}</span>
+        </p>
+        <h1
+          class="text-3xl font-semibold tracking-tight text-balance sm:text-4xl"
+          data-pagefind-meta="title"
+        >
+          {lesson.title}
+        </h1>
+        <p class="mt-3 text-lg text-pretty text-muted-foreground">{lesson.description}</p>
+
+        <div class="prose mt-10">
+          <Content />
+        </div>
+
+        {isOverview && (
+          <ol class="mt-10 grid gap-3 sm:grid-cols-2" data-pagefind-ignore>
+            {chapter.pages.map((chapterLesson) => (
+              <li>
+                <a
+                  href={chapterLesson.href}
+                  class="group frame-corners block h-full rounded-lg border p-4 transition-colors hover:bg-muted/50"
+                >
+                  <span class="label-mono text-[10px]">{chapterLesson.label}</span>
+                  <span class="mt-1 block font-medium group-hover:text-ch-e">
+                    {chapterLesson.title}
+                  </span>
+                  <span class="mt-1 block text-sm text-muted-foreground">
+                    {chapterLesson.description}
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ol>
+        )}
+      </article>
+
+      <footer class="mt-16 border-t pt-6" data-pagefind-ignore>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <span />
+          {edit && (
+            <a href={edit} class="text-sm text-muted-foreground hover:text-foreground">
+              Edit this page on GitHub ↗
+            </a>
+          )}
+        </div>
+        <nav class="mt-8 grid gap-3 sm:grid-cols-2" aria-label="Page navigation">
+          {previous ? (
+            <a
+              href={previous.href}
+              class="group rounded-lg border p-4 transition-colors hover:bg-muted/50"
+            >
+              <span class="label-mono text-[10px]">← Previous</span>
+              <span class="mt-1 block font-medium group-hover:text-ch-e">{previous.title}</span>
+            </a>
+          ) : (
+            <span />
+          )}
+          {next && (
+            <a
+              href={next.href}
+              class="group rounded-lg border p-4 text-right transition-colors hover:bg-muted/50"
+            >
+              <span class="label-mono text-[10px]">Next →</span>
+              <span class="mt-1 block font-medium group-hover:text-ch-e">{next.title}</span>
+            </a>
+          )}
+        </nav>
+      </footer>
+    </>
+  )}
+</Docs>

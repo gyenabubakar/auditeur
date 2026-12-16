@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "description": "Product audit logs for JS/TS apps: typed events, written in your own transaction, tamper-evident and privacy-aware.",
   "license": "MIT",
-  "homepage": "https://auditeur.dev",
+  "homepage": "https://auditeur.gyen.dev",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/gyenabubakar/auditeur.git",
@@ -25,7 +25,138 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./memory": {
+      "types": "./dist/memory/index.d.ts",
+      "import": "./dist/memory.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "import": "./dist/testing.js"
+    },
+    "./adapter-tests": {
+      "types": "./dist/adapter-tests/index.d.ts",
+      "import": "./dist/adapter-tests.js"
+    },
+    "./anchors": {
+      "types": "./dist/integrity/anchors/index.d.ts",
+      "import": "./dist/anchors.js"
+    },
+    "./destinations": {
+      "types": "./dist/delivery/destinations/index.d.ts",
+      "import": "./dist/destinations.js"
+    },
+    "./verify": {
+      "types": "./dist/verify/index.d.ts",
+      "import": "./dist/verify.js"
+    },
+    "./filter": {
+      "types": "./dist/filter/index.d.ts",
+      "import": "./dist/filter.js"
+    },
+    "./schemas": {
+      "types": "./dist/schemas/index.d.ts",
+      "import": "./dist/schemas.js"
+    },
+    "./cli": {
+      "types": "./dist/cli/index.d.ts",
+      "import": "./dist/cli-api.js"
+    },
+    "./events/auth": {
+      "types": "./dist/catalog/auth.d.ts",
+      "import": "./dist/events/auth.js"
+    },
+    "./events/members": {
+      "types": "./dist/catalog/members.d.ts",
+      "import": "./dist/events/members.js"
+    },
+    "./events/api-keys": {
+      "types": "./dist/catalog/api-keys.d.ts",
+      "import": "./dist/events/api-keys.js"
+    },
+    "./events/impersonation": {
+      "types": "./dist/catalog/impersonation.d.ts",
+      "import": "./dist/events/impersonation.js"
+    },
+    "./events/workspace": {
+      "types": "./dist/catalog/workspace.d.ts",
+      "import": "./dist/events/workspace.js"
+    },
+    "./events/data": {
+      "types": "./dist/catalog/data.d.ts",
+      "import": "./dist/events/data.js"
+    },
+    "./events/incident": {
+      "types": "./dist/catalog/incident.d.ts",
+      "import": "./dist/events/incident.js"
+    },
+    "./events/users": {
+      "types": "./dist/catalog/users.d.ts",
+      "import": "./dist/events/users.js"
+    },
+    "./events/teams": {
+      "types": "./dist/catalog/teams.d.ts",
+      "import": "./dist/events/teams.js"
+    },
+    "./events/roles": {
+      "types": "./dist/catalog/roles.d.ts",
+      "import": "./dist/events/roles.js"
+    },
+    "./events/agents": {
+      "types": "./dist/catalog/agents.d.ts",
+      "import": "./dist/events/agents.js"
+    },
+    "./integrations/better-auth": {
+      "types": "./dist/integrations/better-auth/index.d.ts",
+      "import": "./dist/integrations/better-auth.js"
+    },
+    "./integrations/better-auth/client": {
+      "types": "./dist/integrations/better-auth/client.d.ts",
+      "import": "./dist/integrations/better-auth-client.js"
+    },
+    "./integrations/stripe": {
+      "types": "./dist/integrations/stripe.d.ts",
+      "import": "./dist/integrations/stripe.js"
+    },
+    "./integrations/polar": {
+      "types": "./dist/integrations/polar.d.ts",
+      "import": "./dist/integrations/polar.js"
+    },
+    "./integrations/agents": {
+      "types": "./dist/integrations/agents/index.d.ts",
+      "import": "./dist/integrations/agents.js"
+    },
+    "./integrations/mcp": {
+      "types": "./dist/integrations/mcp/index.d.ts",
+      "import": "./dist/integrations/mcp.js"
+    },
+    "./integrations/ai-sdk": {
+      "types": "./dist/integrations/ai-sdk.d.ts",
+      "import": "./dist/integrations/ai-sdk.js"
+    },
+    "./integrations/openai-agents": {
+      "types": "./dist/integrations/openai-agents.d.ts",
+      "import": "./dist/integrations/openai-agents.js"
+    },
+    "./packs/soc2": {
+      "types": "./dist/packs/soc2.d.ts",
+      "import": "./dist/packs/soc2.js"
+    },
+    "./packs/iso27001": {
+      "types": "./dist/packs/iso27001.d.ts",
+      "import": "./dist/packs/iso27001.js"
+    },
+    "./packs/hipaa": {
+      "types": "./dist/packs/hipaa.d.ts",
+      "import": "./dist/packs/hipaa.js"
+    },
+    "./packs/gdpr": {
+      "types": "./dist/packs/gdpr.d.ts",
+      "import": "./dist/packs/gdpr.js"
     }
+  },
+  "bin": {
+    "auditeur": "dist/cli.js"
   },
   "files": [
     "dist"
@@ -33,13 +164,78 @@
   "scripts": {
     "build": "tsc && vite build",
     "prepack": "pnpm run build",
-    "test": "vitest run --passWithNoTests",
+    "test": "vitest run",
+    "test:bun": "bun --bun x vitest run",
+    "test:deno": "deno run -A node_modules/vitest/vitest.mjs run",
+    "test:workers": "vitest run --config vitest.workers.config.ts",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p type-tests",
     "clean": "rm -rf dist node_modules"
   },
+  "dependencies": {
+    "@standard-schema/spec": "^1.1.0",
+    "aws4fetch": "1.0.20",
+    "commander": "^15.1.0",
+    "valibot": "^1.6.0"
+  },
+  "peerDependencies": {
+    "@ai-sdk/mcp": "^2.0.0",
+    "@modelcontextprotocol/client": "^2.5.0",
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "@modelcontextprotocol/server": "^2.5.0",
+    "@openai/agents": "^0.23.0",
+    "ai": "^7.1.0",
+    "better-auth": "^1.5.0",
+    "vitest": ">=3.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@ai-sdk/mcp": {
+      "optional": true
+    },
+    "@modelcontextprotocol/client": {
+      "optional": true
+    },
+    "@modelcontextprotocol/sdk": {
+      "optional": true
+    },
+    "@modelcontextprotocol/server": {
+      "optional": true
+    },
+    "@openai/agents": {
+      "optional": true
+    },
+    "ai": {
+      "optional": true
+    },
+    "better-auth": {
+      "optional": true
+    },
+    "vitest": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@ai-sdk/mcp": "2.0.114",
+    "@better-auth/api-key": "^1.7.30",
+    "@better-auth/passkey": "^1.7.30",
+    "@better-auth/sso": "^1.7.30",
+    "@cloudflare/vitest-plugin": "~1.10.3",
+    "@langchain/core": "1.5.4",
+    "@langchain/langgraph": "1.7.9",
+    "@mastra/core": "1.89.0",
+    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/server": "2.5.0",
+    "@openai/agents": "^0.23.2",
+    "@types/pg": "^8.23.1",
+    "ai": "7.1.4",
+    "arktype": "^3.0.4",
+    "better-auth": "^1.7.30",
+    "drizzle-orm": "1.0.0-rc.6",
+    "fast-check": "^4.11.0",
     "vite": "^8.0.8",
-    "vite-plugin-dts": "^4.5.4"
+    "vite-plugin-dts": "^4.5.4",
+    "vitest": "^4.1.12",
+    "zod": "^4.6.7"
   }
 }

@@ -1,0 +1,87 @@
+---
+title: 'Getting started'
+description: 'What an audit log is, who asks you for one, what Auditeur adds to a plain audit_logs table, and the order to read these docs in.'
+icon: ph-rocket-launch
+---
+
+Auditeur is an audit log library for TypeScript apps on Postgres. This section explains what an audit log is and what
+Auditeur does, then takes you from an empty app to a first entry that nobody can change without being caught.
+
+## What an audit log is
+
+An audit log is a record of the important things people do in your app: who did what, to what, when, and whether
+they were allowed to. Here are three entries, as a person reads them:
+
+```text
+2026-12-10 09:41  Ada Moreau changed the role of Lin Park to admin    tenant_acme   allowed
+2026-12-10 09:43  Lin Park removed Sam Okafor                         tenant_acme   denied
+2026-12-10 10:02  Jon Reyes started acting as Sam Okafor              tenant_acme   allowed
+```
+
+Each line is a fact someone may need to prove later. The log keeps them for years, and they never change.
+
+People often mix it up with other logs their app already has. It is none of these:
+
+| It is not…       | Because…                                                                                                                                     |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| An activity feed | A feed ("Lin commented on your post") is for users to read today. It can be edited and cleaned up. An audit log is proof, and never changes. |
+| An error log     | Errors and stack traces describe your code. An audit log describes what people decided to do.                                                |
+| Analytics        | Page views and clicks are counted in bulk. An audit log keeps each entry, and only the ones that matter.                                     |
+
+In [What belongs in the audit log](/docs/getting-started/what-to-log/), this is explained in detail.
+
+## Who asks for one
+
+You rarely build an audit log because you want one. Someone asks for it:
+
+- **Enterprise customers.** Their security team sends a questionnaire before they sign: "Can our admins see who
+  changed what in our workspace? Can we export it? For how long do you keep it?" Without a good answer, the deal
+  waits.
+- **Auditors.** SOC 2, ISO 27001 and HIPAA all ask you to show who did what to systems and data, and that the record
+  was not changed after the fact.
+- **Your own team, after an incident.** "Who gave this API key admin scopes, and when?" is a question you want to
+  answer in a minute, not a week.
+- **Privacy law.** The GDPR lets people ask for their data, and for it to be erased, while you may still need to keep
+  the record of what happened.
+
+## What Auditeur adds to a table called audit_logs
+
+Most teams start with a table called `audit_logs` and an `insert` after each change. It works until someone asks a
+hard question. This is what Auditeur adds:
+
+| The question                                                   | A plain `audit_logs` table                               | Auditeur                                                                                                                                                                                                         |
+| -------------------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Can a change happen with no entry, or an entry with no change? | Yes, if the insert runs apart from the change            | No: the entry is written in the [same transaction](/docs/getting-started/how-it-works/#same-transaction)                                                                                                         |
+| Can someone edit or delete an entry unnoticed?                 | Yes: `update audit_logs set …`                           | No: entries are insert-only, [hash-chained](/docs/getting-started/how-it-works/#hash-chain), [signed](/docs/getting-started/how-it-works/#checkpoint) and [anchored](/docs/getting-started/how-it-works/#anchor) |
+| Can you prove to an auditor that nothing changed?              | Only by asking them to trust you                         | Yes: they [check a bundle](/docs/integrity/verify/) themselves, with your public key                                                                                                                             |
+| Can you erase a person and keep the record?                    | No: delete the rows and lose history, or keep their data | Yes: [destroy their key](/docs/getting-started/how-it-works/#erasure-crypto-shredding), and the record stays provable                                                                                            |
+| Is the data in an entry checked?                               | Whatever JSON the code wrote                             | Typed [events](/docs/getting-started/catalog/), checked by TypeScript and by a schema                                                                                                                            |
+| Can old entries be deleted when their time is up?              | With a `delete` nobody can check                         | With a [signed purge record](/docs/getting-started/how-it-works/#retention-and-purge) for each deletion                                                                                                          |
+| Can customers read their own log?                              | You build the page                                       | [Queries, exports](/docs/reading/) and [ready-made UI](/docs/ui/), with [streams](/docs/delivery/) to their own tools                                                                                            |
+| What do you hand the auditor?                                  | Screenshots                                              | [Evidence](/docs/compliance/evidence/) for each control, built for SOC 2, ISO 27001, HIPAA and GDPR                                                                                                              |
+
+What Auditeur does not do, so you know from the start:
+
+- It does not find changes by itself. Your code calls `audit.log.Event()` at each change that matters. In development,
+  Auditeur can [warn about a change to an audited table](/docs/postgres/unaudited-changes/) with no entry.
+- It works with Postgres 15 to 18, through Drizzle or node-postgres. Other databases and ORMs are not supported yet.
+- It makes the log **tamper-evident**, not tamper-proof. Someone with enough access can still change rows; Auditeur
+  makes sure the change shows. See the [threat model](/docs/integrity/threat-model/).
+- It is not a security monitoring system (SIEM). It can [stream entries](/docs/delivery/streams/) to one.
+
+## The order to read in
+
+1. [How it works](/docs/getting-started/how-it-works/): one entry from start to end, and every word these docs use.
+   Read it first, even if you skip the rest.
+2. [Install and log your first entry](/docs/getting-started/setup/): from an empty app to a [sealed](/docs/getting-started/how-it-works/#sealing-and-the-sealer) entry.
+3. [The event catalog](/docs/getting-started/catalog/): the ready-made events, and how to define your own.
+4. [What belongs in the audit log](/docs/getting-started/what-to-log/): how to decide what to log.
+5. [Testing](/docs/getting-started/testing/): check in your tests that your code writes the right entries.
+
+After that, go where your app needs you:
+
+- [Postgres](/docs/postgres/): the drivers, the sealer, database roles and performance.
+- [Integrity](/docs/integrity/): signing, anchors, and checking the log.
+- [Reading the log](/docs/reading/) and [UI](/docs/ui/): show the log to your users.
+- [Privacy](/docs/privacy/): erasure, [legal holds](/docs/privacy/holds/) and retention.
+- [Compliance](/docs/compliance/): what to hand an auditor.

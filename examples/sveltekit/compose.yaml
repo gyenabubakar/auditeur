@@ -1,0 +1,59 @@
+# The example, all of it: Postgres and the app.
+#   docker compose up --build    builds the app, migrates, and serves it at http://localhost:3000
+#   docker compose down -v       stops everything and deletes the data
+#
+# The secrets and keys come from this folder's .env (copy .env.example).
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: example
+      POSTGRES_PASSWORD: example
+      POSTGRES_DB: example
+    ports: ['54330:5432']
+    volumes:
+      - data:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U example -d example']
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  app:
+    image: auditeur-example-app
+    build:
+      context: ../..
+      dockerfile: examples/sveltekit/Dockerfile
+    environment:
+      DATABASE_URL: postgres://example:example@postgres:5432/example
+      BETTER_AUTH_SECRET: '${BETTER_AUTH_SECRET:?Set it in .env, as .env.example shows}'
+      BETTER_AUTH_URL: http://localhost:3000
+      AUDITEUR_KEK: '${AUDITEUR_KEK:?Set AUDITEUR_KEK in .env, as .env.example shows}'
+      AUDITEUR_SIGNING_KEY_ID: '${AUDITEUR_SIGNING_KEY_ID:?Set it in .env, as .env.example shows}'
+      AUDITEUR_SIGNING_PUBLIC_KEY: '${AUDITEUR_SIGNING_PUBLIC_KEY:?Set it in .env, as .env.example shows}'
+      # Form posts are checked against this origin.
+      ORIGIN: http://localhost:3000
+    ports: ['3000:3000']
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Seals entries and signs checkpoints: the only service with the private signing key.
+  # The same image as the app; until the app has applied the migrations, it reports and retries.
+  sealer:
+    image: auditeur-example-app
+    pull_policy: never
+    # Signs after every entry, so the page shows checkpoints at once. The default is every
+    # 1000 entries or 5 minutes.
+    command:
+      ['node', 'node_modules/auditeur/dist/cli.js', 'seal', '--watch', '--checkpoint-every', '1']
+    environment:
+      DATABASE_URL: postgres://example:example@postgres:5432/example
+      AUDITEUR_SIGNING_KEY_ID: '${AUDITEUR_SIGNING_KEY_ID:?Set it in .env, as .env.example shows}'
+      AUDITEUR_SIGNING_KEY: '${AUDITEUR_SIGNING_KEY:?Set it in .env, as .env.example shows}'
+    depends_on:
+      app:
+        condition: service_started
+
+volumes:
+  data:

@@ -1,0 +1,201 @@
+---
+title: 'SOC 2 audit log requirements'
+description: 'The SOC 2 pack: which Trust Services Criteria (CC6.1 to CC7.4) the audit log gives evidence for, with the events and questions for each.'
+---
+
+The `soc2` pack maps the logical access and system operations criteria of SOC 2 to events in your log: CC6.1 to
+CC6.7 and CC7.1 to CC7.4. Use it when your company is preparing a SOC 2 report and the auditor will ask for evidence
+of access control, change monitoring and incident response. It does not make your system compliant: it lists the
+evidence an audit log can give, and the auditor decides what is enough.
+
+```ts twoslash title="audit.ts"
+import { soc2 } from 'auditeur/packs/soc2';
+
+const ids = soc2.controls.map((control) => control.id);
+```
+
+Pass it to `auditeur({ packs: [soc2] })`. See [Compliance packs](/docs/compliance/packs/) for what that checks, and
+[Evidence](/docs/compliance/evidence/) for how to answer a control's questions.
+
+## About this pack
+
+- **Source:** AICPA Trust Services Criteria for Security, Availability, Processing Integrity, Confidentiality, and
+  Privacy (2017, points of focus revised 2022). The criteria are paraphrased, not quoted: the AICPA owns their text.
+- **Version:** `1.0.0`.
+- **Retention:** at least `1y` for its events. SOC 2 sets no fixed period; one year covers a Type II audit period.
+  Startup warns if a [retention](/docs/getting-started/how-it-works/#retention-and-purge) tier keeps one of them for
+  less.
+- **Alerts:** it expects the rules `admin-granted`, `mfa-disabled`, `api-key-scope-widened` and `impersonation-used`
+  from `defaultAlerts()`. Startup fails without them. See [the default rules](/docs/delivery/alerts/#the-default-rules).
+- **Events:** from the [catalog](/docs/getting-started/catalog/) modules `auditeur/events/auth`, `members`,
+  `workspace`, `data` and `incident`, plus Auditeur's own `audit_log.exported` and `audit_log.subject_exported`. The
+  optional events come from `api-keys`, `agents` and `impersonation`.
+- **Changes and refusals:** questions about changes count only changes that went through (`outcome:allowed`).
+  Refused attempts have their own questions.
+
+## Controls
+
+An event with <sup>∗</sup> after it is optional: it counts only if your app uses the feature behind it (SSO, passkeys,
+a username or phone number, API keys, AI agents, impersonation). Startup does not require it, but it must be an event of the catalog, and the
+control's questions include it when you register it. The other events are required.
+
+| Control | Title                                    | Events                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CC6.1   | Logical access security                  | `auth.login_succeeded`, `auth.login_failed`, `auth.login_blocked`, `auth.mfa_enabled`, `auth.mfa_disabled`, `auth.sso_enabled`<sup>∗</sup>, `auth.sso_updated`<sup>∗</sup>, `auth.sso_disabled`<sup>∗</sup>, `auth.passkey_added`<sup>∗</sup>, `auth.passkey_removed`<sup>∗</sup>, `auth.password_changed`, `auth.username_changed`<sup>∗</sup>, `auth.phone_number_changed`<sup>∗</sup> |
+| CC6.2   | Giving and removing access               | `member.invited`, `member.joined`, `member.removed`, `api_key.created`<sup>∗</sup>, `api_key.updated`<sup>∗</sup>, `api_key.revoked`<sup>∗</sup>, `api_key.expired`<sup>∗</sup>, `agent.connected`<sup>∗</sup>, `agent.disconnected`<sup>∗</sup>, `auth.sessions_revoked`                                                                                                                |
+| CC6.3   | Least privilege, and every change to it  | `member.role_updated`, `api_key.scopes_updated`<sup>∗</sup>, `agent.scopes_updated`<sup>∗</sup>, `agent.tools_updated`<sup>∗</sup>, `workspace.owner_transferred`                                                                                                                                                                                                                        |
+| CC6.4   | Physical access                          | none: no evidence in the log                                                                                                                                                                                                                                                                                                                                                             |
+| CC6.5   | Disposing of physical assets             | none: no evidence in the log                                                                                                                                                                                                                                                                                                                                                             |
+| CC6.6   | Access from outside the system           | `api_key.used_denied`<sup>∗</sup>, `auth.login_blocked`, `agent.tool_called`<sup>∗</sup>                                                                                                                                                                                                                                                                                                 |
+| CC6.7   | Moving data out                          | `data.exported`, `audit_log.exported`, `audit_log.subject_exported`                                                                                                                                                                                                                                                                                                                      |
+| CC7.1   | Watching for risky configuration changes | `workspace.settings_updated`, `auth.mfa_disabled`, `auth.sso_enabled`<sup>∗</sup>, `auth.sso_updated`<sup>∗</sup>, `auth.sso_disabled`<sup>∗</sup>                                                                                                                                                                                                                                       |
+| CC7.2   | Watching for unusual activity            | `auth.login_failed`, `impersonation.started`<sup>∗</sup>                                                                                                                                                                                                                                                                                                                                 |
+| CC7.3   | Deciding what is an incident             | `incident.acknowledged`                                                                                                                                                                                                                                                                                                                                                                  |
+| CC7.4   | Responding to incidents                  | `incident.resolved`, `auth.sessions_revoked`, `api_key.revoked`<sup>∗</sup>                                                                                                                                                                                                                                                                                                              |
+
+## Questions and limits, control by control
+
+For each control: what it asks (in the pack's words), the questions `evidence()` answers, and where the log stops.
+
+### CC6.1: Logical access security
+
+Access to systems and data is protected by logical access controls, such as sign-in with strong authentication.
+
+| Question                                                                                       | Filter                                                                                                                                                                                                                                                                                       |
+| ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every failed or blocked sign-in in the period                                                  | `action:auth.login_failed action:auth.login_blocked`                                                                                                                                                                                                                                         |
+| Every change to how people sign in: MFA, SSO, passkeys, passwords, usernames and phone numbers | `action:auth.mfa_enabled action:auth.mfa_disabled action:auth.sso_enabled action:auth.sso_updated action:auth.sso_disabled action:auth.passkey_added action:auth.passkey_removed action:auth.password_changed action:auth.username_changed action:auth.phone_number_changed outcome:allowed` |
+
+- The log shows sign-in events, not how the access controls are configured or tested.
+
+### CC6.2: Giving and removing access
+
+New users are registered and approved before they get access, and access is removed when it is no longer needed.
+
+| Question                                                                         | Filter                                                                                                             |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Every AI agent connected or disconnected in the period                           | `action:agent.connected action:agent.disconnected outcome:allowed`                                                 |
+| Every person or key given access in the period                                   | `action:member.invited action:member.joined action:api_key.created outcome:allowed`                                |
+| Every removal of access in the period                                            | `action:member.removed action:api_key.revoked action:api_key.expired action:auth.sessions_revoked outcome:allowed` |
+| Every API key changed in the period: its end date, its name, or turned on or off | `action:api_key.updated outcome:allowed`                                                                           |
+
+- The log shows that access was given or removed, and by whom; it does not show that someone approved it beforehand,
+  unless the app logs that approval.
+- It cannot show that access was removed on time when a person left, because it does not know when they left.
+
+### CC6.3: Least privilege, and every change to it
+
+Access is given, changed and removed based on roles and least privilege, and each change is authorized.
+
+| Question                                                          | Filter                                                                                                        |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Every change to what an AI agent may do: its scopes and its tools | `action:agent.scopes_updated action:agent.tools_updated outcome:allowed`                                      |
+| Every privilege change in the period                              | `action:member.role_updated action:api_key.scopes_updated action:workspace.owner_transferred outcome:allowed` |
+| Privilege changes that were refused                               | `action:member.role_updated action:api_key.scopes_updated outcome:denied`                                     |
+
+- The log shows each change and who made it; whether a role was right for the person is a judgement it cannot make.
+
+### CC6.4: Physical access
+
+Physical access to facilities and hardware is restricted to authorized people.
+
+No questions. Physical access is outside the application: an application audit log holds no evidence for it. Use the
+data centre or cloud provider's own reports.
+
+### CC6.5: Disposing of physical assets
+
+Before hardware and media that held data are disposed of, the data on them can no longer be read or recovered.
+
+No questions. Disposing of hardware and media is outside the application; use the data centre or cloud provider's own
+reports. Erasure, redaction and purge entries (`data.erased`, `data.redacted`, `audit_log.purged`) are evidence for
+removing data, which the confidentiality criteria cover; this pack does not map them here.
+
+### CC6.6: Access from outside the system
+
+Access from outside the system boundary is restricted, and attempts that are not allowed are stopped.
+
+| Question                                  | Filter                                                 |
+| ----------------------------------------- | ------------------------------------------------------ |
+| Tool calls by AI agents that were refused | `action:agent.tool_called outcome:denied`              |
+| Calls and sign-ins that were refused      | `action:api_key.used_denied action:auth.login_blocked` |
+| Everything refused in the period          | `outcome:denied`                                       |
+
+- Network controls such as firewalls and rate limits log elsewhere; this log shows only what reached the application.
+
+### CC6.7: Moving data out
+
+Only allowed people and processes can take data out of the system, and it is protected while it moves.
+
+| Question                                 | Filter                                                                                             |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Every export of data or of the audit log | `action:data.exported action:audit_log.exported action:audit_log.subject_exported outcome:allowed` |
+| Exports that were refused                | `action:data.exported action:audit_log.exported outcome:denied`                                    |
+
+- The log shows exports through the application; it cannot show data copied out another way, or that it was
+  encrypted in transit.
+
+### CC7.1: Watching for risky configuration changes
+
+Changes to configuration that could weaken security are detected and monitored.
+
+| Question                                    | Filter                                                                                                                                                |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every security setting change in the period | `action:workspace.settings_updated action:auth.mfa_disabled action:auth.sso_enabled action:auth.sso_updated action:auth.sso_disabled outcome:allowed` |
+
+- Only settings changed through the application. Infrastructure and code changes are logged by other systems.
+
+### CC7.2: Watching for unusual activity
+
+System components are monitored for unusual activity that may be an attack, a mistake or a fault, and that activity
+is looked at.
+
+| Question                               | Filter                     |
+| -------------------------------------- | -------------------------- |
+| Failed sign-ins in the period          | `action:auth.login_failed` |
+| Every time support acted as a customer | `actor_type:impersonation` |
+
+- The alert rules this pack expects send matching entries as they are [sealed](/docs/getting-started/how-it-works/#sealing-and-the-sealer); the log shows the activity, not that
+  someone looked at each alert.
+
+### CC7.3: Deciding what is an incident
+
+Security events are looked at to decide whether they are incidents.
+
+| Question                             | Filter                         |
+| ------------------------------------ | ------------------------------ |
+| Every security event someone took on | `action:incident.acknowledged` |
+
+- The log holds what people record in the application; a review done elsewhere (a ticket system, a call) is not in
+  it.
+
+### CC7.4: Responding to incidents
+
+Incidents are responded to with a defined process: contained, fixed and communicated.
+
+| Question                                | Filter                                                                |
+| --------------------------------------- | --------------------------------------------------------------------- |
+| Every incident closed in the period     | `action:incident.resolved`                                            |
+| Sessions and keys revoked in the period | `action:auth.sessions_revoked action:api_key.revoked outcome:allowed` |
+
+- The log shows the actions taken in the application, not the whole response, nor whether it followed the written
+  plan.
+
+## Limits many controls share
+
+Two more limits appear in the pack under several controls:
+
+- **Only what the app logs** (CC6.1, CC6.2, CC6.3, CC6.6, CC6.7, CC7.1, CC7.2): a change made by a path that writes no
+  entry, such as a script or a database console, is not in the log. Run [coverage](/docs/compliance/coverage/) to find
+  events that are never written.
+- **Floods are coalesced** (CC6.1, CC6.6, CC7.2): past a limit, a flood of the same failure is stored as one
+  `audit_log.coalesced` entry that holds the exact count, instead of one entry each. So the counts of failed sign-ins
+  and refused calls are lower than the number of attempts during a flood. See [coalescing](/docs/delivery/alerts/#coalescing).
+
+## Rare events
+
+`incident.acknowledged`, `incident.resolved`, `auth.sso_enabled` and `auth.sso_disabled` can go months with no entry
+in a healthy app. List them in `coverage({ rare })` so that having none is a warning, not an error:
+
+```bash
+npx auditeur coverage --config ./audit.js --ci --rare incident.acknowledged,incident.resolved,auth.sso_enabled,auth.sso_disabled
+```

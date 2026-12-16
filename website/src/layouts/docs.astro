@@ -1,0 +1,103 @@
+---
+import type { MarkdownHeading } from 'astro';
+import Footer from '$components/footer.astro';
+import Sidebar from '$components/sidebar.astro';
+import Toc from '$components/toc.astro';
+import TopBar from '$components/top-bar.astro';
+import type { Chapter } from '$lib/course';
+import Base from './base.astro';
+
+interface Props {
+  title: string;
+  description: string;
+  chapters: Chapter[];
+  currentId: string;
+  headings: MarkdownHeading[];
+}
+
+const { title, description, chapters, currentId, headings } = Astro.props;
+---
+
+<Base title={title} description={description}>
+  <!--
+    App shell: the top bar stays put and only the area below it scrolls, so the scrollbar belongs to the content.
+    The scroll area always reserves the scrollbar's space (scrollbar-gutter: stable), so short and long pages
+    have the same width. The top bar reserves the same space, so both stay lined up.
+  -->
+  <div data-app-shell class="flex h-dvh flex-col">
+    <TopBar chapters={chapters} frame="course" />
+
+    <div
+      data-content-scroll
+      tabindex="-1"
+      class="min-h-0 flex-1 overflow-y-auto outline-none scrollbar-gutter-stable motion-safe:scroll-smooth"
+    >
+      <!--
+        Both side columns are position: fixed on desktop, so scrolling can never move them.
+        Their horizontal spot comes from where they would sit in the layout ("left: auto"),
+        and a same-width placeholder keeps the lesson column in place.
+      -->
+      <div class="mx-auto flex max-w-368">
+        <div
+          data-sidebar-backdrop
+          class="fixed inset-0 z-40 hidden bg-background/60 backdrop-blur-sm lg:hidden"
+        ></div>
+        <aside
+          data-sidebar
+          data-sidebar-scroll
+          class="fixed inset-y-0 left-0 z-50 w-[22.9rem] -translate-x-full overflow-y-scroll overscroll-contain border-r bg-background py-6 pr-1 pl-3 duration-200 max-lg:transition-transform lg:top-14 lg:left-auto lg:z-30 lg:translate-x-0"
+        >
+          <Sidebar chapters={chapters} currentId={currentId} />
+        </aside>
+        <div class="hidden w-[22.9rem] shrink-0 lg:block" aria-hidden="true"></div>
+
+        <main class="min-w-0 flex-1 px-5 pt-10 sm:px-8 lg:px-12">
+          <div class="mx-auto max-w-184">
+            <slot />
+            <Footer inset />
+          </div>
+        </main>
+
+        <div class="hidden w-60 shrink-0 xl:block">
+          <aside class="fixed top-14 bottom-0 w-60 overflow-y-auto overscroll-contain py-10 pr-6">
+            <Toc headings={headings} />
+          </aside>
+        </div>
+      </div>
+    </div>
+  </div>
+</Base>
+
+<script>
+  let listeners: AbortController | undefined;
+
+  // Runs on every client-router navigation because the elements are replaced.
+  document.addEventListener('astro:page-load', () => {
+    listeners?.abort();
+    const sidebar = document.querySelector<HTMLElement>('[data-sidebar]');
+    const backdrop = document.querySelector<HTMLElement>('[data-sidebar-backdrop]');
+    if (!sidebar || !backdrop) return;
+
+    // Keyboard scrolling (space, arrows, Page Down) goes to the focused scroller, and the window no longer scrolls.
+    const content = document.querySelector<HTMLElement>('[data-content-scroll]');
+    if (content && document.activeElement === document.body) content.focus({ preventScroll: true });
+
+    // Mobile drawer.
+    listeners = new AbortController();
+    const { signal } = listeners;
+
+    function setOpen(open: boolean) {
+      sidebar!.classList.toggle('-translate-x-full', !open);
+      backdrop!.classList.toggle('hidden', !open);
+    }
+
+    document
+      .querySelector('[data-open-sidebar]')
+      ?.addEventListener('click', () => setOpen(true), { signal });
+    backdrop.addEventListener('click', () => setOpen(false), { signal });
+
+    document.addEventListener('keydown', (event) => event.key === 'Escape' && setOpen(false), {
+      signal,
+    });
+  });
+</script>

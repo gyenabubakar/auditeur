@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "about": "An erasure certificate (spec section 12), signed with the key of checkpoint-v1.json. The signature covers the UTF-8 of payload.",
+  "privateKey": "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v_VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g",
+  "publicKey": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+  "receipt": {
+    "tenantId": "tenant_acme",
+    "eventId": "01M9C0000000000000000000ER",
+    "subjectId": "usr_ada",
+    "requestRef": "DSR-889",
+    "kidsDestroyed": ["sk_usr_ada"],
+    "entriesAffected": 6,
+    "erasedAt": "2026-06-01T12:00:00.000Z"
+  },
+  "sequence": 42,
+  "certificate": {
+    "tenantId": "tenant_acme",
+    "eventId": "01M9C0000000000000000000ER",
+    "payload": "{\"entriesAffected\":6,\"erasedAt\":\"2026-06-01T12:00:00.000Z\",\"eventId\":\"01M9C0000000000000000000ER\",\"keyId\":\"sig_2026_01\",\"kidsDestroyed\":[\"sk_usr_ada\"],\"kind\":\"auditeur.erasure\",\"requestRef\":\"DSR-889\",\"sequence\":42,\"subjectId\":\"usr_ada\",\"tenantId\":\"tenant_acme\",\"v\":1}",
+    "keyId": "sig_2026_01",
+    "signature": "yeEl51_u7A1GjKg3yNztB2e-8MhCHQ_slWePY1lAU9aAlkP2idODlsk7EwdQpGY3QoQRN_x5MHEiFPSvqZbyDg"
+  }
+}

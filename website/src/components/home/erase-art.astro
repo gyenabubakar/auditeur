@@ -1,0 +1,160 @@
+---
+import Icon from '$components/icon.astro';
+
+/*
+ * One entry before and after erase(): the person's key is destroyed, so their name and email can't be read, while the
+ * stored row and its hash stay exactly as they were (the /docs/privacy/requests/ page).
+ */
+const states = [
+  { name: 'Today', erased: false },
+  { name: 'After erase()', erased: true },
+];
+---
+
+<figure class="art grid-paper border bg-background" aria-label="An entry before and after a person is erased: the name and email become unreadable and the hash stays the same">
+  <div class="pair">
+    {states.map((state) => (
+      <div class="side">
+        <p class="side-name">{state.name}</p>
+        <div class="card">
+          <div class="key" class:list={[state.erased && 'gone']}>
+            <Icon name="ph-key" iconify={{ weight: 'duotone' }} class="size-4" />
+            <span>Key for usr_456</span>
+            <span class="key-state">{state.erased ? 'destroyed' : 'active'}</span>
+          </div>
+          <dl>
+            <dt>action</dt>
+            <dd>member.invited</dd>
+            <dt>name</dt>
+            <dd>{state.erased ? <span class="bar" style="--w: 5.5rem">erased</span> : 'Lin Park'}</dd>
+            <dt>email</dt>
+            <dd>{state.erased ? <span class="bar" style="--w: 7.5rem">erased</span> : 'lin@acme.dev'}</dd>
+            <dt>user id</dt>
+            <dd>usr_456</dd>
+          </dl>
+          <div class="seal">
+            <span class="hash">sha256 2d7c9e03f1a8…</span>
+            <span class="ok">
+              <Icon name="ph-check-circle" iconify={{ weight: 'fill' }} class="size-3.5" /> verify() ok
+            </span>
+          </div>
+        </div>
+      </div>
+    ))}
+  </div>
+</figure>
+
+<style>
+  .art {
+    padding: 2rem 1.5rem;
+  }
+
+  @media (min-width: 64rem) {
+    .art {
+      padding: 2.75rem 2.5rem;
+    }
+  }
+
+  .pair {
+    display: grid;
+    gap: 1.5rem;
+  }
+
+  @media (min-width: 40rem) {
+    .pair {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  .side-name {
+    margin-bottom: 0.625rem;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+
+  .card {
+    border: 1px solid var(--border);
+    background: var(--card);
+  }
+
+  .key {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.625rem 0.875rem;
+    border-bottom: 1px solid var(--border);
+    font-size: 12.5px;
+    color: var(--ch-e);
+  }
+
+  .key span:first-of-type {
+    color: var(--foreground);
+  }
+
+  .key-state {
+    margin-left: auto;
+    font-size: 11px;
+  }
+
+  .key.gone,
+  .key.gone .key-state {
+    color: var(--muted-foreground);
+  }
+
+  .key.gone span:first-of-type {
+    text-decoration: line-through;
+    color: var(--muted-foreground);
+  }
+
+  dl {
+    display: grid;
+    grid-template-columns: 4.5rem 1fr;
+    row-gap: 0.45rem;
+    padding: 0.875rem;
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+
+  dt {
+    color: var(--muted-foreground);
+  }
+
+  .bar {
+    display: inline-block;
+    width: var(--w);
+    padding-left: 6px;
+    font-size: 10px;
+    line-height: 16px;
+    color: var(--muted-foreground);
+    background: repeating-linear-gradient(
+      -45deg,
+      var(--muted),
+      var(--muted) 3px,
+      color-mix(in oklab, var(--muted-foreground) 18%, var(--muted)) 3px,
+      color-mix(in oklab, var(--muted-foreground) 18%, var(--muted)) 6px
+    );
+  }
+
+  .seal {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.625rem 0.875rem;
+    border-top: 1px dashed var(--border);
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+
+  .hash {
+    color: var(--muted-foreground);
+  }
+
+  .ok {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    color: var(--ch-e);
+  }
+</style>

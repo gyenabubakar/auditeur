@@ -1,0 +1,317 @@
+---
+title: 'Reading from a browser'
+description: 'Show audit entries in a web app safely: what runs on your server, what the browser receives, and how to check filters on both sides.'
+---
+
+A customer's admin wants an audit log page in your app. Auditeur's core has no HTTP routes of its own: your server
+reads the log with `audit.query()`, then sends the result to the browser in whatever way your app already talks to
+it. This page shows the pieces that make that safe.
+
+The rule behind the split: **the server decides, the browser displays.** Everything that decides what someone may
+see (the [tenant](/docs/getting-started/how-it-works/#tenant), the reader, `authorize`, the keys) stays on the server. The browser gets plain JSON in which the
+values this reader may not see are already hidden.
+
+## The server route
+
+This route answers the browser's queries. It is written against the web `Request` and `Response`, so it works
+in any framework that uses them. The instance is the one from [querying](/docs/reading/querying/), with an
+`authorize` option:
+
+```ts twoslash title="audit.ts"
+import { auditeur } from 'auditeur';
+import { MemberRemoved, MemberRoleUpdated } from 'auditeur/events/members';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import pg from 'pg';
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+
+// Your app's own lookup: the reader's role in a workspace, or null.
+declare function roleIn(tenantId: string, userId: string): Promise<'admin' | 'member' | 'support' | null>;
+```
+
+The `authorize` option decrypts personal data for admins and masks it for support:
+
+```ts twoslash title="audit.ts"
+import { auditeur } from 'auditeur';
+import { MemberRemoved, MemberRoleUpdated } from 'auditeur/events/members';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+declare function roleIn(tenantId: string, userId: string): Promise<'admin' | 'member' | 'support' | null>;
+// ---cut---
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: { MemberRoleUpdated, MemberRemoved },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  authorize: async ({ reader, tenantId }) => {
+    const actor = reader?.actor;
+
+    if (actor?.type !== 'user') return { allow: false };
+
+    const role = await roleIn(tenantId, 'id' in actor ? actor.id : actor.user.id);
+
+    if (role === 'admin') return { allow: true, pii: 'decrypt' };
+    if (role === 'support') return { allow: true, pii: 'mask' };
+
+    return { allow: false };
+  },
+});
+```
+
+The route needs the error class, the input schema, and your app's session lookup:
+
+```ts twoslash title="routes/audit-query.ts"
+import { auditeur } from 'auditeur';
+import { MemberRemoved, MemberRoleUpdated } from 'auditeur/events/members';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+declare function roleIn(tenantId: string, userId: string): Promise<'admin' | 'member' | 'support' | null>;
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: { MemberRoleUpdated, MemberRemoved },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  authorize: async ({ reader, tenantId }) => {
+    const actor = reader?.actor;
+    if (actor?.type !== 'user') return { allow: false };
+    const role = await roleIn(tenantId, 'id' in actor ? actor.id : actor.user.id);
+    if (role === 'admin') return { allow: true, pii: 'decrypt' };
+    if (role === 'support') return { allow: true, pii: 'mask' };
+    return { allow: false };
+  },
+});
+// ---cut---
+import { AuditPermissionError, toDTOPage } from 'auditeur';
+import { QueryInput } from 'auditeur/schemas';
+
+// Your app's session: who is signed in, and in which workspace.
+declare function sessionOf(request: Request): Promise<{ userId: string; orgId: string }>;
+```
+
+The route checks the body, reads as the person from the session, and sends back the page:
+
+```ts twoslash title="routes/audit-query.ts"
+import { auditeur } from 'auditeur';
+import { MemberRemoved, MemberRoleUpdated } from 'auditeur/events/members';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+declare function roleIn(tenantId: string, userId: string): Promise<'admin' | 'member' | 'support' | null>;
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: { MemberRoleUpdated, MemberRemoved },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  authorize: async ({ reader, tenantId }) => {
+    const actor = reader?.actor;
+    if (actor?.type !== 'user') return { allow: false };
+    const role = await roleIn(tenantId, 'id' in actor ? actor.id : actor.user.id);
+    if (role === 'admin') return { allow: true, pii: 'decrypt' };
+    if (role === 'support') return { allow: true, pii: 'mask' };
+    return { allow: false };
+  },
+});
+import { AuditPermissionError, toDTOPage } from 'auditeur';
+import { QueryInput } from 'auditeur/schemas';
+declare function sessionOf(request: Request): Promise<{ userId: string; orgId: string }>;
+// ---cut---
+export async function POST(request: Request): Promise<Response> {
+  const session = await sessionOf(request);
+  const checked = await QueryInput['~standard'].validate(await request.json());
+
+  if (checked.issues !== undefined) {
+    return Response.json({ issues: checked.issues.map((issue) => issue.message) }, { status: 400 });
+  }
+
+  const reader = audit.bind({
+    tenantId: session.orgId,
+    actor: { type: 'user', id: session.userId },
+  });
+
+  try {
+    const page = await reader.query(checked.value);
+
+    return Response.json(toDTOPage(page));
+  } catch (error) {
+    if (error instanceof AuditPermissionError) return new Response(null, { status: 403 });
+
+    throw error;
+  }
+}
+```
+
+Three things in this route matter:
+
+1. **The tenant and the reader come from the session.** Never from the request body. If the browser could name
+   the tenant, any signed-in user could read any customer's log. `QueryInput` refuses unknown keys, so a body
+   with a `tenantId` is a 400, not a silent pass.
+2. **The input is checked with the same rules core uses.** `QueryInput` parses the filter (text or AST), and
+   checks `limit` (1 to 1000), `cursor` and `locale`. A bad filter is a 400 with a clear message.
+3. **`authorize` still runs.** The route decides who can reach the page; `authorize` decides what the read
+   returns. A member who calls the route directly gets a 403.
+
+The read [writes its `audit_log.viewed` entry](/docs/reading/querying/#every-read-is-logged) as the reader from the session, so the log shows which person looked.
+
+## What the browser receives
+
+`toDTOPage(page)` turns what `query()` returns into plain JSON. `toDTO(entry)` does the same for one entry.
+
+```ts twoslash title="dto.ts"
+import { toDTOPage } from 'auditeur';
+import type { QueryPage } from 'auditeur';
+
+declare const page: QueryPage; // what audit.query() returned
+
+const body = toDTOPage(page);
+//    ^?
+```
+
+`AuditEntryDTO` has the same shape as the entry view: `action`, `label`, `description`, `actor`, `target`,
+`changes`, `metadata`, the times and the [seal](/docs/getting-started/how-it-works/#sealing-and-the-sealer). A view is almost always plain JSON already (description values
+always are). `toDTO` also covers a value that an upcast put in which JSON cannot hold: a `Date` becomes its ISO
+string, a `bigint` a string.
+
+Hidden values stay hidden objects. For Jon (support, `pii: 'mask'`) the browser receives:
+
+```json
+{
+  "action": "member.role_updated",
+  "label": "Role changed",
+  "actor": { "type": "user", "user": { "id": "usr_ada", "email": { "$redacted": "pii" }, "name": { "$redacted": "pii" } } },
+  "affectedUser": { "id": "usr_lin", "email": { "$redacted": "pii" }, "name": { "$redacted": "pii" } }
+}
+```
+
+Ada's email was never decrypted for this read, so it is not anywhere in the response. The browser can still tell
+"hidden from you" (`pii`, `sensitive`), "erased" and "empty" (`null`) apart, and show each one differently.
+
+:::warning[What you send is what they can see]
+Anything in the JSON is readable in the browser's developer tools, whatever your UI shows. Do not read with
+`pii: 'decrypt'` and then hide values in the UI. Give each reader the permission they should have in
+`authorize`, and send the result as it is.
+:::
+
+## The input schemas
+
+`auditeur/schemas` holds a validator for each kind of input a browser sends. They follow
+[Standard Schema](https://standardschema.dev), so any library that reads Standard Schema accepts them as they
+are, such as [SvelteKit remote functions](/docs/ui/sveltekit/#read-pages-with-remote-functions). You can also call them yourself with `['~standard'].validate()`, as in
+the route above.
+
+| Schema              | Accepts                                                          | Used for                                        |
+| ------------------- | ---------------------------------------------------------------- | ----------------------------------------------- |
+| `QueryInput`        | `{ filter?, cursor?, limit?, locale? }`                          | a page of entries                               |
+| `ExportInput`       | `{ filter?, format: 'csv' \| 'ndjson', locale? }`                | an [export](/docs/reading/describing/#exports)  |
+| `PresetsInput`      | `{ locale? }`                                                    | saved questions, see [below](#sources-for-a-ui) |
+| `CreateStreamInput` | `{ destination: { type, config }, filter?, pii?, from? }`        | a new [stream](/docs/delivery/streams/)         |
+| `UpdateStreamInput` | `{ id, destination?, filter?, pii? }`; `filter: null` removes it | a stream change                                 |
+| `StreamIdInput`     | `{ id }`                                                         | pause, resume, remove or test a stream          |
+
+- `filter` may be filter text or a `FilterAst`. The output always holds a checked `FilterAst`.
+- An unknown key is an error, so a typo such as `limt` is not silently ignored.
+- None of them accepts a tenant. Take it from the session.
+- `QueryInput` has no `order`: a screen reads newest first. Pass `order` yourself on the server if you need it.
+
+A stream's `destination` is data, `{ type, config }`. Turn it into a real destination on the server with
+`destinationFromSpec()` from `auditeur/destinations`, or with your own types.
+
+## The filter in the browser
+
+The browser should tell a person their filter is wrong while they type, not after a round trip. `auditeur/filter`
+is the filter parser and nothing else (no database code, no crypto), so the browser can check a filter exactly as
+the server will:
+
+```ts twoslash title="filter-box.ts"
+import {
+  AuditFilterError,
+  FILTER_ERROR_TEXTS,
+  filterErrorText,
+  parseFilter,
+} from 'auditeur/filter';
+import type { FilterAst } from 'auditeur/filter';
+
+export function check(text: string): { ast: FilterAst } | { error: string } {
+  try {
+    return { ast: parseFilter(text) };
+  } catch (error) {
+    if (error instanceof AuditFilterError) {
+      return { error: filterErrorText(error.problem, FILTER_ERROR_TEXTS.de) };
+    }
+
+    throw error;
+  }
+}
+```
+
+Use it with a wrong key, and read the lists the filter language is made from:
+
+```ts twoslash title="filter-box.ts"
+import { FILTER_KEYS, FILTER_VALUES } from 'auditeur/filter';
+import type { FilterAst } from 'auditeur/filter';
+declare function check(text: string): { ast: FilterAst } | { error: string };
+// ---cut---
+check('land:DE');
+// { error: 'Es gibt keinen Filter „land:“' }
+
+FILTER_KEYS;
+// ^?
+
+FILTER_VALUES.outcome;
+// ['allowed', 'denied']
+```
+
+- `parseFilter`, `formatFilter`, `normalizeFilter` and the `filter()` builder work as on the server (see
+  [the filter language](/docs/reading/querying/#the-filter-language)).
+- `FILTER_KEYS` lists every key, and `FILTER_VALUES` the fixed values of `actor_type`, `outcome` and `sealed`:
+  use them for autocomplete.
+- `AuditFilterError.message` is in English, for logs. Its `problem` holds a code and the values, such as
+  `{ code: 'badValue', key: 'country', value: 'ghana' }`. `filterErrorText(problem, text)` turns it into a
+  sentence. `FILTER_ERROR_TEXTS` holds the texts in the 12 languages of the catalog (`en`, `de`, `fr`, `es`,
+  `pt-BR`, `ja`, `zh-CN`, `it`, `nl`, `ko`, `ar`, `he`); without `text`, it is English. Both work with any
+  framework, or none. For another language, write a `FilterErrorText` of your own from the codes in
+  [when a filter is wrong](/docs/reading/querying/#when-a-filter-is-wrong). `@auditeur/svelte` uses the same
+  texts: each of its translations has them as `filterErrors`.
+
+Send the browser's text or its `FilterAst` to the server; `QueryInput` parses it again there. The browser's check
+is for the person; the server's check is the one that counts.
+
+## Sources for a UI
+
+`AuditSource` (from `auditeur/schemas`) describes what an audit log screen needs from your server, as plain async
+functions: `query`, and optionally `export` and `presets`. `AuditStreamsSource` does the same for managing
+streams: `list`, `create`, `update`, `pause`, `resume`, `remove` and `test`. How you fulfil them is up to you:
+`fetch`, remote functions, tRPC. With `fetch` and the route above:
+
+```ts twoslash title="audit-source.ts"
+import type { AuditPageDTO } from 'auditeur';
+import type { AuditSource } from 'auditeur/schemas';
+
+export const source: AuditSource = {
+  async query(input) {
+    const response = await fetch('/api/audit/query', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+
+    if (!response.ok) throw new Error(`Audit log query failed: ${response.status}`);
+
+    return (await response.json()) as AuditPageDTO;
+  },
+};
+```
+
+The ready-made SvelteKit page and its shadcn-svelte blocks read through these sources: see
+[the SvelteKit audit page](/docs/ui/sveltekit/).
+
+`presets` gives a screen saved questions, such as "Every privilege change in the period", each with its filter.
+`presetsOf(pack, locale)` from `auditeur` turns a [compliance pack](/docs/compliance/packs/)'s evidence questions
+into presets: `{ question, filter, control }`, each filter once. The built-in packs have their questions in the same
+12 languages; a language a pack lacks falls back the way labels do, then to English.
+
+```ts twoslash title="presets.ts"
+import { presetsOf } from 'auditeur';
+import { soc2 } from 'auditeur/packs/soc2';
+
+const presets = presetsOf(soc2, 'de');
+//    ^?
+```

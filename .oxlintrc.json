@@ -15,7 +15,10 @@
     "**/.svelte-kit/**",
     ".codex/**",
     ".claude/**",
-    "lint-staged.config.js"
+    "lint-staged.config.js",
+    "shadcn-registries/*/src/lib/components/ui/**",
+    "examples/sveltekit/src/lib/components/**",
+    "website/src/lib/components/ui/**"
   ],
   "rules": {
     "curly": ["error", "multi-line", "consistent"],
@@ -114,9 +117,68 @@
     "auditeur/padding-after-guard-clause": "error",
     "auditeur/padding-after-object-literal-declaration": "error",
     "auditeur/padding-before-final-return": ["error", { "minStatements": 5 }],
+    "auditeur/single-line-ternary": "error",
     "auditeur/switch-case-padding": ["error", { "minCases": 3 }]
   },
   "overrides": [
+    {
+      "files": ["**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../*", "../**"],
+                "message": "Import with an alias, or from the same folder with './'."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.config.ts", "**/.storybook/**"],
+      "rules": { "no-restricted-imports": "off" }
+    },
+    {
+      "files": ["shadcn-registries/*/src/lib/registry/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../*", "../**", "!../audit-shared/*"],
+                "message": "Blocks are installed as sibling folders: only '../audit-shared/' may be reached with '../'."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "packages/*/src/**",
+        "packages/*/test/**",
+        "packages/*/type-tests/**",
+        "packages/*/bench/**",
+        "packages/*/chaos/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../*", "../**"],
+                "message": "Import from the package's src with '~/', or from the same folder with './'."
+              }
+            ]
+          }
+        ]
+      }
+    },
     {
       "files": ["**/*.svelte"],
       "rules": {

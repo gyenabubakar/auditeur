@@ -1,0 +1,533 @@
+---
+title: 'Querying the log'
+description: 'Read audit entries with a small filter language, page through them, decide who sees personal data, and see how every read is logged.'
+---
+
+You read the log by asking it a question, such as "every role change Ada made in March" or "everything that was
+refused from Germany". Each question is one filter, passed to `audit.query()`.
+
+This page uses one instance. It is the same one you made in [setup](/docs/getting-started/setup/):
+
+```ts twoslash title="audit.ts"
+import { auditeur } from 'auditeur';
+import { MemberRemoved, MemberRoleUpdated } from 'auditeur/events/members';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import pg from 'pg';
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: { MemberRoleUpdated, MemberRemoved },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+## A first query
+
+A read always has a reader: the person or program asking. `audit.bind()` fixes the reader's
+[context](/docs/getting-started/how-it-works/#context) (their [tenant](/docs/getting-started/how-it-works/#tenant)
+and who they are), and returns the read and write methods with that context. Inside a request that already runs in `audit.context.run()`, you
+can call `audit.query()` directly.
+
+```ts twoslash title="read.ts"
+import { auditeur } from 'auditeur';
+import { MemberRemoved, MemberRoleUpdated } from 'auditeur/events/members';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: { MemberRoleUpdated, MemberRemoved },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+const asAda = audit.bind({
+  tenantId: 'tenant_acme',
+  actor: { type: 'user', id: 'usr_ada' },
+});
+
+const page = await asAda.query({ filter: 'action:member.* created:2026-03' });
+//    ^?
+
+const first = page.entries[0];
+//    ^?
+```
+
+`page.entries` holds up to 50 [entries](/docs/getting-started/how-it-works/#entry), newest first. Each one is a
+view: decrypted as far as this reader may see, brought to the event's current version, and with a `label` and a
+`description` added. This is one of them, for Ada, shortened:
+
+```json
+{
+  "id": "01M9G1Z7MTF4BZ0AGE0P98BPKK",
+  "tenantId": "tenant_acme",
+  "action": "member.role_updated",
+  "label": "Role changed",
+  "outcome": "allowed",
+  "actor": { "type": "user", "user": { "id": "usr_ada", "email": "ada@acme.dev", "name": "Ada Moreau" } },
+  "target": { "type": "member", "id": "usr_lin", "name": "Lin Park" },
+  "affectedUser": { "id": "usr_lin", "email": "lin@acme.dev", "name": "Lin Park" },
+  "changes": { "fields": ["role"], "before": { "role": "member" }, "after": { "role": "admin" } },
+  "origin": { "ip": "203.0.113.7", "userAgent": null, "country": "GH" },
+  "occurredAt": "2026-03-12T09:30:00.000Z",
+  "seal": { "sequence": 4821, "prevHash": "41d08ac9…", "hash": "9f3c51e0…", "sealedAt": "2026-03-12T09:30:01.204Z" },
+  "description": [
+    { "kind": "actor", "actor": { "type": "user", "user": { "id": "usr_ada", "email": "ada@acme.dev", "name": "Ada Moreau" } } },
+    { "kind": "text", "text": " changed the role of " },
+    { "kind": "user", "user": { "id": "usr_lin", "email": "lin@acme.dev", "name": "Lin Park" } },
+    { "kind": "text", "text": " to " },
+    { "kind": "value", "value": "admin" }
+  ]
+}
+```
+
+The `description` is a list of parts, so a UI can turn the actor into a link. As plain text it reads "Ada Moreau
+changed the role of Lin Park to admin". It is explained in
+[Descriptions, versions and exports](/docs/reading/describing/).
+
+## The filter language
+
+A filter is a list of `key:value` terms with spaces between them. There are fourteen keys:
+
+| Key              | What it matches                                                                       | Example                 |
+| ---------------- | ------------------------------------------------------------------------------------- | ----------------------- |
+| `actor:`         | who did it: a user ID, an API key ID, or an email                                     | `actor:usr_ada`         |
+| `actor_type:`    | the kind of actor: `user`, `api_key`, `system`, `agent`, `impersonation`, `anonymous` | `actor_type:agent`      |
+| `agent:`         | one AI agent: its ID                                                                  | `agent:conn_8f2c91`     |
+| `agent_name:`    | an AI agent's name, which can be a claim of the client: use `agent:` to be sure       | `agent_name:Claude`     |
+| `call:`          | every entry written during one agent tool call, and the call's own entry              | `call:01M9XRTZP2GBF1TK` |
+| `action:`        | one action, or a whole category with `.*`                                             | `action:member.*`       |
+| `outcome:`       | `allowed` or `denied`                                                                 | `outcome:denied`        |
+| `affected_user:` | the person it was done to: a user ID or an email                                      | `affected_user:usr_lin` |
+| `target:`        | the target's type, or the target's ID                                                 | `target:member`         |
+| `changed:`       | a field that changed                                                                  | `changed:role`          |
+| `country:`       | where the request came from, two capital letters                                      | `country:DE`            |
+| `request_id:`    | every entry of one request                                                            | `request_id:req_8f2c91` |
+| `created:`       | when it happened (see [dates](#dates))                                                | `created:2026-03`       |
+| `sealed:`        | `true` or `false`: whether the entry is in the hash chain yet                         | `sealed:false`          |
+
+`sealed:false` finds entries that are written but not [sealed](/docs/getting-started/how-it-works/#sealing-and-the-sealer)
+yet: they are not linked into the [hash chain](/docs/getting-started/how-it-works/#hash-chain), so they are not
+tamper-evident yet.
+
+### One term at a time
+
+| Filter                       | What it finds                                                                              |
+| ---------------------------- | ------------------------------------------------------------------------------------------ |
+| `action:member.*`            | every member event: invited, joined, role changed, removed and so on                       |
+| `action:member.role_updated` | role changes only                                                                          |
+| `action:audit_log.*`         | the log's own entries: who read it and who exported it                                     |
+| `actor:usr_ada`              | what Ada did, also what an agent did for her, and what she did while impersonating someone |
+| `actor:ada@acme.dev`         | the same, found by her email                                                               |
+| `actor:ci-deploy`            | what the API key with the ID `ci-deploy` did                                               |
+| `actor_type:agent`           | what AI agents such as `support-bot` did                                                   |
+| `agent:conn_8f2c91`          | what the agent with the ID `conn_8f2c91` did                                               |
+| `agent_name:Claude`          | what agents that call themselves `Claude` did                                              |
+| `call:01M9XRTZP2GBF1TK…`     | one agent tool call and everything it wrote. See [AI agents and MCP](/docs/ai-agents/)     |
+| `outcome:denied`             | every attempt that was refused                                                             |
+| `affected_user:lin@acme.dev` | everything done to Lin                                                                     |
+| `target:member`              | every entry whose target is a member                                                       |
+| `target:usr_lin`             | every entry whose target has the ID `usr_lin`                                              |
+| `changed:role`               | entries where the `role` field changed                                                     |
+| `country:DE`                 | what came from Germany                                                                     |
+| `sealed:false`               | entries the sealer has not sealed yet                                                      |
+
+### Combining terms
+
+The rule is short: **several values of one key mean "or", different keys mean "and"**.
+
+| Filter                                                     | What it finds                               |
+| ---------------------------------------------------------- | ------------------------------------------- |
+| `action:member.* outcome:denied`                           | member actions that were refused            |
+| `action:member.removed action:api_key.revoked`             | members removed, or API keys revoked        |
+| `actor:usr_ada action:member.role_updated created:2026-03` | role changes Ada made in March 2026         |
+| `actor:usr_ada actor_type:agent`                           | what AI agents did for Ada                  |
+| `outcome:denied country:DE created:>=2026-11`              | refusals from Germany since 1 November 2026 |
+| `affected_user:usr_lin affected_user:usr_sam changed:role` | role changes for Lin or Sam                 |
+
+There is no "not", no "or" between different keys, and no free-text search. A bare word such as `ada` is an
+error that lists the keys. This keeps every filter fast (each key has an index) and means a filter
+always says exactly what it asks.
+
+A value with spaces goes in double quotes, such as `target:"Q3 report"`. Inside quotes, `\"` is a quote.
+
+### What `actor:` matches
+
+`actor:` compares one ID per entry. Which ID depends on the kind of actor:
+
+| Actor type            | `actor:` matches                                       |
+| --------------------- | ------------------------------------------------------ |
+| `user`                | the user's ID                                          |
+| `api_key`             | the key's ID (not the user who issued it)              |
+| `agent`               | the ID of the user it acted for (`onBehalfOf`), if any |
+| `impersonation`       | the operator: the person who did the impersonating     |
+| `system`, `anonymous` | nothing                                                |
+
+So an agent's or a system's name, such as `support-bot`, is not searchable with `actor:`. Use `actor_type:agent`
+and look at the actor in the result.
+
+### Dates
+
+`created:` is when the thing happened: for an event with `source: 'external'` (such as a [payment webhook](/docs/integrations/stripe/)), the time
+the caller gave; for every other event, the time it was written. Every date is UTC. A date names
+a whole period, and each form becomes a range: from (included) and until (not included).
+
+| Filter                           | Range                                                           |
+| -------------------------------- | --------------------------------------------------------------- |
+| `created:2026`                   | `2026-01-01T00:00:00.000Z` until `2027-01-01T00:00:00.000Z`     |
+| `created:2026-03`                | the whole of March 2026                                         |
+| `created:2026-03-12`             | the whole of 12 March 2026                                      |
+| `created:2026-03-12T09:30:00Z`   | that one millisecond (a time must have a zone: `Z` or `+01:00`) |
+| `created:2026-03-01..2026-03-15` | 1 March until the end of 15 March: the last day is included     |
+| `created:2026-03..`              | from 1 March on                                                 |
+| `created:..2026-03`              | until the end of March                                          |
+| `created:>=2026-03`              | from 1 March on                                                 |
+| `created:>2026-03`               | after March: from 1 April on                                    |
+| `created:<2026-04`               | before April                                                    |
+| `created:<=2026-03`              | until the end of March                                          |
+
+Two `created:` terms mean "or", like any key: `created:2026-01 created:2026-03` is January or March.
+
+### When a filter is wrong
+
+A filter that does not parse throws `AuditFilterError` (a kind of `AuditValidationError`). Its `message` is in
+English, for logs. Its `problem` is plain data, so a UI can explain it in the reader's own language:
+
+| You write                  | `problem`                                                   | `message`                                                                                   |
+| -------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `ada`                      | `{ code: 'notAFilter', token: 'ada' }`                      | `"ada" is not a filter. There is no free-text search: use key:value, with one of actor:, …` |
+| `who:ada`                  | `{ code: 'unknownKey', key: 'who' }`                        | `Unknown filter key "who:". Use one of actor:, …`                                           |
+| `actor:`                   | `{ code: 'noValue', key: 'actor' }`                         | `actor: needs a value`                                                                      |
+| `country:ghana`            | `{ code: 'badValue', key: 'country', value: 'ghana' }`      | `country: is two capital letters, like GH, not "ghana"`                                     |
+| `action:Member.*`          | `{ code: 'badValue', key: 'action', value: 'Member.*' }`    | `action: is an action like member.role_updated, or a category like member.*, …`             |
+| `created:2026-02-30`       | `{ code: 'badValue', key: 'created', value: '2026-02-30' }` | `created: takes 2026, 2026-03, 2026-03-12, a time, …`                                       |
+| `created:2026-04..2026-03` | `{ code: 'emptyRange', from: '…', to: '…' }`                | `created: … is not before …`                                                                |
+| `actor:"ada`               | `{ code: 'unclosedQuote' }`                                 | `A quoted filter value is not closed`                                                       |
+
+A value with a control character, such as a newline, is `controlCharacters`. The values of `actor_type:`,
+`outcome:` and `sealed:` are checked too (`badValue`).
+
+```ts twoslash title="check-filter.ts"
+import { AuditFilterError, parseFilter } from 'auditeur';
+
+try {
+  parseFilter('country:ghana');
+} catch (error) {
+  if (error instanceof AuditFilterError) {
+    error.problem;
+    //    ^?
+  }
+}
+```
+
+An unknown email is not an error. `actor:nobody@acme.dev` finds no entries.
+
+### Text, builder or object
+
+A filter can be written three ways. All three give the same `FilterAst`, which is plain data: you can store it,
+or send it from a browser to your server.
+
+```ts twoslash title="filters.ts"
+import { filter, formatFilter, parseFilter } from 'auditeur';
+import type { FilterInput } from 'auditeur';
+
+const fromText = parseFilter('action:member.* outcome:denied created:2026-03');
+//    ^?
+
+const fromBuilder = filter().action('member.*').outcome('denied').created('2026-03').ast;
+
+const fromObject: FilterInput = {
+  action: 'member.*',
+  outcome: 'denied',
+  created: { gte: '2026-03-01', lt: '2026-04-01' },
+};
+
+formatFilter(fromText);
+// 'action:member.* outcome:denied created:2026-03-01T00:00:00.000Z..2026-03-31T23:59:59.999Z'
+```
+
+In the object form, a single value needs no array, and `created` is a range with `gte` (from, included) and
+`lt` (until, not included). `query()` takes any of the three as `filter`. `formatFilter()` turns an AST back into text that parses to the same AST;
+dates come back as full times. The builder checks values as it goes, so `filter().country('ghana')` throws the
+same `AuditFilterError`.
+
+## Searching by email
+
+`actor:ada@acme.dev` works, yet Auditeur never stores Ada's email in clear and never compares it in clear. When an
+entry names a person with an email, Auditeur also keeps a keyed hash of that email (an HMAC under the tenant's own
+index key) next to the person's ID. This list of hashes is the subject directory.
+
+A query with an email hashes it the same way, looks up the IDs, and searches by ID. Emails are trimmed and
+lowercased first, so `Ada@Acme.dev` finds Ada too. The hash cannot be turned back into the email, and it is
+useless without the tenant's key.
+
+## Pages and order
+
+A page holds 50 entries by default. `limit` takes 1 to 1000. When there are more, `nextCursor` is a string;
+pass it back as `cursor` for the next page. On the last page it is `null`.
+
+```ts twoslash title="every-page.ts"
+import { auditeur } from 'auditeur';
+import { MemberRemoved, MemberRoleUpdated } from 'auditeur/events/members';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: { MemberRoleUpdated, MemberRemoved },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+const asAda = audit.bind({
+  tenantId: 'tenant_acme',
+  actor: { type: 'user', id: 'usr_ada' },
+});
+// ---cut---
+let cursor: string | null = null;
+let refused = 0;
+
+do {
+  const page = await asAda.query({ filter: 'outcome:denied created:2026', limit: 500, cursor });
+
+  refused += page.entries.length;
+  cursor = page.nextCursor;
+} while (cursor !== null);
+```
+
+A cursor remembers the position of the last entry, not a page number. New entries that arrive while you page do
+not move later pages, so nothing is skipped and nothing comes twice.
+
+There are two orders:
+
+- `order: 'newest'` (the default): by when it happened, newest first. This is what people want on a screen.
+- `order: 'sequence'`: only [sealed](/docs/getting-started/how-it-works/#sealing-and-the-sealer) entries, in the
+  order of the chain, oldest first. This is how an auditor walks the chain.
+
+A cursor only works with the order it came from. A cursor from the other order throws `AuditValidationError`, and so does a cursor that was not made by
+`query()` (a made-up position, not a time and an ID).
+
+To fetch every entry for a file, use [`export()`](/docs/reading/describing/#exports) instead of a loop: it pages
+for you and streams the result.
+
+## One event, typed
+
+`audit.query()` cannot know which event each entry is, so `changes` and `metadata` are loosely typed. Ask one
+event instead, with `audit.read.Event()`, and they get that event's types:
+
+```ts twoslash title="role-changes.ts"
+import { auditeur } from 'auditeur';
+import { MemberRemoved, MemberRoleUpdated } from 'auditeur/events/members';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: { MemberRoleUpdated, MemberRemoved },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+const reader = { tenantId: 'tenant_acme', actor: { type: 'user', id: 'usr_ada' } } as const;
+
+const page = await audit.context.run(reader, () =>
+  audit.read.MemberRoleUpdated({ filter: 'actor:usr_ada created:2026-03' }),
+);
+
+const role = page.entries[0]?.changes?.after?.role;
+//    ^?
+```
+
+The types follow what a reader really gets. A field marked `pii()` or `sensitive()` is `string | Redacted` (for a
+string), because a masked or erased value comes back as `{ $redacted: … }`. So `isRedacted()` it before you use it
+as text, as shown under [who may read what](#who-may-read-what). A `secret()` field is its `MaskedSecret`, never the value.
+
+`audit.read.Event()` takes the same options as `query()`. It always replaces `action:` with its own action, so an `action:` in the
+filter has no effect. It reads as the reader of the current context, so call it inside `audit.context.run()`, as
+here, or inside a request that already runs in one. On a bound instance, `audit.bind(reader).read.Event()`, it reads
+as the bound reader. Only events in the instance's `events` have a method.
+
+## Who may read what
+
+By default, every read is allowed. Personal data comes back decrypted, values marked `sensitive()` come back
+hidden, and a reader can only read their own tenant. Most apps need more than that: an admin sees everything, a
+support person sees what happened but not who it was, a member sees nothing.
+
+You decide this in one place, the `authorize` option. It runs inside every read, before anything is read. First, the setup, with your app's own lookup of the reader's role:
+
+```ts twoslash title="audit.ts"
+import { auditeur } from 'auditeur';
+import { MemberRemoved, MemberRoleUpdated } from 'auditeur/events/members';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import pg from 'pg';
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+
+// Your app's own lookup: the reader's role in a workspace, or null.
+declare function roleIn(tenantId: string, userId: string): Promise<'admin' | 'member' | 'support' | null>;
+```
+
+The rule goes in `authorize`. It allows admins, and masks personal data for support:
+
+```ts twoslash title="audit.ts"
+import { auditeur } from 'auditeur';
+import { MemberRemoved, MemberRoleUpdated } from 'auditeur/events/members';
+import { pgAdapter } from '@auditeur/postgres/pg';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+declare function roleIn(tenantId: string, userId: string): Promise<'admin' | 'member' | 'support' | null>;
+// ---cut---
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: { MemberRoleUpdated, MemberRemoved },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  authorize: async ({ reader, tenantId, operation }) => {
+    const actor = reader?.actor;
+
+    if (actor?.type !== 'user') return { allow: false };
+
+    const role = await roleIn(tenantId, 'id' in actor ? actor.id : actor.user.id);
+
+    if (role === 'admin') return { allow: true, pii: 'decrypt' };
+    if (role === 'support') return { allow: operation === 'query', pii: 'mask' };
+
+    return { allow: false };
+  },
+});
+```
+
+`authorize` gets the reader's context (`undefined` when the read runs outside any context, such as in a job), the
+tenant to be read, the `operation`, and the read's `filter` as a `FilterAst` (such as `{ affectedUser: ['usr_ada'] }`).
+The filter lets a rule allow a narrow read that it would refuse in full, such as a person reading only the entries
+about themselves (the [better-auth plugin](/docs/integrations/better-auth/#a-persons-own-activity) has a helper for
+that). It returns a `ReadPermission`:
+
+| Field         | Values                | Default     | Meaning                                                               |
+| ------------- | --------------------- | ----------- | --------------------------------------------------------------------- |
+| `allow`       | `true`, `false`       | (required)  | `false` throws `AuditPermissionError` and nothing is read             |
+| `pii`         | `'decrypt'`, `'mask'` | `'decrypt'` | personal data: names, emails, IP addresses, and fields marked `pii()` |
+| `sensitive`   | `'decrypt'`, `'mask'` | `'mask'`    | fields marked `sensitive()`, such as a free-text reason               |
+| `crossTenant` | `true`, `false`       | `false`     | may this reader read a tenant other than the one in their context     |
+
+`pii()` and `sensitive()` are explained in
+[Personal data markers](/docs/getting-started/how-it-works/#personal-data-markers).
+
+The operations are `query` (`query()`), `export` (`export()`, `exportStream()` and `exportBundle()`),
+`subject_export` (`exportForSubject()`, a person's own data for their [access request](/docs/privacy/requests/#access-requests)) and `evidence`
+([`evidence()`](/docs/compliance/evidence/) and `evidenceExport()`). No read skips it.
+
+### The same entry, read two ways
+
+Here is the role change from above, read by Ada (an admin, `pii: 'decrypt'`) and by Jon (support staff,
+`pii: 'mask'`). Only the personal data changes:
+
+```json title="Ada reads it"
+{
+  "actor": { "type": "user", "user": { "id": "usr_ada", "email": "ada@acme.dev", "name": "Ada Moreau" } },
+  "target": { "type": "member", "id": "usr_lin", "name": "Lin Park" },
+  "affectedUser": { "id": "usr_lin", "email": "lin@acme.dev", "name": "Lin Park" },
+  "changes": { "fields": ["role"], "before": { "role": "member" }, "after": { "role": "admin" } },
+  "origin": { "ip": "203.0.113.7", "userAgent": null, "country": "GH" }
+}
+```
+
+Jon reads the same entry with the personal data hidden:
+
+```json title="Jon reads it"
+{
+  "actor": { "type": "user", "user": { "id": "usr_ada", "email": { "$redacted": "pii" }, "name": { "$redacted": "pii" } } },
+  "target": { "type": "member", "id": "usr_lin", "name": { "$redacted": "pii" } },
+  "affectedUser": { "id": "usr_lin", "email": { "$redacted": "pii" }, "name": { "$redacted": "pii" } },
+  "changes": { "fields": ["role"], "before": { "role": "member" }, "after": { "role": "admin" } },
+  "origin": { "ip": { "$redacted": "pii" }, "userAgent": null, "country": "GH" }
+}
+```
+
+Ada's description reads "Ada Moreau changed the role of Lin Park to admin". Jon's reads "usr_ada changed the role
+of usr_lin to admin": with the name and email hidden, a person shows as their ID.
+
+IDs, the action, the outcome, the country and the times are never encrypted, so a masked reader still sees what
+happened and when. A hidden value is never `null`. It is a small object that says why:
+
+| Value                          | Meaning                                                                                                                          |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `{ "$redacted": "pii" }`       | personal data, hidden from this reader                                                                                           |
+| `{ "$redacted": "sensitive" }` | a `sensitive()` value, hidden from this reader                                                                                   |
+| `{ "$redacted": "erased" }`    | the key was destroyed: nobody can read it any more (see [erasure](/docs/getting-started/how-it-works/#erasure-crypto-shredding)) |
+| `null`                         | there was no value                                                                                                               |
+
+So a UI can say "hidden", "erased" and "empty" apart. `isRedacted(value)` checks for one:
+
+```ts twoslash title="show-email.ts"
+import { isRedacted } from 'auditeur';
+import type { UserView } from 'auditeur';
+
+function emailOf(user: UserView): string {
+  if (isRedacted(user.email)) return user.email.$redacted === 'erased' ? 'erased' : 'hidden';
+
+  return user.email ?? '—';
+}
+```
+
+:::warning[Masking happens on the server]
+A masked value is never decrypted for that read. Do not decrypt for everyone and hide values in the UI: whatever
+`query()` returns, the browser can see. Give each reader the permission they should have.
+:::
+
+### Tenants
+
+A reader whose context is tenant A cannot read tenant B: `query({ tenantId: 'tenant_b' })` throws
+`AuditPermissionError`, unless `authorize` returns `crossTenant: true` for that reader. Use it for your own staff
+tools, never for a customer.
+
+`authorize` only covers reads. Calls that change or manage a tenant (`streams.*`, [`hold()`](/docs/privacy/holds/), `release()`,
+`erase()`, `redact()`, [`purge()`](/docs/privacy/retention/#purge) and the like) do not ask it: your routes decide who may make them. They still
+refuse, with `AuditPermissionError`, a `tenantId` of tenant B inside a context of tenant A, even with
+`crossTenant`. Code that works on every tenant, such as a nightly job, runs outside any context.
+
+`authorize` is not your route's access check. It decides what a read returns, once the call is made. Your routes
+still decide who can reach the audit page at all.
+
+## Every read is logged
+
+Who looked at the log is itself audit data: an auditor will ask who read personal data, and when. So each read
+writes a normal entry into the same log, as the reader, in the tenant read:
+
+| Call                             | Entry written                  | Metadata                                                                     |
+| -------------------------------- | ------------------------------ | ---------------------------------------------------------------------------- |
+| `query()`                        | `audit_log.viewed`             | `filter`, `order`, `count`                                                   |
+| `export()`, `exportStream()`     | `audit_log.exported`           | `filter`, `format`, `count`, `complete`                                      |
+| `exportBundle()`                 | `audit_log.exported`           | `format: 'bundle'`, `count`, `complete`                                      |
+| `evidence()`, `evidenceExport()` | `audit_log.evidence_generated` | `pack`, `packVersion`, `control`, `period`, `counts`, `exported`, `complete` |
+
+This is the entry Jon's query above wrote:
+
+```json
+{
+  "action": "audit_log.viewed",
+  "label": "Audit log viewed",
+  "actor": { "type": "user", "user": { "id": "usr_jon", "email": "jon@acme.dev", "name": "Jon Reyes" } },
+  "metadata": {
+    "filter": "action:member.* actor:email:b4f4525497d2f449",
+    "order": "newest",
+    "count": 1
+  }
+}
+```
+
+Look at the filter. Jon searched for `actor:ada@acme.dev`, but the log keeps `email:` and the first 16 hex
+characters of the email's keyed hash. An email stored here could never be erased, and the hash is the one the
+subject directory already holds. This is so for an email in any filter key, such as `target:ada@acme.dev`, and in
+`audit_log.exported` entries too.
+
+Paging through results would flood the log, so `query()` writes one `audit_log.viewed` entry per reader, filter
+and order every 10 minutes, however many pages they read. An export that stops early, or fails, is still logged,
+with `complete: false` and the number of entries already sent. A read that `authorize` refuses writes nothing:
+it throws before anything is read.
+
+`action:audit_log.*` finds all of these, so "who read the log last week" is one filter:
+`action:audit_log.* created:2026-12-01..2026-12-07`.
+
+## Speed
+
+Every key has an index together with the time, and every query also uses the tenant. On 10 million entries,
+a page comes back in about a millisecond for the common filters: see [performance](/docs/postgres/performance/).
+`changed:` on its own over a long time reads more rows than the other keys; add a `created:` to keep it fast.
