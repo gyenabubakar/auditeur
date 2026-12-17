@@ -24,6 +24,8 @@ export default defineConfig({
       'src/integrations/openai-agents.spec.ts',
       'src/integrations/mastra.spec.ts',
       'src/integrations/langgraph.spec.ts',
+      // Reads the source from disk with the TypeScript compiler, which is too big for workerd.
+      'src/no-top-level-await.spec.ts',
     ],
   },
 });

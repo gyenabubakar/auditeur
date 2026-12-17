@@ -33,16 +33,20 @@ export function noteThrown(error: unknown): void {
   if (call !== undefined) call.thrown = error;
 }
 
-// Loaded once. Workers need the `nodejs_compat` flag; without it, `audit.bind()` still works.
-// A browser bundle may give an empty stand-in for the module, without the class.
-const storage: AsyncLocalStorage<ContextStore> | null = await import('node:async_hooks').then(
-  (module) => {
-    if (typeof module.AsyncLocalStorage !== 'function') return null;
+const storage = contextStorage();
 
-    return new module.AsyncLocalStorage<ContextStore>();
-  },
-  () => null,
-);
+/**
+ * Made once, with no top-level `await`: one would make every module that imports auditeur load
+ * asynchronously, and break apps whose bundles have import cycles. Workers need the
+ * `nodejs_compat` flag; without it, or in a browser, there is none and `audit.bind()` still works.
+ */
+function contextStorage(): AsyncLocalStorage<ContextStore> | null {
+  const hooks = (globalThis as { process?: Partial<NodeProcess> }).process?.getBuiltinModule?.(
+    'node:async_hooks',
+  ) as { AsyncLocalStorage?: typeof AsyncLocalStorage } | undefined;
+
+  return typeof hooks?.AsyncLocalStorage === 'function' ? new hooks.AsyncLocalStorage() : null;
+}
 
 export function newStore(context: AuditContext, parent?: ContextStore): ContextStore {
   return {
