@@ -129,6 +129,7 @@ describe.skipIf(S3_URL === '')('S3 with Object Lock', () => {
         now: () => new Date(),
         loadModule: async () => null,
         writeFile: async () => {},
+        stopSignal: async () => {},
         env: {
           AWS_ACCESS_KEY_ID: MINIO.accessKeyId,
           AWS_SECRET_ACCESS_KEY: MINIO.secretAccessKey,

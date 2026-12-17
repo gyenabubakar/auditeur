@@ -64,8 +64,17 @@ const run = await audit.deliver({ limit: 500 });
 The worker only sends **sealed** entries. It does not seal them. A sealer must run too, as its own process or job
 (see [Running the sealer](/docs/postgres/sealer/)), or nothing reaches a stream.
 
-The worker is not part of the `auditeur` CLI, unlike the sealer. It needs your event definitions (for coalescing),
-your keys (to decrypt and mask entries) and your alert rules and destinations, which live in your code.
+The worker needs your event definitions (for coalescing), your keys (to decrypt and mask entries) and your alert
+rules and destinations, which live in your code. So unlike the sealer, its command runs on your own instance:
+`--config` names a module that exports it, as `audit` or as `default`.
+
+```bash
+npx auditeur deliver --config ./src/audit.js --watch
+```
+
+Without `--watch` it runs `deliver()` once, prints what it sent, and exits 1 if the run reported an error, such as a
+failed stream, which suits a cron job. With `--watch` it runs `startDelivery()` until Ctrl+C or `SIGTERM`. `--interval` and `--limit` set its
+`intervalMs` and `limit`. A `.ts` module works where your Node version runs TypeScript.
 
 ## In a long-running process
 

@@ -1,5 +1,5 @@
 import { AuditConfigError, auditeur } from 'auditeur';
-import type { Auditeur, RetentionOptions, UnknownTier } from 'auditeur';
+import type { Auditeur, RetentionOptions, SigningOptions, UnknownTier } from 'auditeur';
 import type { CommandOptions, LifecycleCommand } from 'auditeur/cli';
 import { postgresAdapter } from '~/adapter/postgres-adapter.ts';
 import type { Io } from './commands.ts';
@@ -14,10 +14,12 @@ export interface LifecycleOptions extends CommandOptions {
   by: string;
   retention?: string;
   defaultTier?: string;
+  /** From `--keys <file>`: public keys that check signatures, with no private key. */
+  publicKeys?: SigningOptions['publicKeys'];
 }
 
 /**
- * Builds an instance from the environment: AUDITEUR_KEK (each command writes an entry, some
+ * Builds an instance from the environment: AUDITEUR_KEK (most commands write an entry, some
  * of it encrypted), AUDITEUR_KEK_ID when the app names its KEK, AUDITEUR_PREVIOUS_KEK and
  * AUDITEUR_PREVIOUS_KEK_ID during a rotation, and, for purge, AUDITEUR_SIGNING_KEY and
  * AUDITEUR_SIGNING_KEY_ID.
@@ -30,7 +32,7 @@ function instanceFor(
   const kek = io.env.AUDITEUR_KEK;
 
   if (kek === undefined || kek === '') {
-    throw new AuditConfigError('Set AUDITEUR_KEK: this command writes an entry to the log');
+    throw new AuditConfigError("Set AUDITEUR_KEK: this command needs the app's KEK");
   }
 
   const previous = io.env.AUDITEUR_PREVIOUS_KEK;
@@ -52,6 +54,11 @@ function instanceFor(
   const kekId = io.env.AUDITEUR_KEK_ID;
   const retention = retentionOf(options);
 
+  const signing: SigningOptions = {
+    ...(signs ? { current: { keyId, privateKey } } : {}),
+    ...(options.publicKeys === undefined ? {} : { publicKeys: options.publicKeys }),
+  };
+
   const adapterOptions = options.schema === undefined ? {} : { schema: options.schema };
 
   return auditeur({
@@ -60,9 +67,19 @@ function instanceFor(
     events: {},
     // The app's KEK id, if it set one: keys wrapped under it are refused under any other id.
     keys: kekId === undefined || kekId === '' ? { kek, ...readWith } : { kek, kekId, ...readWith },
-    ...(signs ? { signing: { current: { keyId, privateKey } } } : {}),
+    ...(Object.keys(signing).length === 0 ? {} : { signing }),
     ...(retention === undefined ? {} : { retention }),
   });
+}
+
+/** The key IDs whose signatures the command's instance can check. */
+function checkable(options: LifecycleOptions, io: Io): Set<string> {
+  const ids = new Set(Object.keys(options.publicKeys ?? {}));
+  const keyId = io.env.AUDITEUR_SIGNING_KEY_ID;
+
+  if (io.env.AUDITEUR_SIGNING_KEY && keyId) ids.add(keyId);
+
+  return ids;
 }
 
 /** `--retention standard=1y,noisy=90d --default-tier standard`. */
@@ -143,6 +160,60 @@ export async function runLifecycle(
         print(await audit.release({ holdId: options.hold as string }));
 
         return 0;
+
+      case 'holds':
+        print(await audit.holds({ active: options.all !== true }));
+
+        return 0;
+
+      case 'certificate': {
+        const certificate = await audit.erasureCertificate({ eventId: options.entry as string });
+
+        if (certificate === null) {
+          io.err(`No erasure certificate for entry ${String(options.entry)}.\n`);
+
+          return 1;
+        }
+
+        print(certificate);
+
+        // erasureCertificate() checks it only with a key it knows: --keys, or the signing key.
+        if (!checkable(options, io).has(certificate.keyId)) {
+          io.err(
+            `Its signature was not checked: pass --keys with your public keys, including ${certificate.keyId}.\n`,
+          );
+        }
+
+        return 0;
+      }
+
+      case 'export-bundle': {
+        let first = true;
+
+        for await (const line of audit.exportBundle({
+          tenantId: options.tenant!,
+          ...(options.from === undefined ? {} : { from: options.from as number }),
+          ...(options.to === undefined ? {} : { to: options.to as number }),
+          ...(options.entry === undefined ? {} : { eventId: options.entry as string }),
+        })) {
+          if (first) {
+            first = false;
+
+            const { from, to } = JSON.parse(line) as { from: number; to: number };
+
+            // verify --bundle refuses a bundle with no entries, so do not hand one out.
+            if (to < from) {
+              io.err(`Nothing sealed in ${options.tenant!} from sequence ${from}.\n`);
+
+              return 1;
+            }
+          }
+
+          io.out(line);
+        }
+
+        return 0;
+      }
 
       case 'erase':
         print(

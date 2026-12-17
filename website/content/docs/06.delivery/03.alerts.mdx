@@ -259,8 +259,8 @@ stuffing), each name has its own key, so each one is written in full. Coalescing
   that rolls back is not counted. (With [split storage](/docs/delivery/split-storage/) too: the counter lives in the
   app database, next to the outbox, and the summary goes to the outbox.)
 - **Only single writes coalesce.** Entries written with `logBatch()` or `logLinked()` are always written in full.
-- **The worker must run.** The summary entry is written by `deliver()` or `startDelivery()` in your app, not by the
-  `auditeur seal` CLI: it needs the tenant's keys. Each window keeps the event's `after` from when it opened, so the
+- **The worker must run.** The summary entry is written by `deliver()` or `startDelivery()` in your app, or by
+  `npx auditeur deliver` on it, not by `auditeur seal`: it needs the tenant's keys. Each window keeps the event's `after` from when it opened, so the
   worker does not need the event's definition. With coalescing on, run the worker even
   if you have no streams or alerts. `audit.health()` warns when a window has waited more than 10 minutes for its
   summary.

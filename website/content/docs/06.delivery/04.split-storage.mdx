@@ -127,7 +127,8 @@ commit, and the entries wait in the outbox until it is back.
 | Sealing and checking: `npx auditeur seal`, `npx auditeur verify`                                                                                                                     | the log database (`--url`)                                                                                                |
 | `npx auditeur health`                                                                                                                                                                | either: `--url` picks the database, and the output shows the outbox for the app one, the unsealed entries for the log one |
 | Anything that decrypts or touches keys: `query()`, `exportForSubject()`, `evidence()`, `erase()`, `redact()`, `purge()`, `hold()`, `rewrapKeys()`, `deliver()` and `startDelivery()` | both                                                                                                                      |
-| The privacy and retention commands: `npx auditeur erase`, `purge`, `export-subject`, `rewrap-keys`, ...                                                                              | both: `--url` for the app database, `--log-url` (or `AUDITEUR_LOG_DATABASE_URL`) for the log one                          |
+| The privacy and retention commands: `npx auditeur erase`, `purge`, `export-subject`, `rewrap-keys`, `holds`, `certificate`, `export-bundle`, ...                                     | both: `--url` for the app database, `--log-url` (or `AUDITEUR_LOG_DATABASE_URL`) for the log one                          |
+| `npx auditeur deliver`, `npx auditeur forward`                                                                                                                                       | both: the `database` and `storage.log` of the instance `--config` loads                                                   |
 
 So every process that reads the log, runs the delivery worker or handles privacy requests gets the same config as the
 app: `database` and `storage: { log }`. A process given only one of the two fails at its first query with an
@@ -190,6 +191,12 @@ export async function auditJob() {
 at once while `more` is `true`, waits `intervalMs` otherwise, and has a `stop()` that waits for the run in progress.
 Copies into the log database run one at a time, under a lock there, so running a forwarder in every app instance is
 safe. It does not make copying faster.
+
+The same from the command line, on the instance your module exports, like [`deliver`](/docs/delivery/workers/):
+
+```bash
+npx auditeur forward --config ./src/audit.js --watch
+```
 
 ## Watch the outbox
 

@@ -315,11 +315,6 @@
     "queries": [],
     "errors": []
   },
-  "460ff7a9924306f0": {
-    "code": "import { generateKek } from 'auditeur';\n\nconsole.log(generateKek());",
-    "queries": [],
-    "errors": []
-  },
   "46c5ad3284961d26": {
     "code": "import { createTestAudit } from 'auditeur/testing';\nimport { MemberRemoved } from 'auditeur/events/members';\n\nconst testAudit = createTestAudit({ events: { MemberRemoved } });\n\nawait testAudit.run({ tenantId: 'tenant_acme', actor: { type: 'system', name: 'cleanup' } }, () =>\n  testAudit.log.MemberRemoved({ tx: null, target: { id: 'mem_old' }, affectedUser: { id: 'usr_old' } }),\n);\n\nawait testAudit.expectLogged(MemberRemoved, { target: { id: 'mem_old' } });",
     "queries": [],

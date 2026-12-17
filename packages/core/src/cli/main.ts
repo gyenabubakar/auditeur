@@ -74,6 +74,11 @@ try {
     database: async () => (await postgresCli())?.databaseCommands() ?? null,
     now: () => new Date(),
     env: process.env,
+    stopSignal: () =>
+      new Promise<void>((resolve) => {
+        process.once('SIGINT', () => resolve());
+        process.once('SIGTERM', () => resolve());
+      }),
     loadModule: async (path) => {
       return import(moduleUrl(path));
     },

@@ -1,4 +1,5 @@
 import { Command, CommanderError, InvalidArgumentError, Option } from 'commander';
+import { generateKek } from '~/crypto.ts';
 import { AuditConfigError } from '~/errors.ts';
 import { generateSigningKey, importSigningKey } from '~/integrity/signing.ts';
 import { verifyBundle } from '~/integrity/verify-bundle.ts';
@@ -7,6 +8,7 @@ import type { Anchor } from '~/integrity/anchor.ts';
 import type { Jwks } from '~/integrity/signing.ts';
 import { anchorFrom } from './anchor-option.ts';
 import { complianceCommands } from './compliance-commands.ts';
+import { workerCommands } from './worker-commands.ts';
 import type { Env } from './anchor-option.ts';
 
 /** Parsed options, as commander gives them to a command. */
@@ -29,6 +31,9 @@ export interface DatabaseCli {
 export type LifecycleCommand =
   | 'hold'
   | 'release'
+  | 'holds'
+  | 'certificate'
+  | 'export-bundle'
   | 'erase'
   | 'redact'
   | 'purge'
@@ -52,6 +57,8 @@ export interface CliIo {
   writeFile(path: string, content: AsyncIterable<string>): Promise<void>;
   /** The environment: `verify --anchor` reads the anchor's credentials from it. */
   env: Env;
+  /** Resolves when the user asks `deliver --watch` or `forward --watch` to stop. */
+  stopSignal(): Promise<void>;
 }
 
 /** The exit code a command sets, when it is not 0. */
@@ -82,9 +89,19 @@ function program(io: CliIo, exit: Exit): Command {
     .configureOutput({ writeOut: io.out, writeErr: io.err })
     .showHelpAfterError('(run auditeur --help for usage)');
 
-  cli
-    .command('keys')
-    .description('Signing keys for checkpoints')
+  const keys = cli.command('keys').description('Keys: the KEK, and signing keys for checkpoints');
+
+  keys
+    .command('kek')
+    .description('Make a KEK, for AUDITEUR_KEK: 32 random bytes as base64url')
+    .action(() => {
+      io.out(`${generateKek()}\n`);
+      io.err(
+        'Put it in your secret store: as AUDITEUR_KEK for a new app, or as the next KEK in a rotation, not over the current one. Back it up apart from your database backups: without it, the personal data in the log cannot be read.\n',
+      );
+    });
+
+  keys
     .command('generate')
     .description(
       'Make a signing key pair: the private key for the sealer and the purge job, the public one for all',
@@ -189,6 +206,7 @@ function program(io: CliIo, exit: Exit): Command {
 
   lifecycleCommands(cli, io, exit);
   complianceCommands(cli, io, exit);
+  workerCommands(cli, io, exit);
 
   return cli;
 }
@@ -210,12 +228,26 @@ function lifecycleCommands(cli: Command, io: CliIo, exit: Exit): void {
     ],
     ['release', 'Release a hold', (c) => c.requiredOption('--hold <id>', 'the hold id')],
     [
+      'holds',
+      'List the holds not released yet, with the id release needs',
+      (c) => c.option('--all', 'also list released holds'),
+    ],
+    [
       'erase',
       "Make a person's personal data unreadable in every entry",
       (c) =>
         c
           .requiredOption('--subject <id>', 'the person')
           .option('--ref <text>', 'your reference for the request, such as a ticket id'),
+    ],
+    [
+      'certificate',
+      "Print an erasure's signed certificate, to prove it to the person who asked",
+      (c) =>
+        keysOption(
+          c.requiredOption('--entry <id>', 'the data.erased entry, from what erase printed'),
+          'to check its signature',
+        ),
     ],
     [
       'redact',
@@ -233,6 +265,27 @@ function lifecycleCommands(cli: Command, io: CliIo, exit: Exit): void {
       'Print everything about one person as JSON, for their access request',
       (c) => c.requiredOption('--subject <id>', 'the person'),
     ],
+    [
+      'export-bundle',
+      "Print a tenant's bundle, for an auditor or verify --bundle",
+      (c) =>
+        keysOption(
+          c
+            .option('--from <sequence>', 'the first sequence (default: 1)', wholeNumber)
+            .option(
+              '--to <sequence>',
+              'the last sequence (default: the newest sealed)',
+              wholeNumber,
+            )
+            .addOption(
+              new Option(
+                '--entry <id>',
+                'instead of --from and --to: the smallest bundle that proves this entry',
+              ).conflicts(['from', 'to']),
+            ),
+          'to put in the bundle',
+        ),
+    ],
   ];
 
   function run(name: LifecycleCommand) {
@@ -248,7 +301,7 @@ function lifecycleCommands(cli: Command, io: CliIo, exit: Exit): void {
         return;
       }
 
-      exit.code = await database.lifecycle(name, options);
+      exit.code = await database.lifecycle(name, await withPublicKeys(options, io));
     };
   }
 
@@ -271,6 +324,23 @@ function lifecycleCommands(cli: Command, io: CliIo, exit: Exit): void {
     .requiredOption('--by <name>', 'who runs it, written into the entries it makes')
     .option('--batch <n>', 'keys per batch, 1 to 10000 (default: 500)')
     .action(run('rewrap-keys'));
+}
+
+function keysOption(command: Command, use: string): Command {
+  return command.option(
+    '--keys <file>',
+    `a JWKS file of your public keys (from publicKeys()), ${use}: no private key needed`,
+  );
+}
+
+/** Turns `--keys <file>` into `publicKeys`, the `signing.publicKeys` of the command's instance. */
+async function withPublicKeys(options: CommandOptions, io: CliIo): Promise<CommandOptions> {
+  if (typeof options.keys !== 'string') return options;
+
+  const jwks = JSON.parse(await io.readFile(options.keys)) as Jwks;
+  const { keys: _file, ...rest } = options;
+
+  return { ...rest, publicKeys: Object.fromEntries(jwks.keys.map((jwk) => [jwk.kid, jwk])) };
 }
 
 /** The lifecycle commands decrypt or destroy keys: with split storage they need both databases. */

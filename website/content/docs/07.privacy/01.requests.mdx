@@ -311,15 +311,26 @@ AUDITEUR_KEK=… npx auditeur redact --tenant tenant_acme --entry 01JX9C4M2T7H8B
   --reason "support note held a password" --by ops:jon
 ```
 
+To print an erasure's signed certificate, pass the `eventId` from the receipt `erase` printed. Until the sealer has
+signed it, the command says so and exits 1. To check the signature, pass `--keys` with a file of your public keys,
+the JWKS from `audit.publicKeys()`. No private key is needed. Without the key that signed it, the command prints the
+certificate unchecked, and warns:
+
+```bash
+AUDITEUR_KEK=… npx auditeur certificate --tenant tenant_acme --entry 01JY3T6XQ8M2B7K4D9N1P5R0VW \
+  --keys jwks.json --by ops:jon
+```
+
 To save everything about a person to a file:
 
 ```bash
 AUDITEUR_KEK=… npx auditeur export-subject --tenant tenant_acme --subject usr_sam --by ops:jon > usr_sam.json
 ```
 
-`erase` and `redact` print their receipt as JSON. `export-subject` prints the document.
+`erase` and `redact` print their receipt as JSON, and `certificate` the certificate. `export-subject` prints the
+document.
 
-- `AUDITEUR_KEK` is the app's KEK: each command writes an entry, and parts of it are encrypted.
+- `AUDITEUR_KEK` is the app's KEK: most commands write an entry, and parts of it are encrypted.
   If the app sets `keys.kekId`, set `AUDITEUR_KEK_ID` to the same ID.
 - `--by` names who ran it. It becomes the actor of the entry the command writes:
   `{ "type": "system", "name": "ops:jon" }`.

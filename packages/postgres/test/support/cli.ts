@@ -14,6 +14,7 @@ export function run(argv: string[], io: Io): Promise<number> {
     database: async () => databaseCommands(io),
     now: () => new Date(),
     env: io.env,
+    stopSignal: () => io.stopSignal(),
     loadModule: async () => {
       throw new Error('These tests load no module');
     },

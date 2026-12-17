@@ -194,12 +194,18 @@ To hold a whole kind of entry instead of one person, pass a filter:
 AUDITEUR_KEK=… npx auditeur hold --tenant tenant_acme --filter "action:billing.*" --reason "tax audit 2026" --by legal:ada
 ```
 
+To find a hold's ID, list the holds not released yet. Add `--all` for released ones too:
+
+```bash
+AUDITEUR_KEK=… npx auditeur holds --tenant tenant_acme --by legal:ada
+```
+
 To release a hold, pass its ID:
 
 ```bash
 AUDITEUR_KEK=… npx auditeur release --tenant tenant_acme --hold hold_01JN4Q7Z3K8M2B5D9F1H6J0TXW --by legal:ada
 ```
 
-Each prints the hold as JSON. `--by` names who ran it; the hold's `placedBy` reads
-`system:legal:ada`. The commands need the database rights of the `auditeur_eraser` role (see
+Each prints the hold as JSON (`holds` prints a list). `--by` names who ran it; the hold's `placedBy` reads
+`system:legal:ada`. `hold` and `release` need the database rights of the `auditeur_eraser` role (see
 [roles](/docs/postgres/roles/)).
