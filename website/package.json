@@ -67,7 +67,7 @@
     "auditeur": "workspace:*",
     "better-auth": "^1.7.30",
     "bits-ui": "^2.24.0",
-    "cf": "1.0.0-beta.7",
+    "cf": "1.1.0",
     "cn": "^0.4.0",
     "drizzle-orm": "1.0.0-rc.6",
     "pagefind": "^1.5.2",
