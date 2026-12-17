@@ -44,21 +44,18 @@ it('finds an await outside a function, however it is written', () => {
 
 // A top-level await makes every module that imports auditeur load asynchronously, which breaks
 // apps whose bundles have import cycles: their values stay undefined.
-it.skipIf(globalThis.navigator?.userAgent === 'Cloudflare-Workers')(
-  'has no top-level await in shipped code',
-  async () => {
-    const root = fileURLToPath(new URL('.', import.meta.url));
-    const files = (await readdir(root, { recursive: true })).filter(
-      (file) => file.endsWith('.ts') && !NOT_SHIPPED.test(file) && file !== COMMAND_ENTRY,
-    );
-    const found: string[] = [];
+it('has no top-level await in shipped code', async () => {
+  const root = fileURLToPath(new URL('.', import.meta.url));
+  const files = (await readdir(root, { recursive: true })).filter(
+    (file) => file.endsWith('.ts') && !NOT_SHIPPED.test(file) && file !== COMMAND_ENTRY,
+  );
+  const found: string[] = [];
 
-    for (const file of files) {
-      for (const at of topLevelAwaits(await readFile(`${root}${file}`, 'utf8'))) {
-        found.push(`${file}:${at}`);
-      }
+  for (const file of files) {
+    for (const at of topLevelAwaits(await readFile(`${root}${file}`, 'utf8'))) {
+      found.push(`${file}:${at}`);
     }
+  }
 
-    expect(found).toEqual([]);
-  },
-);
+  expect(found).toEqual([]);
+});
