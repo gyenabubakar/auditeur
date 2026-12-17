@@ -1,5 +1,7 @@
 # Opens a "Version Packages" PR while changesets are pending. When that PR is merged, it
 # stages the new versions on npm; a maintainer then approves them on npmjs.com with 2FA.
+# Once they are approved, run this workflow by hand ("Run workflow") to point `latest` at
+# them: a staged version does not exist on npm until it is approved, so CI cannot do it alone.
 #
 # Security: npm trusted publishing (OIDC), so no npm token is stored anywhere. npm checks
 # that the publish comes from this file in this repo, and only allows staging from it.
@@ -9,6 +11,7 @@ name: Release
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -22,6 +25,7 @@ jobs:
   # can write or publish. Only the job below does, and it only installs, builds and releases.
   checks:
     name: Checks
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -52,6 +56,7 @@ jobs:
   release:
     name: Version or publish
     needs: checks
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -92,3 +97,33 @@ jobs:
           publish-script: pnpm release
           pr-title: 'chore(repo): version packages'
           commit-message: 'chore(repo): version packages'
+
+  # Needs "Allow npm dist-tag" on each package's trusted publisher, and npm 11.21.0 or later.
+  promote:
+    name: Point latest at the approved versions
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+
+      - name: Install npm
+        run: npm install --global npm@11.21.0
+
+      - name: Tag latest
+        run: |
+          for dir in core postgres svelte; do
+            spec=$(node -p "const p = require('./packages/$dir/package.json'); p.name + '@' + p.version")
+            npm dist-tag add "$spec" latest
+          done
