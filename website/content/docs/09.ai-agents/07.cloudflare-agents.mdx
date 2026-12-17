@@ -13,9 +13,10 @@ and a Durable Object runs the tools. This page shows what changes for the audit 
 ## Turn on `nodejs_compat`
 
 Auditeur follows a request with `AsyncLocalStorage`, from `node:async_hooks`. On Workers, Cloudflare provides it with
-the `nodejs_compat` flag, or with `nodejs_als`, which turns on only `AsyncLocalStorage`. A compatibility date of
-2026-08-04 or later turns on `nodejs_compat` by default. On an earlier date, without one of the flags, there is no
-such context, and only `audit.bind({ agent })` works. This is the setup for an earlier date:
+the `nodejs_compat` flag. A compatibility date of 2026-08-04 or later turns it on by default. On an earlier date,
+without the flag, there is no such context, and only `audit.bind({ agent })` works. `nodejs_als` alone is not enough
+on an earlier date: Auditeur finds `AsyncLocalStorage` through `process`, which that flag does not add. This is the
+setup for an earlier date:
 
 ```jsonc title="wrangler.jsonc"
 {

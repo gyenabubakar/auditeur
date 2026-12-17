@@ -313,8 +313,8 @@ These are the places where Auditeur cannot know, or an SDK hides what it needs.
   from `this.props`, with the `context` option. See [Cloudflare Agents](/docs/ai-agents/cloudflare-agents/).
 - **stdio.** The context set around `connect()` or `serveStdio()` is lost. The adapter enters the context for each call
   with the `context` option. See [Audit log for an MCP server](/docs/ai-agents/mcp-server/#stdio).
-- **No `AsyncLocalStorage`.** On Workers, Cloudflare provides it with `nodejs_compat` or `nodejs_als`. A compatibility
-  date of 2026-08-04 or later turns on `nodejs_compat` by default. On an earlier date, without a flag, there is no
+- **No `AsyncLocalStorage`.** On Workers, Cloudflare provides it with `nodejs_compat` (`nodejs_als` alone is not
+  enough). A compatibility date of 2026-08-04 or later turns on `nodejs_compat` by default. On an earlier date, without the flag, there is no
   context that follows a request. Only `audit.bind({ agent })` works: entries written through it are relabelled, but
   nothing is tracked for you, so the adapters cannot find the agent and throw. Turn on `nodejs_compat`.
 - **Who approved.** No SDK records who approved a call or when. You pass `by` and `at`.
