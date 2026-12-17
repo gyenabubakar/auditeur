@@ -1,6 +1,6 @@
 {
   "name": "auditeur",
-  "version": "0.1.0-alpha.0",
+  "version": "0.1.0-alpha.1",
   "description": "Product audit logs for JS/TS apps: typed events, written in your own transaction, tamper-evident and privacy-aware.",
   "license": "MIT",
   "homepage": "https://auditeur.gyen.dev",
