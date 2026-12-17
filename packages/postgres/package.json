@@ -1,6 +1,6 @@
 {
   "name": "@auditeur/postgres",
-  "version": "0.0.0",
+  "version": "0.1.0-alpha.0",
   "description": "Postgres storage for auditeur: tables, the write path, the sealer, the key store and the CLI.",
   "license": "MIT",
   "homepage": "https://auditeur.gyen.dev",
