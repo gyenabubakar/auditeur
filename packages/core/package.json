@@ -233,6 +233,7 @@
     "better-auth": "^1.7.30",
     "drizzle-orm": "1.0.0-rc.6",
     "fast-check": "^4.11.0",
+    "typescript": "^6.0.2",
     "vite": "^8.0.8",
     "vite-plugin-dts": "^4.5.4",
     "vitest": "^4.1.12",
