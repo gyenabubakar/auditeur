@@ -277,9 +277,11 @@ function lifecycleCommands(cli: Command, io: CliIo, exit: Exit): void {
               'the last sequence (default: the newest sealed)',
               wholeNumber,
             )
-            .option(
-              '--entry <id>',
-              'instead of --from and --to: the smallest bundle that proves this entry',
+            .addOption(
+              new Option(
+                '--entry <id>',
+                'instead of --from and --to: the smallest bundle that proves this entry',
+              ).conflicts(['from', 'to']),
             ),
           'to put in the bundle',
         ),

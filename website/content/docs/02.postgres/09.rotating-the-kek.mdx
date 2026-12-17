@@ -38,6 +38,9 @@ Generate the new KEK, 32 random bytes in base64url, and store it in your secret 
 npx auditeur keys kek
 ```
 
+Keep it apart from the current KEK: do not put it in `AUDITEUR_KEK` yet. An instance that does not know the new KEK
+cannot read keys wrapped with it.
+
 Deploy with it in `readWith`. The current KEK does not change yet: new keys are still wrapped with `kek_1`, but every
 instance can now unwrap a key wrapped with `kek_2`.
 

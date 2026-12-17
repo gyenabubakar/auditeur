@@ -217,6 +217,9 @@ describe('the auditeur command', () => {
       await runCli(['certificate', ...as, '--entry', 'evt_1', '--keys', 'keys.json'], cli),
     ).toBe(0);
     expect(await runCli(['export-bundle', ...as, '--from', '3', '--to', '9'], cli)).toBe(0);
+    expect(await runCli(['export-bundle', ...as, '--entry', 'evt_1', '--to', '9'], cli)).toBe(1);
+    expect(cli.stderr()).toContain("option '--entry <id>' cannot be used with option '--to");
+
     expect(seen).toEqual([
       ['verify', { tenant: 't', from: 2 }],
       ['seal', { watch: true, keyId: 'sig_1', interval: 1000, limit: 1000 }],
