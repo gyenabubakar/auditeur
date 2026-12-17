@@ -101,7 +101,7 @@ jobs:
   # Needs "Allow npm dist-tag" on each package's trusted publisher, and npm 11.21.0 or later.
   promote:
     name: Point latest at the approved versions
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

@@ -97,7 +97,7 @@ function program(io: CliIo, exit: Exit): Command {
     .action(() => {
       io.out(`${generateKek()}\n`);
       io.err(
-        'Put it in your secret store as AUDITEUR_KEK, and back it up apart from your database backups: without it, the personal data in the log cannot be read.\n',
+        'Put it in your secret store: as AUDITEUR_KEK for a new app, or as the next KEK in a rotation, not over the current one. Back it up apart from your database backups: without it, the personal data in the log cannot be read.\n',
       );
     });
 
@@ -243,7 +243,11 @@ function lifecycleCommands(cli: Command, io: CliIo, exit: Exit): void {
     [
       'certificate',
       "Print an erasure's signed certificate, to prove it to the person who asked",
-      (c) => c.requiredOption('--entry <id>', 'the data.erased entry, from what erase printed'),
+      (c) =>
+        keysOption(
+          c.requiredOption('--entry <id>', 'the data.erased entry, from what erase printed'),
+          'to check its signature',
+        ),
     ],
     [
       'redact',
@@ -265,13 +269,20 @@ function lifecycleCommands(cli: Command, io: CliIo, exit: Exit): void {
       'export-bundle',
       "Print a tenant's bundle, for an auditor or verify --bundle",
       (c) =>
-        c
-          .option('--from <sequence>', 'the first sequence (default: 1)', wholeNumber)
-          .option('--to <sequence>', 'the last sequence (default: the newest sealed)', wholeNumber)
-          .option(
-            '--entry <id>',
-            'instead of --from and --to: the smallest bundle that proves this entry',
-          ),
+        keysOption(
+          c
+            .option('--from <sequence>', 'the first sequence (default: 1)', wholeNumber)
+            .option(
+              '--to <sequence>',
+              'the last sequence (default: the newest sealed)',
+              wholeNumber,
+            )
+            .option(
+              '--entry <id>',
+              'instead of --from and --to: the smallest bundle that proves this entry',
+            ),
+          'to put in the bundle',
+        ),
     ],
   ];
 
@@ -288,7 +299,7 @@ function lifecycleCommands(cli: Command, io: CliIo, exit: Exit): void {
         return;
       }
 
-      exit.code = await database.lifecycle(name, options);
+      exit.code = await database.lifecycle(name, await withPublicKeys(options, io));
     };
   }
 
@@ -311,6 +322,23 @@ function lifecycleCommands(cli: Command, io: CliIo, exit: Exit): void {
     .requiredOption('--by <name>', 'who runs it, written into the entries it makes')
     .option('--batch <n>', 'keys per batch, 1 to 10000 (default: 500)')
     .action(run('rewrap-keys'));
+}
+
+function keysOption(command: Command, use: string): Command {
+  return command.option(
+    '--keys <file>',
+    `a JWKS file of your public keys (from publicKeys()), ${use}: no private key needed`,
+  );
+}
+
+/** Turns `--keys <file>` into `publicKeys`, the `signing.publicKeys` of the command's instance. */
+async function withPublicKeys(options: CommandOptions, io: CliIo): Promise<CommandOptions> {
+  if (typeof options.keys !== 'string') return options;
+
+  const jwks = JSON.parse(await io.readFile(options.keys)) as Jwks;
+  const { keys: _file, ...rest } = options;
+
+  return { ...rest, publicKeys: Object.fromEntries(jwks.keys.map((jwk) => [jwk.kid, jwk])) };
 }
 
 /** The lifecycle commands decrypt or destroy keys: with split storage they need both databases. */

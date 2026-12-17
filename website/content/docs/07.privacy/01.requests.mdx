@@ -312,12 +312,13 @@ AUDITEUR_KEK=… npx auditeur redact --tenant tenant_acme --entry 01JX9C4M2T7H8B
 ```
 
 To print an erasure's signed certificate, pass the `eventId` from the receipt `erase` printed. Until the sealer has
-signed it, the command says so and exits 1. To check the signature, set `AUDITEUR_SIGNING_KEY` and
-`AUDITEUR_SIGNING_KEY_ID` to the key that signed it. Without that key, such as after a rotation, it prints the
+signed it, the command says so and exits 1. To check the signature, pass `--keys` with a file of your public keys,
+the JWKS from `audit.publicKeys()`. No private key is needed. Without the key that signed it, the command prints the
 certificate unchecked, and warns:
 
 ```bash
-AUDITEUR_KEK=… npx auditeur certificate --tenant tenant_acme --entry 01JY3T6XQ8M2B7K4D9N1P5R0VW --by ops:jon
+AUDITEUR_KEK=… npx auditeur certificate --tenant tenant_acme --entry 01JY3T6XQ8M2B7K4D9N1P5R0VW \
+  --keys jwks.json --by ops:jon
 ```
 
 To save everything about a person to a file:

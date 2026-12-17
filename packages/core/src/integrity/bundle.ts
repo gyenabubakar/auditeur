@@ -1,5 +1,5 @@
 import { toBase64Url } from '~/encoding.ts';
-import { AuditError } from '~/errors.ts';
+import { AuditError, AuditValidationError } from '~/errors.ts';
 import type { ChainLink, Checkpoint, DatabaseAdapter, PurgeRecord } from '~/adapter.ts';
 import { allCheckpoints } from './verify.ts';
 import type { PublicJwk, VerifyingKey } from './signing.ts';
@@ -12,7 +12,7 @@ export interface ExportBundleOptions {
   from?: number;
   /** The last sequence. Defaults to the newest seal; extended to the next checkpoint. */
   to?: number;
-  /** Export the smallest range that proves this one entry, instead of `from`/`to`. */
+  /** Export the smallest range that proves this one entry. Not with `from` or `to`. */
   eventId?: string;
 }
 
@@ -110,6 +110,10 @@ async function rangeOf(
   options: ExportBundleOptions,
 ): Promise<[number, number]> {
   if (options.eventId !== undefined) {
+    if (options.from !== undefined || options.to !== undefined) {
+      throw new AuditValidationError('exportBundle: pass eventId, or from and to, not both');
+    }
+
     const entry = await db.getById(options.tenantId, options.eventId);
 
     if (entry?.seal == null) {

@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { auditeur, generateKek, generateSigningKey } from 'auditeur';
+import { auditeur, generateKek, generateSigningKey, importSigningKey } from 'auditeur';
 import { afterEach, describe, expect, it } from 'vitest';
 import { postgresAdapter } from '~/adapter/postgres-adapter.ts';
 import type { Io } from '~/cli/commands.ts';
@@ -227,11 +227,12 @@ describe.skipIf(DATABASES.length === 0)('the CLI on Postgres', () => {
       );
 
       const cli = io(db);
+      const signingKey = await generateSigningKey();
       const env = {
         ...cli.env,
         AUDITEUR_KEK: kek,
         AUDITEUR_KEK_ID: 'kek_app',
-        AUDITEUR_SIGNING_KEY: await generateSigningKey(),
+        AUDITEUR_SIGNING_KEY: signingKey,
         AUDITEUR_SIGNING_KEY_ID: 'sig_1',
       };
 
@@ -267,13 +268,30 @@ describe.skipIf(DATABASES.length === 0)('the CLI on Postgres', () => {
       expect(await run(['certificate', ...as, '--entry', eventId], ops)).toBe(0);
       expect(lastJson()).toMatchObject({ eventId, keyId: 'sig_1' });
 
+      // An operator with only the public keys can check it too; with none, it warns.
+      const reader = { ...cli, env: { ...cli.env, AUDITEUR_KEK: kek, AUDITEUR_KEK_ID: 'kek_app' } };
+      const keys = join(await mkdtemp(join(tmpdir(), 'auditeur-keys-')), 'jwks.json');
+      const { publicJwk } = await importSigningKey('sig_1', signingKey);
+      const unchecked = /^Its signature was not checked/;
+
+      await writeFile(keys, JSON.stringify({ keys: [publicJwk] }));
+      expect(await run(['certificate', ...as, '--entry', eventId, '--keys', keys], reader)).toBe(0);
+      expect(cli.lines.at(-1)).not.toMatch(unchecked);
+      expect(await run(['certificate', ...as, '--entry', eventId], reader)).toBe(0);
+      expect(cli.lines.at(-1)).toMatch(unchecked);
+
       const before = cli.lines.length;
 
-      expect(await run(['export-bundle', ...as], ops)).toBe(0);
+      expect(await run(['export-bundle', ...as, '--keys', keys], reader)).toBe(0);
       expect(JSON.parse(cli.lines[before]!)).toMatchObject({
         type: 'auditeur.bundle',
         tenantId: CONTEXT.tenantId,
       });
+
+      const empty = ['--schema', db.schema, '--tenant', 'tenant_empty', '--by', 'ops:jo'];
+
+      expect(await run(['export-bundle', ...empty], ops)).toBe(1);
+      expect(cli.lines.at(-1)).toBe('Nothing sealed in tenant_empty from sequence 1.\n');
 
       const retention = ['--retention', 'standard=1d'];
 

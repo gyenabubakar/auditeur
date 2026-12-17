@@ -197,7 +197,8 @@ describe('the auditeur command', () => {
       lifecycle: (name, options) => record(name)(options),
     };
 
-    const cli = io({}, async () => database);
+    const jwk = { kty: 'OKP', crv: 'Ed25519', x: 'x', kid: 'sig_1', alg: 'EdDSA', use: 'sig' };
+    const cli = io({ 'keys.json': JSON.stringify({ keys: [jwk] }) }, async () => database);
 
     expect(await runCli(['verify', '--tenant', 't', '--from', '2'], cli)).toBe(0);
     expect(await runCli(['seal', '--watch', '--key-id', 'sig_1'], cli)).toBe(0);
@@ -212,14 +213,16 @@ describe('the auditeur command', () => {
     const as = ['--tenant', 't', '--by', 'ops:jo'];
 
     expect(await runCli(['holds', ...as, '--all'], cli)).toBe(0);
-    expect(await runCli(['certificate', ...as, '--entry', 'evt_1'], cli)).toBe(0);
+    expect(
+      await runCli(['certificate', ...as, '--entry', 'evt_1', '--keys', 'keys.json'], cli),
+    ).toBe(0);
     expect(await runCli(['export-bundle', ...as, '--from', '3', '--to', '9'], cli)).toBe(0);
     expect(seen).toEqual([
       ['verify', { tenant: 't', from: 2 }],
       ['seal', { watch: true, keyId: 'sig_1', interval: 1000, limit: 1000 }],
       ['purge', { tenant: 't', by: 'ops:jo', retention: 'standard=1y', dryRun: true }],
       ['holds', { tenant: 't', by: 'ops:jo', all: true }],
-      ['certificate', { tenant: 't', by: 'ops:jo', entry: 'evt_1' }],
+      ['certificate', { tenant: 't', by: 'ops:jo', entry: 'evt_1', publicKeys: { sig_1: jwk } }],
       ['export-bundle', { tenant: 't', by: 'ops:jo', from: 3, to: 9 }],
     ]);
 
@@ -299,7 +302,13 @@ describe('deliver and forward', () => {
       cli,
     );
 
+    let settled = false;
+
+    void running.then(() => {
+      settled = true;
+    });
     await expect.poll(() => log.entries().length).toBe(1);
+    expect(settled).toBe(false);
     release?.();
     expect(await running).toBe(0);
   });

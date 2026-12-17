@@ -3,7 +3,7 @@ import { MemberRoleUpdated } from '~/_test/events.ts';
 import { rewrittenHistory } from '~/_test/rewritten-history.ts';
 import { createInstance } from '~/auditeur.ts';
 import { diff } from '~/diff.ts';
-import { AuditConfigError, AuditPermissionError } from '~/errors.ts';
+import { AuditConfigError, AuditPermissionError, AuditValidationError } from '~/errors.ts';
 import { memoryAdapter } from '~/memory/adapter.ts';
 import { TEST_KEK } from '~/testing/index.ts';
 import type { Checkpoint } from '~/adapter.ts';
@@ -453,6 +453,11 @@ describe('bundles', () => {
     await t.audit.seal();
 
     const second = (await t.database.chain(TENANT, { fromSequence: 2, limit: 1 }))[0]!;
+
+    await expect(
+      bundleText(t.audit.exportBundle({ tenantId: TENANT, eventId: second.eventId, from: 1 })),
+    ).rejects.toThrow(AuditValidationError);
+
     const text = await bundleText(
       t.audit.exportBundle({ tenantId: TENANT, eventId: second.eventId }),
     );
