@@ -15,7 +15,7 @@ Use the app's own package manager.
 The KEK wraps every data key. Losing it loses every encrypted value:
 
 ```bash
-node -e "import('auditeur').then((m) => console.log(m.generateKek()))"
+npx auditeur keys kek
 ```
 
 The signing key signs checkpoints of the chain. It prints a key id, the private key, and the

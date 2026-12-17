@@ -30,7 +30,7 @@ worker run reads the sealed entries after the cursor, sends them, and moves the 
 accepts them.
 
 The worker is code in your app, `audit.deliver()`, not a separate service. It needs your event definitions, your
-keys and your destinations, so the `auditeur` CLI cannot run it. Nothing is sent while no worker runs; entries wait
+keys and your destinations, so `npx auditeur deliver` runs it only on your own instance, from `--config`. Nothing is sent while no worker runs; entries wait
 in the log, and a worker that starts late catches up.
 
 ## What delivery does not do

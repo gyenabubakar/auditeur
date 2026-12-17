@@ -264,6 +264,17 @@ await pipeline(
 
 `exportBundle()` streams the bundle line by line, so a large range never sits in memory.
 
+From the command line, with `@auditeur/postgres` installed, `export-bundle` prints the same bundle. It takes
+`--from` and `--to`, or `--entry` for one entry:
+
+```bash
+AUDITEUR_KEK=… npx auditeur export-bundle --tenant tenant_acme --from 1 --to 5000 --by ops:jon > acme.ndjson
+```
+
+The command does not know your `signing.publicKeys`. Its bundle holds the current signing key only when
+`AUDITEUR_SIGNING_KEY` and `AUDITEUR_SIGNING_KEY_ID` are set, and never the keys you rotated away from. So give the
+auditor your JWKS from `audit.publicKeys()` too, to pass to `verify --bundle` with `--keys`.
+
 - **The end is always signed.** `to` is moved forward to the next checkpoint, so a checkpoint signs the last
   entry. If there is no checkpoint after `to` yet, the bundle ends unsigned and will not verify as ok: wait for the
   next checkpoint (5 minutes at most by default) and export again.

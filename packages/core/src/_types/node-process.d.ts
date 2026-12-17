@@ -10,6 +10,7 @@ interface NodeProcess {
   env: Record<string, string | undefined>;
   exitCode: number | undefined;
   exit(code: number): never;
+  once(signal: 'SIGINT' | 'SIGTERM', listener: () => void): void;
   stdout: NodeOutput;
   stderr: NodeOutput;
 }

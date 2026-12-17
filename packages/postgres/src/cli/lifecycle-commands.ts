@@ -17,7 +17,7 @@ export interface LifecycleOptions extends CommandOptions {
 }
 
 /**
- * Builds an instance from the environment: AUDITEUR_KEK (each command writes an entry, some
+ * Builds an instance from the environment: AUDITEUR_KEK (most commands write an entry, some
  * of it encrypted), AUDITEUR_KEK_ID when the app names its KEK, AUDITEUR_PREVIOUS_KEK and
  * AUDITEUR_PREVIOUS_KEK_ID during a rotation, and, for purge, AUDITEUR_SIGNING_KEY and
  * AUDITEUR_SIGNING_KEY_ID.
@@ -30,7 +30,7 @@ function instanceFor(
   const kek = io.env.AUDITEUR_KEK;
 
   if (kek === undefined || kek === '') {
-    throw new AuditConfigError('Set AUDITEUR_KEK: this command writes an entry to the log');
+    throw new AuditConfigError("Set AUDITEUR_KEK: this command needs the app's KEK");
   }
 
   const previous = io.env.AUDITEUR_PREVIOUS_KEK;
@@ -141,6 +141,44 @@ export async function runLifecycle(
 
       case 'release':
         print(await audit.release({ holdId: options.hold as string }));
+
+        return 0;
+
+      case 'holds':
+        print(await audit.holds({ active: options.all !== true }));
+
+        return 0;
+
+      case 'certificate': {
+        const certificate = await audit.erasureCertificate({ eventId: options.entry as string });
+
+        if (certificate === null) {
+          io.err(`No erasure certificate for entry ${String(options.entry)}.\n`);
+
+          return 1;
+        }
+
+        print(certificate);
+
+        // Only the key in the environment can check it: none, or another after a rotation, checks nothing.
+        if (!io.env.AUDITEUR_SIGNING_KEY || io.env.AUDITEUR_SIGNING_KEY_ID !== certificate.keyId) {
+          io.err(
+            `Its signature was not checked: set AUDITEUR_SIGNING_KEY and AUDITEUR_SIGNING_KEY_ID to the key ${certificate.keyId}.\n`,
+          );
+        }
+
+        return 0;
+      }
+
+      case 'export-bundle':
+        for await (const line of audit.exportBundle({
+          tenantId: options.tenant!,
+          ...(options.from === undefined ? {} : { from: options.from as number }),
+          ...(options.to === undefined ? {} : { to: options.to as number }),
+          ...(options.entry === undefined ? {} : { eventId: options.entry as string }),
+        })) {
+          io.out(line);
+        }
 
         return 0;
 

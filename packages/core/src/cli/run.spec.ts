@@ -5,6 +5,7 @@ import { rewrittenHistory } from '~/_test/rewritten-history.ts';
 import { row } from '~/adapter-tests/rows.ts';
 import { createInstance } from '~/auditeur.ts';
 import { definePack } from '~/compliance/check.ts';
+import { importKek } from '~/crypto.ts';
 import { defineEvent } from '~/events/index.ts';
 import { fileAnchor } from '~/integrity/anchors/file.ts';
 import { exportBundle } from '~/integrity/bundle.ts';
@@ -46,6 +47,7 @@ function io(
     database,
     now: () => new Date('2026-12-08T00:00:00Z'),
     env: {},
+    stopSignal: async () => {},
     stdout: () => out,
     stderr: () => err,
   };
@@ -54,6 +56,18 @@ function io(
 }
 
 describe('the auditeur command', () => {
+  it('makes a KEK that importKek accepts, alone on stdout so a script can take it', async () => {
+    const cli = io();
+
+    expect(await runCli(['keys', 'kek'], cli)).toBe(0);
+
+    const kek = cli.stdout().trim();
+
+    expect(kek).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(await importKek(kek)).toBeDefined();
+    expect(cli.stderr()).toContain('AUDITEUR_KEK');
+  });
+
   it('makes a key pair that signing.current accepts', async () => {
     const cli = io();
 
@@ -194,10 +208,19 @@ describe('the auditeur command', () => {
       ),
     ).toBe(0);
     expect(await runCli(['erase', '--tenant', 't', '--by', 'ops:jo'], cli)).toBe(1);
+
+    const as = ['--tenant', 't', '--by', 'ops:jo'];
+
+    expect(await runCli(['holds', ...as, '--all'], cli)).toBe(0);
+    expect(await runCli(['certificate', ...as, '--entry', 'evt_1'], cli)).toBe(0);
+    expect(await runCli(['export-bundle', ...as, '--from', '3', '--to', '9'], cli)).toBe(0);
     expect(seen).toEqual([
       ['verify', { tenant: 't', from: 2 }],
       ['seal', { watch: true, keyId: 'sig_1', interval: 1000, limit: 1000 }],
       ['purge', { tenant: 't', by: 'ops:jo', retention: 'standard=1y', dryRun: true }],
+      ['holds', { tenant: 't', by: 'ops:jo', all: true }],
+      ['certificate', { tenant: 't', by: 'ops:jo', entry: 'evt_1' }],
+      ['export-bundle', { tenant: 't', by: 'ops:jo', from: 3, to: 9 }],
     ]);
 
     expect(cli.stderr()).toContain("required option '--subject <id>' not specified");
@@ -223,6 +246,62 @@ describe('the auditeur command', () => {
     expect(wrong.stderr()).toContain("unknown option '--nope'");
     expect(await runCli(['seal', '--limit', '0'], wrong)).toBe(1);
     expect(wrong.stderr()).toContain('Not a whole number');
+  });
+});
+
+describe('deliver and forward', () => {
+  const Pinged = defineEvent('probe.pinged', { standalone: true });
+
+  async function splitApp() {
+    const log = memoryAdapter();
+    const audit = createInstance(
+      {
+        database: memoryAdapter(),
+        events: { Pinged },
+        keys: { kek: TEST_KEK },
+        storage: { log },
+        retention: { tiers: { standard: '1y' }, default: 'standard' },
+      },
+      true,
+    );
+
+    await audit.context.run({ tenantId: 't', actor: { type: 'system', name: 'x' } }, () =>
+      audit.log.Pinged({}),
+    );
+
+    return { audit, log };
+  }
+
+  it('runs one pass on the instance from --config', async () => {
+    const { audit, log } = await splitApp();
+    const cli = io({}, undefined, { './audit.js': { audit } });
+
+    expect(await runCli(['forward', '--config', './audit.js'], cli)).toBe(0);
+    expect(cli.stdout()).toBe('Forwarded 1 entry.\n');
+    expect(log.entries()).toHaveLength(1);
+
+    expect(await runCli(['deliver', '--config', './audit.js'], cli)).toBe(0);
+    expect(cli.stdout()).toContain('Sent 0 streams, 0 failed, 0 alerts.\n');
+  });
+
+  it('keeps running with --watch until the stop signal', async () => {
+    const { audit, log } = await splitApp();
+    const cli = io({}, undefined, { './audit.js': { audit } });
+    let release: (() => void) | undefined;
+    const stopped = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    cli.stopSignal = () => stopped;
+
+    const running = runCli(
+      ['forward', '--config', './audit.js', '--watch', '--interval', '5'],
+      cli,
+    );
+
+    await expect.poll(() => log.entries().length).toBe(1);
+    release?.();
+    expect(await running).toBe(0);
   });
 });
 

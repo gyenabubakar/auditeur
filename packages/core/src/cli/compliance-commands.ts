@@ -11,7 +11,7 @@ interface Exit {
   code: number;
 }
 
-const CONFIG_HELP =
+export const CONFIG_HELP =
   'a module that exports your auditeur instance, as `default` or as `audit` (.js or .mjs; .ts where your Node version runs TypeScript)';
 
 /** `coverage` and `evidence`: they run on the app's own instance, loaded from `--config`. */
@@ -121,7 +121,8 @@ export function complianceCommands(cli: Command, io: CliIo, exit: Exit): void {
     });
 }
 
-async function instanceFrom(io: CliIo, path: string): Promise<Auditeur<unknown>> {
+/** The app's instance, from the module at `--config`. */
+export async function instanceFrom(io: CliIo, path: string): Promise<Auditeur<unknown>> {
   const loaded = (await io.loadModule(path)) as { default?: unknown; audit?: unknown };
   const audit = loaded.audit ?? loaded.default;
 
@@ -138,7 +139,7 @@ async function instanceFrom(io: CliIo, path: string): Promise<Auditeur<unknown>>
   return audit as Auditeur<unknown>;
 }
 
-function positive(value: string): number {
+export function positive(value: string): number {
   const number = Number(value);
 
   if (!Number.isSafeInteger(number) || number < 1) {

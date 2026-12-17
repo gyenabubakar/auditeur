@@ -35,10 +35,11 @@ The [KEK](/docs/getting-started/how-it-works/#kek-and-data-keys) (key-encryption
 personal data in the log. It is 32 random bytes, written as base64url text:
 
 ```bash
-node -e "import('auditeur').then((m) => console.log(m.generateKek()))"
+npx auditeur keys kek
 ```
 
-The command prints the KEK:
+The command prints the KEK, alone on its line, so a script can take it. In code, `generateKek()` from `auditeur`
+makes one the same way.
 
 ```text
 kq3J0rX9cZ4mVb7yH2tLwP8eN5uA1sD6fG0jK4oQx-E

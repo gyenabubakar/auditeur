@@ -34,10 +34,8 @@ export const audit = auditeur({
 
 Generate the new KEK, 32 random bytes in base64url, and store it in your secret store as `AUDITEUR_KEK_NEXT`:
 
-```ts twoslash title="scripts/new-kek.ts"
-import { generateKek } from 'auditeur';
-
-console.log(generateKek());
+```bash
+npx auditeur keys kek
 ```
 
 Deploy with it in `readWith`. The current KEK does not change yet: new keys are still wrapped with `kek_1`, but every
