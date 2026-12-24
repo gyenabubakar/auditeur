@@ -10,6 +10,14 @@
   const view = getAuditStreamsView();
   const text = useText();
   const labels = $derived(text.list);
+  const rows = $derived(
+    streams.streams.map((stream) => ({
+      id: stream.streamId,
+      stream,
+      test: streams.tests[stream.streamId],
+      busy: streams.busy.includes(stream.streamId),
+    })),
+  );
   /** The stream whose Remove button has been pressed once. */
   let confirming = $state<string | null>(null);
 
@@ -38,10 +46,7 @@
       </Table.Row>
     </Table.Header>
     <Table.Body>
-      {#each streams.streams as stream (stream.streamId)}
-        {@const id = stream.streamId}
-        {@const test = streams.tests[id]}
-        {@const busy = streams.busy.includes(id)}
+      {#each rows as { id, stream, test, busy } (id)}
         <Table.Row>
           <Table.Cell class="font-medium">{destinationLabel(text, stream.destinationType)}</Table.Cell>
           <Table.Cell>

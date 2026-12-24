@@ -203,21 +203,20 @@
         {#if virtual.before > 0}
           <tr aria-hidden="true" style:height="{virtual.before}px"></tr>
         {/if}
-        {#each virtual.items as row (row.key)}
-          {@const entry = row.entry}
+        {#each virtual.items as { key, index, entry } (key)}
           {#if entry}
             <Table.Row
-              data-index={row.index}
+              data-index={index}
               data-entry-id={entry.id}
-              aria-rowindex={row.index + 2}
+              aria-rowindex={index + 2}
               aria-selected={log.selected?.id === entry.id}
-              tabindex={row.index === active ? 0 : -1}
+              tabindex={index === active ? 0 : -1}
               class="aria-selected:bg-muted h-10 cursor-pointer"
               onclick={() => {
-                active = row.index;
+                active = index;
                 log.select(entry);
               }}
-              onkeydown={(event: KeyboardEvent) => onkeydown(event, row.index)}
+              onkeydown={(event: KeyboardEvent) => onkeydown(event, index)}
               {@attach virtual.measure}
             >
               {#each columns.items as column (column)}
