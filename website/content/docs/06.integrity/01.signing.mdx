@@ -1,6 +1,6 @@
 ---
 title: 'Signing checkpoints'
-description: 'What a checkpoint is, how to make an Ed25519 signing key, why only the sealer holds it, and how to rotate and publish your keys.'
+description: 'What a checkpoint is, how to make an Ed25519 signing key, why the web app never holds it, and how to rotate and publish your keys.'
 ---
 
 import Figure from '$components/docs/figure.astro';
@@ -103,10 +103,11 @@ In your config:
 
 The key above is an example from these docs. Never use a key that was shown anywhere.
 
-## Give the private key to the sealer only
+## Keep the private key out of the web app
 
 The process that runs the [sealer](/docs/getting-started/how-it-works/#sealing-and-the-sealer) signs checkpoints
-when its config has `signing.current`. Give it the key. Give it to nothing else.
+when its config has `signing.current`. Give it the key. If you delete old entries, the
+[purge job](/docs/privacy/retention/) needs the key too, to sign its record. Give it to nothing else.
 
 ```ts twoslash title="sealer.ts"
 import { Pool } from 'pg';

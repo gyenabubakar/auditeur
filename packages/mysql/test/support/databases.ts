@@ -13,8 +13,8 @@ export interface Database {
 
 /**
  * The servers to test against, from `AUDITEUR_MYSQL_URLS`: `name=url` pairs, comma-separated.
- * `pnpm test:mysql` sets it for the servers of `compose.yaml`. The user must be allowed to
- * create databases. Without it the MySQL tests are skipped, unless `AUDITEUR_MYSQL_REQUIRED=1`,
+ * `pnpm test:mysql` sets it for the servers of `compose.yaml`. The tests connect as `root`, with
+ * the password in the URL. Without it the MySQL tests are skipped, unless `AUDITEUR_MYSQL_REQUIRED=1`,
  * which the CI jobs for MySQL set.
  */
 export const DATABASES: Database[] = (process.env.AUDITEUR_MYSQL_URLS ?? '')
@@ -60,8 +60,20 @@ export async function scratch(server: Database, options: ScratchOptions = {}): P
   const pool = createPool({ uri: url.href, connectionLimit: options.poolSize ?? 10 });
   const driver = mysql2Driver(pool);
 
+  async function close(): Promise<void> {
+    await pool.end();
+    await admin.query(`drop database ${name}`);
+    await admin.end();
+  }
+
   if (options.migrate !== false) {
-    await migrate(driver as SqlDriver<unknown>, { storage: options.storage ?? null });
+    try {
+      await migrate(driver as SqlDriver<unknown>, { storage: options.storage ?? null });
+    } catch (error) {
+      await close();
+
+      throw error;
+    }
   }
 
   return {
@@ -87,11 +99,7 @@ export async function scratch(server: Database, options: ScratchOptions = {}): P
         connection.release();
       }
     },
-    async close() {
-      await pool.end();
-      await admin.query(`drop database ${name}`);
-      await admin.end();
-    },
+    close,
   };
 }
 

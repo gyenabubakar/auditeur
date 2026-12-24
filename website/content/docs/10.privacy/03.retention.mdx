@@ -272,7 +272,7 @@ is purged is dropped whole instead of deleted row by row. That happens in a seco
 transaction, because dropping a partition briefly locks the table against writes. If a hold is
 placed in between, the month stays for the next run.
 
-**On MySQL and SQLite**, the entries are deleted in one statement, and there are no partitions. The trigger allows a
+**On MySQL and SQLite**, the entries are deleted in one transaction, and there are no partitions. The trigger allows a
 delete only between the first and the last entry of a purge record that is not done yet. An entry deleted without being
 on a signed record is reported by [`verify()`](/docs/integrity/verify/).
 

@@ -1,4 +1,5 @@
 import { auditeur, defineEvent, generateKek, generateSigningKey, pii } from 'auditeur';
+import { KEYS } from 'auditeur/sql';
 import { afterEach, describe, expect, it } from 'vitest';
 import * as z from 'zod';
 import type { Ctx } from 'auditeur/sql';
@@ -412,6 +413,75 @@ describe.skipIf(DATABASES.length === 0)('MySQL write safety', () => {
 
         expect(entries.map((item) => item.affectedUser)).toEqual([SAM]);
       });
+    });
+
+    it('keeps the first key of a person, created while the purge cleans up', async () => {
+      const db = await fresh(database);
+      const audit = await purging(db);
+      const committing = gate();
+
+      await audit.context.run(SYSTEM, async () => {
+        // Named by ID only, so there is no personal data and no key.
+        await audit.log.Imported({
+          occurredAt: new Date(Date.now() - 90 * DAY).toISOString(),
+          affectedUser: { id: SAM.id },
+          metadata: {},
+        });
+        await audit.seal();
+
+        const writing = db.transaction(async (tx) => {
+          await audit.log.Imported(imported(new Date(), tx));
+          await committing.opened;
+        });
+
+        await sleep(300);
+
+        const purge = audit.purge();
+
+        await sleep(700);
+        committing.open();
+        await within(Promise.all([writing, purge]), 15_000);
+        await audit.seal();
+
+        const { entries } = await audit.query({ filter: 'action:billing.imported' });
+
+        expect(entries.map((item) => item.affectedUser)).toEqual([SAM]);
+      });
+    });
+
+    it('cleans up after a big purge without locking the keys of anyone else', async () => {
+      const db = await fresh(database);
+      const people = Array.from({ length: 3000 }, (_, i) => `usr_${String(i).padStart(4, '0')}`);
+      const listed = JSON.stringify(people.slice(0, 1000));
+      const inUse = await db.pool.getConnection();
+
+      // MySQL goes on taking the table for an empty one, as it may for a while after many writes.
+      await db.pool.query('alter table auditeur_keys stats_auto_recalc = 0');
+      await db.pool.query(
+        "insert into auditeur_keys (tenant_id, kid, scope, subject_id, kek_id, wrapped) select 't', concat('k_', x.id), 'subject', x.id, 'kek', x'00' from json_table(?, '$[*]' columns (id varchar(64) path '$')) x",
+        [JSON.stringify(people)],
+      );
+
+      await inUse.beginTransaction();
+      await inUse.query(
+        "select kid from auditeur_keys where tenant_id = 't' and kid = 'k_usr_2999' for update",
+      );
+
+      const deleting = db.driver.transaction(async (exec) => {
+        await exec.query('set innodb_lock_wait_timeout = 2', []);
+        await MYSQL.run(exec, KEYS('forget_subjects'), ['t', listed]);
+        await MYSQL.run(exec, KEYS('forget_entries'), ['t', listed]);
+      });
+
+      await expect(deleting).resolves.toBeUndefined();
+      await inUse.rollback();
+      inUse.release();
+
+      const [rows] = await db.pool.query<RowDataPacket[]>(
+        'select count(*) as n from auditeur_keys',
+      );
+
+      expect(rows[0]!.n).toBe(2000);
     });
 
     it('does not deadlock the purge cleanup with a transaction that writes for two of its people', async () => {

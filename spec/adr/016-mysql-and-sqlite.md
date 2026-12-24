@@ -18,8 +18,8 @@ guarantee, so another database can be held to the same rules.
 - A guarantee a database cannot keep is a capability, not a silent difference. SQLite has
   `singleWriter`: a denial cannot commit while the app's own transaction is open, so it fails
   with an error that says so.
-- Drivers whose transactions cannot wait for async code (`better-sqlite3`, `node:sqlite`, D1) are
-  not supported: encryption and hashing are async on every runtime.
+- Drivers whose transactions cannot wait for async code (`better-sqlite3`, `node:sqlite`,
+  `bun:sqlite`, D1) are not supported: encryption and hashing are async on every runtime.
 
 ## Consequences
 

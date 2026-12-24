@@ -180,9 +180,11 @@ export const COLUMNS: Record<TableKey, Column[]> = {
   intake: [TENANT, text('id', 'varchar(48)'), col('recorded_at', TIME), col('entry', 'json')],
 };
 
-/** The triggers that keep an insert-only table as it is. MySQL wants a name per table. */
+/** The triggers that guard an insert-only table, or the holds. MySQL wants a name per table. */
 export function triggersOf(key: TableKey): string[] {
-  return [`${TABLES[key]}_no_update`, `${TABLES[key]}_no_delete`];
+  const update = key === 'holds' ? 'release_only' : 'no_update';
+
+  return [`${TABLES[key]}_${update}`, `${TABLES[key]}_no_delete`];
 }
 
 const BREAKPOINT = '\n--> statement-breakpoint\n';

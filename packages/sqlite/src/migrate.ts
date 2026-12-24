@@ -12,8 +12,11 @@ export async function migrate(
   driver: SqlDriver<unknown>,
   options: SchemaOptions = {},
 ): Promise<MigrateResult> {
-  // A hosted SQLite may refuse it, and looks after this itself. health() reports the rest.
-  await driver.pool.query('pragma journal_mode = wal', []).catch(() => undefined);
+  await driver.pool.query('pragma journal_mode = wal', []).catch((error: unknown) => {
+    if ((error as { code?: string }).code === 'SQLITE_BUSY') throw error;
+
+    // A hosted SQLite may refuse it, and looks after this itself. health() reports the rest.
+  });
 
   return driver.transaction((exec) =>
     applyMigrations(exec, { migrations: MIGRATIONS, options, query: MIGRATE }),

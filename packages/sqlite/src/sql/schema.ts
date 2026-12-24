@@ -159,11 +159,13 @@ const UNIQUE: Partial<Record<TableKey, string[][]>> = {
 };
 
 /**
- * The triggers that keep an insert-only table as it is. `insert or replace` runs no delete
+ * The triggers that guard an insert-only table, or the holds. `insert or replace` runs no delete
  * trigger for the row it replaces, so a third one refuses that.
  */
 export function triggersOf(key: TableKey): string[] {
-  return ['no_update', 'no_delete', 'no_replace'].map((rule) => `${TABLES[key]}_${rule}`);
+  const update = key === 'holds' ? 'release_only' : 'no_update';
+
+  return [update, 'no_delete', 'no_replace'].map((rule) => `${TABLES[key]}_${rule}`);
 }
 
 function trigger(key: TableKey, rule: 'update' | 'delete' | 'replace'): string {

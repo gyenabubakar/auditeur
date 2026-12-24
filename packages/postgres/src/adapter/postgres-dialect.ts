@@ -54,7 +54,10 @@ export function postgresDialect(n: Names): SqlDialect {
       packageName: '@auditeur/postgres',
       columns: COLUMNS,
       nameOf: (key) => n[key],
-      triggersOf: () => ['auditeur_insert_only', 'auditeur_no_truncate'],
+      triggersOf: (key) => [
+        key === 'holds' ? 'auditeur_release_only' : 'auditeur_insert_only',
+        'auditeur_no_truncate',
+      ],
     },
 
     /** One statement, one round trip. A repeated claim is `on conflict do nothing`. */

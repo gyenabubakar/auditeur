@@ -393,7 +393,8 @@ In your config:
   },
 ```
 
-[Give the private key to the sealer only](/docs/integrity/signing/#give-the-private-key-to-the-sealer-only), as `AUDITEUR_SIGNING_KEY`, with the key ID as `AUDITEUR_SIGNING_KEY_ID`:
+Give the private key to the sealer, and [never to the web app](/docs/integrity/signing/#keep-the-private-key-out-of-the-web-app).
+It goes in `AUDITEUR_SIGNING_KEY`, with the key ID in `AUDITEUR_SIGNING_KEY_ID`:
 
 ```bash
 AUDITEUR_SIGNING_KEY=… AUDITEUR_SIGNING_KEY_ID=sig_2026_12 npx auditeur seal --watch --url "$DATABASE_URL"

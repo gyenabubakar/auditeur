@@ -1,5 +1,7 @@
 -- The key store. Keys are wrapped with the KEK before they get here, and sent as base64.
 -- `live_slot` is `s:<subject>` for a person's live key, `t:<scope>` for a tenant's, else null.
+-- A statement here and in the other files that joins a list and locks what it finds names its
+-- index: for a long list MySQL may read the whole tenant instead, and lock rows other writes use.
 
 -- name: key_columns
 k.kid, k.scope, k.subject_id, k.kek_id, to_base64(k.wrapped) as wrapped
@@ -28,7 +30,7 @@ from (
   order by f.kid
   limit 1000000
 ) found
-straight_join auditeur_keys k on k.tenant_id = $1 and k.kid = found.kid
+straight_join auditeur_keys k force index (primary) on k.tenant_id = $1 and k.kid = found.kid
 where k.destroyed_at is null
 for share of k
 
@@ -59,7 +61,7 @@ select {{key_columns}}
 from json_table($2, '$[*]' columns (
   scope bin(16) path '$.scope', subject bin(512) path '$.subject'
 )) x
-straight_join auditeur_keys k on k.tenant_id = $1
+straight_join auditeur_keys k force index (auditeur_keys_live) on k.tenant_id = $1
   and k.live_slot = if(x.scope = 'subject', concat('s:', x.subject), concat('t:', x.scope))
 for share of k
 
@@ -92,7 +94,7 @@ update json_table($2, '$[*]' columns (
   tenant_id bin(191) path '$.tenant_id', kid bin(64) path '$.kid',
   prev varchar(1024) path '$.before', next varchar(1024) path '$.after'
 )) x
-straight_join auditeur_keys k on k.tenant_id = x.tenant_id and k.kid = x.kid
+straight_join auditeur_keys k force index (primary) on k.tenant_id = x.tenant_id and k.kid = x.kid
 set k.kek_id = $1, k.wrapped = from_base64(x.next)
 where k.wrapped = from_base64(x.prev)
 ;
@@ -107,7 +109,8 @@ where k.wrapped = from_base64(x.next)
 -- name: destroy
 -- $1: tenant, $2: a JSON list of kids.
 select k.kid
-from texts($2) x straight_join auditeur_keys k on k.tenant_id = $1 and k.kid = x.value
+from texts($2) x
+straight_join auditeur_keys k force index (primary) on k.tenant_id = $1 and k.kid = x.value
 where k.wrapped is not null
 order by k.kid
 for update of k
@@ -125,7 +128,8 @@ from texts($2) x straight_join auditeur_keys k
 -- Locks these keys, and returns the people whose key no write is using right now. $1: tenant,
 -- $2: kids as a JSON list.
 select k.subject_id
-from texts($2) x straight_join auditeur_keys k on k.tenant_id = $1 and k.kid = x.value
+from texts($2) x
+straight_join auditeur_keys k force index (primary) on k.tenant_id = $1 and k.kid = x.value
 order by k.kid
 for update of k skip locked
 
@@ -134,7 +138,7 @@ for update of k skip locked
 -- these people's keys, so `forget` then sees their entries in the outbox. $1: tenant,
 -- $2: subject ids as JSON.
 select k.kid
-from texts($2) x straight_join auditeur_keys k
+from texts($2) x straight_join auditeur_keys k force index (auditeur_keys_live)
   on k.tenant_id = $1 and k.live_slot = concat('s:', x.value)
 order by k.kid
 for update of k
@@ -154,7 +158,8 @@ limit 1
 {{forget_entries}}
 ;
 delete k from texts($3) x
-straight_join auditeur_keys k on k.tenant_id = $1 and k.subject_id = x.value
+straight_join auditeur_keys k force index (auditeur_keys_subject)
+  on k.tenant_id = $1 and k.subject_id = x.value
 where not exists (
   select 1 from auditeur_intake i
   where i.tenant_id = $1
@@ -163,9 +168,12 @@ where not exists (
 
 -- name: forget_entries
 -- $1: tenant, $2: entry ids as JSON.
-delete k from texts($2) x straight_join auditeur_keys k on k.tenant_id = $1 and k.event_id = x.value
+delete k from texts($2) x
+straight_join auditeur_keys k force index (auditeur_keys_event)
+  on k.tenant_id = $1 and k.event_id = x.value
 
 -- name: forget_subjects
 -- $1: tenant, $2: subject ids as JSON.
 delete k from texts($2) x
-straight_join auditeur_keys k on k.tenant_id = $1 and k.subject_id = x.value
+straight_join auditeur_keys k force index (auditeur_keys_subject)
+  on k.tenant_id = $1 and k.subject_id = x.value

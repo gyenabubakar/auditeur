@@ -17,9 +17,8 @@ need those actions in the audit log.
 
 - **better-auth can use another database than the log.** Auditeur stores its log in Postgres, [MySQL](/docs/mysql/) or
   [SQLite](/docs/sqlite/) (and in memory, for tests). better-auth can stay on any database it supports: the plugin
-  only uses better-auth's adapter to look up users and sessions, and writes each entry through the `transaction` you
-  give it, on Auditeur's database. An app with better-auth on MongoDB needs one of those three for the log. This page
-  uses Postgres.
+  only uses better-auth's adapter to look up users and sessions, and writes each entry to Auditeur's database. An app with
+  better-auth on MongoDB needs one of those three for the log. This page uses Postgres.
 - **better-auth 1.5 or later 1.x.** The peer dependency is `better-auth@^1.5.0`. The plugin's tests run against real
   better-auth 1.5.0, 1.5.6, 1.6.0, 1.6.35 and 1.7, with the passkey, SSO and API key packages of the same version.
   Version 1.4 is not supported: its SSO plugin removes a provider at another path, and its API key plugin is not the

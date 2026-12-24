@@ -187,5 +187,6 @@ tests. Done when they pass with no unaudited-change report.
 - **Extra data** goes in the event's `metadata` schema. Never add columns to, or write to, the
   `auditeur_*` tables yourself.
 - **The KEK** (`AUDITEUR_KEK`) and the private signing key live in the secret store. The web app
-  gets the KEK and the public signing keys; only the sealer gets the private signing key.
+  gets the KEK and the public signing keys; only the sealer and the purge job get the private
+  signing key.
 - **Turn `dev` off in production**: it parses every statement the app runs.

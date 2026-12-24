@@ -149,9 +149,8 @@ export function sqlAdapter<Tx>(
         return fn(own as Tx);
       }),
 
-    getById: (tenantId, id) => getById(ctx(driver.pool), tenantId, id),
-
-    scan: (tenantId, scanOptions) => scan(ctx(driver.pool), tenantId, scanOptions),
+    getById: async (tenantId, id) => getById(await checkedPool(), tenantId, id),
+    scan: async (tenantId, scanOptions) => scan(await checkedPool(), tenantId, scanOptions),
 
     query: async (tenantId, adapterQuery) => query(await checkedPool(), tenantId, adapterQuery),
     count: async (tenantId, filter) => count(await checkedPool(), tenantId, filter),

@@ -136,7 +136,7 @@ The rest of this page explains each word, in the order you meet them.
 ### Entry
 
 An entry is one record in the audit log: who did what, to what, when, and whether it was allowed. Auditeur writes an
-entry once and never changes it. Database triggers [refuse every `update`](/docs/postgres/write-path/#insert-only) on the entries table, and every `delete`
+entry once and never changes it. Database triggers refuse every `update` on the entries table, and every `delete`
 except the one a [retention purge](#retention-and-purge) makes.
 
 This is the entry from Ada's change, as a reader with the right to see personal data gets it back:

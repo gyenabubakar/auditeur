@@ -11,14 +11,24 @@ import { beginWrite, whenFree } from './begin-write.ts';
 /** Comments and spaces before a statement. */
 const LEADING = /^(\s+|--[^\n]*(\n|$)|\/\*[\s\S]*?\*\/)*/;
 
+/** Text, quoted names and comments: a word such as `insert` in them writes nothing. */
+const QUOTED = /'[^']*'|"[^"]*"|`[^`]*`|\[[^\]]*\]|--[^\n]*|\/\*[\s\S]*?\*\//g;
+
+/** The pragmas that write to the file and can run in a transaction. */
+const WRITING_PRAGMA = /^pragma\s+(\w+\.)?(user_version|application_id)\s*[=(]/i;
+
 /**
- * Whether a statement may write. A pragma or a vacuum does not count: neither can run in a
- * transaction.
+ * Whether a statement may write. A vacuum and the other pragmas do not count: they cannot run
+ * in a transaction, or do nothing there.
  */
 function writes(sql: string): boolean {
   const statement = sql.replace(LEADING, '');
 
-  if (/^with\b/i.test(statement)) return /\b(insert|update|delete|replace)\b/i.test(statement);
+  if (/^with\b/i.test(statement)) {
+    return /\b(insert|update|delete|replace\s+into)\b/i.test(statement.replace(QUOTED, ' '));
+  }
+
+  if (WRITING_PRAGMA.test(statement)) return true;
 
   return !/^(select|values|pragma|vacuum|explain|attach|detach)\b/i.test(statement);
 }

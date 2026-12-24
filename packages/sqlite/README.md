@@ -14,7 +14,8 @@ import { createClient } from '@libsql/client';
 import { auditeur } from 'auditeur';
 import { MemberRoleUpdated } from 'auditeur/events/members';
 
-// On a database file, writes wait for each other. Use this client for your own queries too.
+// On a database file, its transaction(), batch() and execute() wait for each other. migrate() and
+// executeMultiple() do not. Use this client for your own queries too.
 const client = waitingClient(createClient({ url: 'file:./app.db' }));
 
 export const audit = auditeur({

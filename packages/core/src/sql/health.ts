@@ -50,13 +50,13 @@ export async function checkSchema(ctx: Ctx): Promise<SchemaCheck> {
 
   if (problems.length > 0) return { storage, problems: [...settings, ...problems] };
 
-  const insertOnly = INSERT_ONLY.filter((key) => keys.includes(key));
+  const guarded = [...INSERT_ONLY, 'holds' as const].filter((key) => keys.includes(key));
 
   return {
     storage,
     problems: [
       ...settings,
-      ...(await triggerProblems(ctx, insertOnly)),
+      ...(await triggerProblems(ctx, guarded)),
       ...(await versionProblems(ctx)),
     ],
   };
@@ -113,12 +113,12 @@ function tableProblems(ctx: Ctx, key: TableKey, rows: Row[]): string[] {
   return problems;
 }
 
-async function triggerProblems(ctx: Ctx, insertOnly: readonly TableKey[]): Promise<string[]> {
-  if (insertOnly.length === 0) return [];
+async function triggerProblems(ctx: Ctx, guarded: readonly TableKey[]): Promise<string[]> {
+  if (guarded.length === 0) return [];
 
-  const rows = await ctx.run(HEALTH('triggers'), [named(ctx, insertOnly)]);
+  const rows = await ctx.run(HEALTH('triggers'), [named(ctx, guarded)]);
 
-  return insertOnly.flatMap((key) =>
+  return guarded.flatMap((key) =>
     ctx.dialect.schema
       .triggersOf(key)
       .filter((trigger) => !rows.some((row) => row.key === key && row.name === trigger))

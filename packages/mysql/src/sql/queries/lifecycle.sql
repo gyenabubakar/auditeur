@@ -140,7 +140,7 @@ select cast(ranges as char) as ranges from auditeur_purges where tenant_id = $1 
 -- name: run_purge
 -- Deletes the entries of these ranges, from a stored purge record. $1: tenant.
 delete e from auditeur_seals s
-straight_join auditeur_events e on e.tenant_id = s.tenant_id and e.id = s.event_id
+straight_join auditeur_events e force index (primary) on e.tenant_id = s.tenant_id and e.id = s.event_id
 where s.tenant_id = $1 and {{ranges}}
 
 -- name: purge_step
@@ -169,10 +169,12 @@ straight_join auditeur_subject_refs r on r.tenant_id = $1 and r.event_id = x.val
 -- name: forget_refs
 -- $1: tenant, $2: entry ids as JSON.
 delete r from texts($2) x
-straight_join auditeur_subject_refs r on r.tenant_id = $1 and r.event_id = x.value
+straight_join auditeur_subject_refs r force index (auditeur_subject_refs_event)
+  on r.tenant_id = $1 and r.event_id = x.value
 ;
 delete k from texts($2) x
-straight_join auditeur_idempotency k on k.tenant_id = $1 and k.event_id = x.value
+straight_join auditeur_idempotency k force index (auditeur_idempotency_event)
+  on k.tenant_id = $1 and k.event_id = x.value
 
 -- name: still_mentioned
 -- Which of these people an entry still mentions. $1: tenant, $2: subject ids as JSON.
@@ -185,7 +187,8 @@ where exists (
 -- name: forget_directory
 -- $1: tenant, $2: subject ids as JSON.
 delete d from texts($2) x
-straight_join auditeur_subjects d on d.tenant_id = $1 and d.subject_id = x.value
+straight_join auditeur_subjects d force index (primary)
+  on d.tenant_id = $1 and d.subject_id = x.value
 
 -- name: unclean_purges
 -- The tenant's purges done deleting and not yet cleaned up, oldest first. $1: tenant.

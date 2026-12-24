@@ -73,9 +73,10 @@ select 1 as found from auditeur_events where tenant_id = $1 and id = $2
 from json_table($1, '$[*]' columns (
   tenant_id bin(191) path '$.tenant_id', idempotency_key bin(512) path '$.idempotency_key'
 )) x
-straight_join auditeur_idempotency k
+straight_join auditeur_idempotency k force index (primary)
   on k.tenant_id = x.tenant_id and k.idempotency_key = x.idempotency_key
-straight_join auditeur_events e on e.tenant_id = k.tenant_id and e.id = k.event_id
+straight_join auditeur_events e force index (primary)
+  on e.tenant_id = k.tenant_id and e.id = k.event_id
 left join auditeur_seals s on s.tenant_id = e.tenant_id and s.event_id = e.id
 for share of e, k
 

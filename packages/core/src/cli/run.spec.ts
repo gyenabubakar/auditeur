@@ -249,6 +249,8 @@ describe('the auditeur command', () => {
     [['generate', '--database', 'mysql'], { DATABASE_URL: 'postgres://h/db' }, ['mysql']],
     [['migrate', '--url', 'file:./app.db'], {}, ['sqlite']],
     [['migrate', '--url', 'libsql://h'], {}, ['sqlite']],
+    [['migrate', '--url', 'https://h'], {}, ['sqlite']],
+    [['migrate', '--url', 'wss://h'], {}, ['sqlite']],
     [['generate'], {}, ['postgres', 'mysql', 'sqlite']],
   ])('looks for the package of the database: %j %j', async (argv, env, expected) => {
     const asked: string[] = [];

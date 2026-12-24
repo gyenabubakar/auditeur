@@ -16,19 +16,19 @@ export function migrate(
   return driver.transaction(async (exec) => {
     const [lock] = await exec.query(MIGRATE('lock'), []);
 
-    if (/mariadb/i.test(lock?.version ?? '')) {
-      throw new AuditConfigError('@auditeur/mysql needs MySQL 8.0.19 or later, not MariaDB');
-    }
-
-    if (lock?.locked === null || lock?.locked === undefined) {
-      throw new AuditConfigError('The connection has no database: put its name in the URL');
-    }
-
-    if (lock.locked !== '1') {
-      throw new AuditConfigError('Another migration of this database is still running');
-    }
-
     try {
+      if (/mariadb/i.test(lock?.version ?? '')) {
+        throw new AuditConfigError('@auditeur/mysql needs MySQL 8.0.19 or later, not MariaDB');
+      }
+
+      if (lock?.locked === null || lock?.locked === undefined) {
+        throw new AuditConfigError('The connection has no database: put its name in the URL');
+      }
+
+      if (lock.locked !== '1') {
+        throw new AuditConfigError('Another migration of this database is still running');
+      }
+
       return await applyMigrations(exec, { migrations: MIGRATIONS, options, query: MIGRATE, run });
     } finally {
       // The lock is the connection's: if this fails, the connection is lost, and the lock too.

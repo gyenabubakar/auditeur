@@ -2,13 +2,28 @@ import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { auditeur, generateKek, generateSigningKey } from 'auditeur';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { Io } from 'auditeur/sql/cli';
 import { sqliteAdapter } from '~/adapter/sqlite-adapter.ts';
 import { connect } from '~/cli/connect.ts';
 import { run } from './support/cli.ts';
 import { scratch } from './support/databases.ts';
 import { CONTEXT, EVENTS, roleChange } from './support/events.ts';
+import type { Scratch } from './support/databases.ts';
+
+const open: Scratch[] = [];
+
+afterEach(async () => {
+  await Promise.all(open.splice(0).map((db) => db.close()));
+});
+
+async function empty(): Promise<Scratch> {
+  const db = await scratch({ migrate: false });
+
+  open.push(db);
+
+  return db;
+}
 
 function io(url: string): Io & { lines: string[] } {
   const lines: string[] = [];
@@ -36,7 +51,7 @@ describe('the CLI on SQLite', () => {
   });
 
   it('migrates, reports health, seals, verifies and erases', async () => {
-    const db = await scratch({ migrate: false });
+    const db = await empty();
     const kek = generateKek();
     const cli = io(db.url);
 
@@ -48,10 +63,12 @@ describe('the CLI on SQLite', () => {
       'Already at schema version 1.',
     ]);
 
+    const privateKey = await generateSigningKey();
     const audit = auditeur({
       database: sqliteAdapter(db.driver),
       events: EVENTS,
       keys: { kek },
+      signing: { current: { keyId: 'sig_1', privateKey } },
     });
 
     await audit.context.run(CONTEXT, async () => {
@@ -63,9 +80,10 @@ describe('the CLI on SQLite', () => {
     cli.env = {
       ...cli.env,
       AUDITEUR_KEK: kek,
-      AUDITEUR_SIGNING_KEY: await generateSigningKey(),
+      AUDITEUR_SIGNING_KEY: privateKey,
       AUDITEUR_SIGNING_KEY_ID: 'sig_1',
     };
+    cli.readFile = async () => JSON.stringify(await audit.publicKeys());
 
     const as = ['--tenant', CONTEXT.tenantId];
 
@@ -76,8 +94,49 @@ describe('the CLI on SQLite', () => {
     expect(await run(['erase', ...as, '--by', 'ops:jo', '--subject', 'usr_ada'], cli)).toBe(0);
 
     expect(await run(['seal'], cli)).toBe(0);
-    expect(await run(['verify', ...as], cli)).toBe(0);
+    expect(await run(['verify', ...as, '--keys', 'jwks.json'], cli)).toBe(0);
     expect(cli.lines).toContain('Chain: ok');
-    await db.close();
+
+    const stranger = auditeur({
+      database: sqliteAdapter(db.driver),
+      events: EVENTS,
+      keys: { kek },
+      signing: { current: { keyId: 'sig_1', privateKey: await generateSigningKey() } },
+    });
+
+    cli.readFile = async () => JSON.stringify(await stranger.publicKeys());
+    expect(await run(['verify', ...as, '--keys', 'jwks.json'], cli)).toBe(1);
+  });
+
+  it('waits between passes of --watch for one tenant, whatever the limit', async () => {
+    const db = await empty();
+    const cli = io(db.url);
+    let passes = 0;
+
+    expect(await run(['migrate'], cli)).toBe(0);
+    cli.connect = async (url) => {
+      const connection = await connect(url);
+      const { driver } = connection;
+
+      return {
+        ...connection,
+        driver: {
+          ...driver,
+          async transaction(fn) {
+            passes += 1;
+            // SQLite answers without waiting, so nothing else would run between two passes.
+            await new Promise((resolve) => setTimeout(resolve, 1));
+
+            return driver.transaction(fn);
+          },
+        },
+      };
+    };
+    cli.stopSignal = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+    const watch = ['seal', '--watch', '--interval', '60000', '--tenant', 't', '--limit', '1'];
+
+    expect(await run(watch, cli)).toBe(0);
+    expect(passes).toBe(1);
   });
 });

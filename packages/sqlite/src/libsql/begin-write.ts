@@ -34,8 +34,11 @@ export async function beginWrite(client: Client): Promise<Transaction> {
 
         // The client's own `timeout` would wait with the whole process stopped, so a transaction
         // of the same process could never end. Set to 0 here, busy fails at once.
-        const { rows } = await tx.execute('pragma busy_timeout');
-        const restore = `pragma busy_timeout = ${Number(rows[0]?.timeout ?? 0)}`;
+        const restore = await busyTimeout(tx).catch((error: unknown) => {
+          tx.close();
+
+          throw error;
+        });
 
         try {
           await tx.executeMultiple('pragma busy_timeout = 0; commit; begin immediate');
@@ -61,6 +64,13 @@ export async function beginWrite(client: Client): Promise<Transaction> {
   }
 }
 
+/** The statement that sets the connection's timeout back to what it is now. */
+async function busyTimeout(tx: Transaction): Promise<string> {
+  const { rows } = await tx.execute('pragma busy_timeout');
+
+  return `pragma busy_timeout = ${Number(rows[0]?.timeout ?? 0)}`;
+}
+
 /** Runs `work` again while another transaction is writing. */
 export async function whenFree<T>(work: () => Promise<T>): Promise<T> {
   const until = Date.now() + WAIT_MS;
@@ -74,7 +84,12 @@ export async function whenFree<T>(work: () => Promise<T>): Promise<T> {
       if (Date.now() >= until) {
         throw new AuditAdapterError(
           `Another transaction kept SQLite locked for ${WAIT_MS / 1000} seconds. SQLite lets one transaction write at a time: end yours before you call deny(), or anything else that takes no tx.`,
-          { cause: error },
+          // An in-memory database gives another code for the same thing.
+          {
+            cause: Object.assign(new Error('SQLITE_BUSY', { cause: error }), {
+              code: 'SQLITE_BUSY',
+            }),
+          },
         );
       }
 

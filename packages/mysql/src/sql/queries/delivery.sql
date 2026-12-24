@@ -190,4 +190,4 @@ from auditeur_intake
 delete i from json_table($1, '$[*]' columns (
   tenant_id bin(191) path '$.tenant_id', id bin(48) path '$.id'
 )) x
-straight_join auditeur_intake i on i.tenant_id = x.tenant_id and i.id = x.id
+straight_join auditeur_intake i force index (primary) on i.tenant_id = x.tenant_id and i.id = x.id

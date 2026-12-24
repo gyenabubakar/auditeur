@@ -29,16 +29,23 @@ join information_schema.triggers t
   on t.event_object_schema = database() and t.event_object_table = x.name
 
 -- name: sees_triggers
--- Whether the user has the TRIGGER right here, which MySQL needs before it shows any trigger.
--- A right on a database can name it with a pattern, such as `app\_%`.
-select 1 as sees from information_schema.user_privileges where privilege_type = 'TRIGGER'
-union all
-select 1 from information_schema.schema_privileges
-where privilege_type = 'TRIGGER' and database() like table_schema
-union all
-select 1 from information_schema.table_privileges
-where privilege_type = 'TRIGGER' and table_schema = database()
-limit 1
+-- The tables on which the user has the TRIGGER right, which MySQL needs before it shows their
+-- triggers. A right on a database can name it with a pattern, such as `app\_%`.
+-- $1: a JSON list of { key, name }.
+select x.`key`
+from json_table($1, '$[*]' columns (
+  `key` varchar(64) path '$.key',
+  name varchar(64) character set utf8mb3 collate utf8mb3_general_ci path '$.name'
+)) x
+where exists (select 1 from information_schema.user_privileges where privilege_type = 'TRIGGER')
+  or exists (
+    select 1 from information_schema.schema_privileges
+    where privilege_type = 'TRIGGER' and database() like table_schema
+  )
+  or exists (
+    select 1 from information_schema.table_privileges p
+    where p.privilege_type = 'TRIGGER' and p.table_schema = database() and p.table_name = x.name
+  )
 
 -- name: schema_version
 select value from auditeur_meta where `key` = 'schema_version'

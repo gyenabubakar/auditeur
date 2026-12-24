@@ -163,10 +163,15 @@ describe('SQLite', () => {
     expect((await database.health()).problems).toEqual([]);
 
     await db.client.execute('drop trigger auditeur_events_no_update');
+    await db.client.execute('drop trigger auditeur_holds_release_only');
 
     expect((await database.health()).problems).toEqual([
       "auditeur_events has no auditeur_events_no_update trigger: apply Auditeur's triggers (auditeur generate)",
+      "auditeur_holds has no auditeur_holds_release_only trigger: apply Auditeur's triggers (auditeur generate)",
     ]);
+    await db.client.execute(
+      "create trigger auditeur_holds_release_only before update on auditeur_holds begin select raise(abort, 'no'); end",
+    );
     await expect(
       audit.context.run(CONTEXT, () => audit.deny.ExportDenied({ reason: 'no' })),
     ).rejects.toThrow(AuditConfigError);
@@ -278,6 +283,49 @@ describe('SQLite', () => {
     expect(await count(db, 'auditeur_events')).toBe(1);
   });
 
+  it('gives SQLITE_BUSY as code when an in-memory database is busy too', async () => {
+    const client = createClient({ url: ':memory:' });
+    const tx = await client.transaction('write');
+
+    await expect(libsqlDriver(client).transaction(async () => undefined)).rejects.toMatchObject({
+      name: 'AuditAdapterError',
+      code: 'SQLITE_BUSY',
+    });
+    tx.close();
+    client.close();
+  });
+
+  it('does not migrate a file it cannot put in WAL mode, because it stays busy', async () => {
+    const db = await fresh({ migrate: false });
+
+    await db.client.execute('create table app_rows (n integer)');
+
+    const holder = createClient({ url: db.url });
+    const tx = await holder.transaction('write');
+
+    await tx.execute('insert into app_rows values (1)');
+
+    const migrating = migrate(db.driver as SqlDriver<unknown>).then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 5500));
+    await tx.commit();
+    holder.close();
+
+    expect(await migrating).toMatchObject({ code: 'SQLITE_BUSY' });
+    expect(await migrate(db.driver as SqlDriver<unknown>)).toEqual({ from: 0, to: SCHEMA_VERSION });
+    expect((await sqliteAdapter(db.driver).health()).problems).toEqual([]);
+  });
+
+  it('says which database to use for a read of entries on the app side of split storage', async () => {
+    const adapter = sqliteAdapter((await fresh({ storage: 'app' })).driver);
+
+    await expect(adapter.getById('t', 'e')).rejects.toThrow(/app database of split storage/);
+    await expect(adapter.scan('t', { limit: 1 })).rejects.toThrow(/app database of split storage/);
+  });
+
   it('makes the writes of a waiting client take turns, and loses none', async () => {
     const db = await fresh();
     const client = waitingClient(createClient({ url: db.url, timeout: 5000 }));
@@ -315,11 +363,17 @@ describe('SQLite', () => {
       'select 1 as n',
       '-- a comment\n/* and another */ select 1 as n',
       'with x as (select 1 as n) select n from x',
+      `with x as (select 'insert' as "delete", replace('1', '2', '3') as n) select 1 as n from x`,
     ]) {
       expect((await client.execute(read)).rows[0]!.n).toBe(1);
     }
 
+    const version = client.execute('pragma user_version = 7');
+
+    await new Promise((resolve) => setTimeout(resolve, 200));
     await tx.commit();
+    await version;
+    expect((await db.client.execute('pragma user_version')).rows[0]!.user_version).toBe(7);
 
     // More at once than the client has connections: each read waits for its turn.
     const reads = await Promise.all([

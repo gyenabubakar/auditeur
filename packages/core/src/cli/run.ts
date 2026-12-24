@@ -381,6 +381,11 @@ const SCHEMES: Record<string, DatabaseName> = {
   'mysql:': 'mysql',
   'file:': 'sqlite',
   'libsql:': 'sqlite',
+  // `@libsql/client` takes these for a libSQL server too.
+  'https:': 'sqlite',
+  'http:': 'sqlite',
+  'wss:': 'sqlite',
+  'ws:': 'sqlite',
 };
 
 /**

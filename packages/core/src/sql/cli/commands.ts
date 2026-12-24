@@ -297,7 +297,7 @@ async function sealPass(s: Sealing): Promise<SealPass> {
     signed: 0,
     certified: 0,
     failed: 0,
-    more: tenants.length === options.limit,
+    more: options.tenant === undefined && tenants.length === options.limit,
   };
 
   for (const tenantId of tenants) {

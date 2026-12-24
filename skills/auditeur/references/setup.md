@@ -8,7 +8,8 @@ Full guides: [setup](https://auditeur.gyen.dev/docs/getting-started/setup/),
 npm install auditeur @auditeur/postgres
 ```
 
-Use the app's own package manager.
+With MySQL, install `@auditeur/mysql mysql2` instead of `@auditeur/postgres`. With SQLite or Turso,
+install `@auditeur/sqlite @libsql/client`. Use the app's own package manager.
 
 ## Make the keys
 
@@ -69,7 +70,8 @@ Or let Auditeur apply them: `npx auditeur migrate --url "$DATABASE_URL"`.
 
 ## Run the sealer
 
-Pick by where the app runs. The private signing key goes to this process only.
+Pick by where the app runs. The private signing key goes to this process only,
+and to the purge job if the app has one. Never to the web app.
 
 - **A long-running server**: a separate process.
 

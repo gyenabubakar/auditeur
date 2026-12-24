@@ -29,7 +29,7 @@ from json_table($1, '$[*]' columns (
   ord int path '$.ord', tenant_id bin(191) path '$.tenant_id',
   idempotency_key bin(512) path '$.idempotency_key'
 )) x
-straight_join auditeur_idempotency k
+straight_join auditeur_idempotency k force index (primary)
   on k.tenant_id = x.tenant_id and k.idempotency_key = x.idempotency_key
 for share of k
 

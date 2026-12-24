@@ -238,8 +238,9 @@ Sealing, erasing and purging wait in the same way. Keep your transactions short.
 :::danger[Wrap the client of a database file]
 In `@libsql/client` 0.18, a write that finds a **file** busy spoils its connection: later writes on it are lost, and
 some report no error. Any second writer can cause it, such as the sealer, or two requests at once. So pass your client
-through `waitingClient()`, as the examples on this page do, and use the result for all your queries. Its writes wait
-for each other for up to 5 seconds instead. With a libSQL server it changes nothing.
+through `waitingClient()`, as the examples on this page do, and use the result for all your queries. Its
+`transaction()`, `batch()` and `execute()` then wait for each other for up to 5 seconds. Its `migrate()` and
+`executeMultiple()` do not wait: call them when nothing else is writing. With a libSQL server it changes nothing.
 :::
 
 ## 5. Run the sealer

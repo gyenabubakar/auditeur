@@ -7,7 +7,8 @@ The sealer is the process that makes committed entries tamper-evident. Until it 
 with write access to the database could change or delete it without a trace. Every production setup needs a sealer
 running, or [inline sealing](#deferred-or-inline). This page explains what it does from the start. The
 short version is in [How it works](/docs/getting-started/how-it-works/#sealing-and-the-sealer). The examples use
-Postgres; with [MySQL](/docs/mysql/) or [SQLite](/docs/sqlite/), only the adapter is different.
+Postgres. With another database, the imports, the client and the adapter are different: copy those from the setup page
+for [MySQL](/docs/mysql/#3-create-the-instance) or [SQLite](/docs/sqlite/#3-create-the-instance).
 
 ## What "sealing" means
 

@@ -203,22 +203,25 @@ const CUSTOM: Record<string, Runs> = {
   },
 
   /**
-   * MySQL shows triggers only to a user with the TRIGGER right, which could also drop them. To
-   * a user without it they look missing, so the schema version, which the migration writes
-   * after the triggers, has to be enough.
+   * MySQL shows a table's triggers only to a user with the TRIGGER right on it, which could also
+   * drop them. To a user without it they look missing, so the schema version, which the
+   * migration writes after the triggers, has to be enough.
    */
   async 'health.triggers'(exec, op, params) {
     const rows = await script(exec, op, params);
+    const shown = await script(exec, HEALTH('sees_triggers'), params);
 
-    if (rows.length > 0) return rows;
+    // MySQL does not list a right that comes from a role, but shows the triggers it allows.
+    if (shown.length === 0 && rows.length > 0) return rows;
 
-    const sees = await script(exec, HEALTH('sees_triggers'), []);
-
-    if (sees.length > 0) return [];
-
-    return (JSON.parse(params[0] as string) as { key: TableKey }[]).flatMap((table) =>
-      triggersOf(table.key).map((name) => ({ key: table.key, name })),
+    const hidden = (JSON.parse(params[0] as string) as { key: TableKey }[]).filter(
+      (table) => !shown.some((row) => row.key === table.key),
     );
+
+    return [
+      ...rows,
+      ...hidden.flatMap((table) => triggersOf(table.key).map((name) => ({ key: table.key, name }))),
+    ];
   },
 };
 
@@ -263,5 +266,13 @@ export const MYSQL: SqlDialect = {
   write: rowWriter(FORMAT),
   purge: purgeListed,
   dropPurged: markPurged,
-  purgeCleanup,
+
+  async purgeCleanup(ctx, ref, page) {
+    // Waits for the writes that are creating a key: a person who gets their first key now looks
+    // like one with no live key, whose keys may go. Taken first, so the cleanup holds no rows
+    // that such a write waits for. They wait for the cleanup too, so its batches are small.
+    await lock(ctx.exec, 'keys', [ref.tenantId]);
+
+    return purgeCleanup(ctx, ref, { ...page, limit: Math.min(page.limit, 1000) });
+  },
 };

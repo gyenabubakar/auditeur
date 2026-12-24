@@ -145,7 +145,9 @@ describe.skipIf(DATABASES.length === 0)('MySQL', () => {
           settled = true;
         });
 
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await expect
+        .poll(() => count(db.pool, 'performance_schema.data_lock_waits'), { timeout: 10_000 })
+        .toBeGreaterThan(0);
       expect(settled).toBe(false);
 
       await db.pool.query(`kill ${sealer!.id}`);
@@ -440,6 +442,50 @@ describe.skipIf(DATABASES.length === 0)('MySQL', () => {
 
         expect(entries.map((entry) => entry.denialReason)).toEqual([reason]);
       });
+    });
+
+    it('reports a missing trigger only when its user may see the triggers of that table', async () => {
+      const db = await fresh(database);
+      const url = new URL(db.url);
+      const name = url.pathname.slice(1);
+
+      url.username = `u_${name}`;
+      url.password = 'secret';
+      await db.pool.query(`create user '${url.username}' identified by '${url.password}'`);
+
+      const pool = createPool({ uri: url.href, connectionLimit: 1 });
+
+      try {
+        await db.pool.query(
+          `grant select, insert, update, delete on ${name}.* to '${url.username}'`,
+        );
+        expect((await mysql2Adapter(pool).health()).problems).toEqual([]);
+
+        await db.pool.query(`grant trigger on ${name}.auditeur_holds to '${url.username}'`);
+        expect((await mysql2Adapter(pool).health()).problems).toEqual([]);
+
+        await db.pool.query('drop trigger auditeur_holds_release_only');
+        await db.pool.query('drop trigger auditeur_seals_no_update');
+        expect((await mysql2Adapter(pool).health()).problems).toEqual([
+          "auditeur_holds has no auditeur_holds_release_only trigger: apply Auditeur's triggers (auditeur generate)",
+        ]);
+
+        // A right that comes from a role, which MySQL does not list.
+        await db.pool.query(`revoke trigger on ${name}.auditeur_holds from '${url.username}'`);
+        await db.pool.query(`create role 'r_${name}'`);
+        await db.pool.query(`grant trigger on ${name}.* to 'r_${name}'`);
+        await db.pool.query(`grant 'r_${name}' to '${url.username}'`);
+        await pool.query(`set role 'r_${name}'`);
+
+        expect((await mysql2Adapter(pool).health()).problems).toEqual([
+          "auditeur_seals has no auditeur_seals_no_update trigger: apply Auditeur's triggers (auditeur generate)",
+          "auditeur_holds has no auditeur_holds_release_only trigger: apply Auditeur's triggers (auditeur generate)",
+        ]);
+      } finally {
+        await pool.end();
+        await db.pool.query(`drop role if exists 'r_${name}'`);
+        await db.pool.query(`drop user '${url.username}'`);
+      }
     });
 
     it('goes on with a migration that stopped halfway', async () => {

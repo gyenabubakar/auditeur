@@ -57,4 +57,4 @@ where tenant_id = $1 and sequence > $3 - json_length($2) and sequence <= $3
 -- Part of append: takes the sealed entries out of the queue. Left out when sealing inline,
 -- since those entries never enter it.
 delete p from json_table($2, '$[*]' columns (event_id bin(48) path '$.event_id')) x
-straight_join auditeur_pending p on p.tenant_id = $1 and p.id = x.event_id
+straight_join auditeur_pending p force index (primary) on p.tenant_id = $1 and p.id = x.event_id

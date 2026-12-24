@@ -69,7 +69,7 @@ export interface ExpectedSchema {
   columns: Record<TableKey, readonly Column[]>;
   /** The table's name, with the schema it is in if one was given. */
   nameOf(key: TableKey): string;
-  /** The triggers that keep an insert-only table as it is. */
+  /** The triggers that guard an insert-only table, or the holds. */
   triggersOf(key: TableKey): readonly string[];
 }
 
