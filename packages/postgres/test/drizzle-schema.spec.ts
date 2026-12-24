@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { generateDrizzleJson, generateMigration, pushSchema } from 'drizzle-kit/api-postgres';
 import { drizzle } from 'drizzle-orm/postgres';
+import pg from 'pg';
 import { afterEach, describe, expect, it } from 'vitest';
 import { postgresAdapter } from '~/adapter/postgres-adapter.ts';
 import * as defaultSchema from '~/drizzle/schema.ts';
@@ -45,13 +47,25 @@ describe.skipIf(DATABASES.length === 0)('the Drizzle tables', () => {
     });
 
     it('match the SQL migration exactly, so drizzle-kit wants to change nothing', async () => {
-      const db = await scratch(database, { binding: 'drizzle', placement: 'schema' });
+      // drizzle-kit reads the whole database, and fails when another test drops its schema
+      // meanwhile, so this test has a database of its own.
+      const admin = new pg.Pool({ connectionString: database.url, max: 1 });
+      const name = `t_${randomUUID().replaceAll('-', '')}`;
+      const url = new URL(database.url);
 
-      open.push(db);
+      url.pathname = `/${name}`;
+      await admin.query(`create database ${name}`);
 
-      const client = drizzle({ connection: { url: database.url, max: 2 } });
+      const client = drizzle({ connection: { url: url.href, max: 2 } });
 
       try {
+        const db = await scratch(
+          { ...database, url: url.href },
+          { binding: 'drizzle', placement: 'schema' },
+        );
+
+        open.push(db);
+
         const result = await pushSchema(
           auditeurTables({ schema: db.schema }),
           client as never,
@@ -63,6 +77,9 @@ describe.skipIf(DATABASES.length === 0)('the Drizzle tables', () => {
         expect(result.sqlStatements).toEqual([]);
       } finally {
         await client.$client.end();
+        await Promise.all(open.splice(0).map((db) => db.close()));
+        await admin.query(`drop database ${name} with (force)`);
+        await admin.end();
       }
     });
   });
