@@ -50,9 +50,6 @@ export interface ScratchOptions extends SchemaOptions {
 export async function scratch(server: Database, options: ScratchOptions = {}): Promise<Scratch> {
   const name = `t_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
   const admin = createPool({ uri: rootUrl(server.url), connectionLimit: 1 });
-
-  await admin.query(`create database ${name}`);
-
   const url = new URL(rootUrl(server.url));
 
   url.pathname = `/${name}`;
@@ -62,18 +59,24 @@ export async function scratch(server: Database, options: ScratchOptions = {}): P
 
   async function close(): Promise<void> {
     await pool.end();
-    await admin.query(`drop database ${name}`);
-    await admin.end();
+
+    try {
+      await admin.query(`drop database if exists ${name}`);
+    } finally {
+      await admin.end();
+    }
   }
 
-  if (options.migrate !== false) {
-    try {
-      await migrate(driver as SqlDriver<unknown>, { storage: options.storage ?? null });
-    } catch (error) {
-      await close();
+  try {
+    await admin.query(`create database ${name}`);
 
-      throw error;
+    if (options.migrate !== false) {
+      await migrate(driver as SqlDriver<unknown>, { storage: options.storage ?? null });
     }
+  } catch (error) {
+    await close().catch(() => undefined);
+
+    throw error;
   }
 
   return {
