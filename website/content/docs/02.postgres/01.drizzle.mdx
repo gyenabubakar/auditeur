@@ -55,7 +55,7 @@ the database.
 | Option                | What it does                                                                                                                                                                             |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `schema`              | The Postgres schema of the tables, such as `'audit'`, when you made them with `auditeurTables({ schema: 'audit' })`. By default, names are found through the connection's `search_path`. |
-| `keyStore.cacheTtlMs` | How long an unwrapped data key stays in memory for reads. Default `60_000`. See [the key cache](/docs/postgres/backups/#the-key-cache).                                                  |
+| `keyStore.cacheTtlMs` | How long an unwrapped data key stays in memory for reads. Default `60_000`. See [the key cache](/docs/production/backups/#the-key-cache).                                                |
 
 ## A complete transaction
 
@@ -106,7 +106,7 @@ console.log(entry.id, entry.seal);
 ```
 
 `entry.seal` is `null` here: the entry is committed, but the sealer has not linked it into the chain yet. See
-[running the sealer](/docs/postgres/sealer/).
+[running the sealer](/docs/production/sealer/).
 
 The `tenantId` and `actor` are written inline here so the example is complete. In an app you set them once per request
 ([context](/docs/getting-started/how-it-works/#context)).

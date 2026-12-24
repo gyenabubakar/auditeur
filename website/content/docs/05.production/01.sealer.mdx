@@ -1,0 +1,330 @@
+---
+title: 'Running the sealer'
+description: 'What sealing is, what the sealer reads and writes, deferred or inline sealing, the three ways to run it, and how to watch the backlog.'
+---
+
+The sealer is the process that makes committed entries tamper-evident. Until it runs, an entry is stored but anyone
+with write access to the database could change or delete it without a trace. Every production setup needs a sealer
+running, or [inline sealing](#deferred-or-inline). This page explains what it does from the start. The
+short version is in [How it works](/docs/getting-started/how-it-works/#sealing-and-the-sealer). The examples use
+Postgres. With another database, the imports, the client and the adapter are different: copy those from the setup page
+for [MySQL](/docs/mysql/#3-create-the-instance) or [SQLite](/docs/sqlite/#3-create-the-instance).
+
+## What "sealing" means
+
+When `audit.log.Event()` commits, the entry is a row in `auditeur_events` with its body and the SHA-256 hash of that body
+(`body_hash`). Nothing links it to any other entry yet. If someone changed that row, or deleted it, no other row would
+show it.
+
+Sealing gives the entry two things, stored in a row of `auditeur_seals`:
+
+1. **A `sequence`**: the next number in its [tenant](/docs/getting-started/how-it-works/#tenant). Acme's entries are numbered 1, 2, 3 and so on, with no gaps.
+2. **A `hash`** that covers the entry and the hash of the entry before it:
+
+   ```text
+   hash = SHA-256( canonical JSON of {
+     format, tenantId, sequence, eventId, recordedAt, bodyHash, prevHash
+   } )
+   ```
+
+Because each hash includes the one before it, the entries form a chain, the
+[hash chain](/docs/getting-started/how-it-works/#hash-chain). Here are three sealed entries of Acme:
+
+```text
+auditeur=> select sequence, event_id, prev_hash, hash from auditeur_seals
+           where tenant_id = 'tenant_acme' order by sequence desc limit 3;
+
+ sequence |          event_id          |  prev_hash   |     hash
+----------+----------------------------+--------------+--------------
+     4823 | 01KCB7Q4D2H8J5K1M3N6P9R2S4 | \xc2b7a410…  | \x5e19d7b2…
+     4822 | 01KCB7Q3A7C2E9G4J6L8N1Q3S5 | \x9f3c51e0…  | \xc2b7a410…
+     4821 | 01KCB7Q2M9X4T6W2N9B5C7D1E3 | \x41d08ac9…  | \x9f3c51e0…
+```
+
+Each `prev_hash` is the `hash` of the row below it. Now a change shows:
+
+- **Change an entry's body**, and its `body_hash` no longer matches the bytes, so `verify()` fails at that entry.
+- **Change the body and its `body_hash` too**, and the seal hash no longer matches, and neither does any later entry's
+  `prev_hash`.
+- **Delete an entry**, and the sequence has a gap.
+
+To hide a change, someone would have to rebuild the chain from that entry to the newest one. Signed
+[checkpoints](/docs/getting-started/how-it-works/#checkpoint) stop that: the sealer signs the newest hash now and
+then with a key the database never holds. See [signing](/docs/integrity/signing/).
+
+## What the sealer reads and writes
+
+|                                     | Tables                                                                                                                                                       |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Reads**                           | `auditeur_pending` (the queue `audit.log.Event()` writes to), `auditeur_events` (only `id`, `recorded_at`, `body_hash`), `auditeur_chain_heads`              |
+| **Writes**                          | `auditeur_seals`, `auditeur_chain_heads` (one row per tenant: the last sequence and hash), and it deletes the sealed entries from `auditeur_pending`         |
+| **With a signing key, also writes** | `auditeur_checkpoints`, `auditeur_certificates` (signed [erasure certificates](/docs/privacy/requests/#the-erasure-certificate)), `auditeur_anchor_receipts` |
+| **Never**                           | reads a body, decrypts anything, or changes an entry                                                                                                         |
+
+The sealer hashes stored bytes. It never needs the [KEK](/docs/getting-started/how-it-works/#kek-and-data-keys), so it cannot read personal data.
+
+## Why a separate process
+
+Sealing needs one lock per tenant. Two seals cannot take the same sequence number, so whoever seals must hold the
+tenant's chain head (its row in `auditeur_chain_heads`) until its transaction commits.
+
+If every `audit.log.Event()` sealed its own entry, each write would hold Acme's chain head until your business transaction
+committed. Every other request for Acme would wait behind it, one at a time, even though their data has nothing to do
+with each other. A slow transaction would slow everyone in the tenant.
+
+So by default Auditeur seals **after** commit, in a separate process:
+
+- **Your write never waits for the chain.** `audit.log.Event()` only inserts rows. (On SQLite, one transaction writes at
+  a time, so writes still take turns with each other and with the sealer. Its transactions are short.)
+- **One lock per batch, not per entry.** The sealer takes the head once and seals up to 1000 entries in one
+  transaction. On Postgres it seals about 20 940 entries per second for one tenant ([performance](/docs/postgres/performance/)).
+- **The signing key stays out of the web app.** The sealer is the process that signs checkpoints. If an attacker gets
+  into your web app, they get no key that can sign.
+- **It is safe to run several.** On Postgres and MySQL, a sealer skips a tenant whose head another sealer holds
+  (`for update skip locked`), so each tenant is sealed by one sealer at a time. On SQLite, one sealer waits for the
+  other, so run one.
+- **A crash leaves nothing half done.** Each tenant is sealed in one transaction. If the sealer dies, that transaction
+  rolls back, and the next run starts from the same place.
+
+The cost is a short window where a committed entry is not sealed yet: about one second with the defaults. Watch it
+with the [backlog](#watch-the-backlog).
+
+## Deferred or inline
+
+You choose when sealing happens with the `sealing` option:
+
+|                                  | `sealing: 'deferred'` (default)                        | `sealing: 'inline'`                                           |
+| -------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------- |
+| When an entry is sealed          | After commit, by the sealer                            | In your transaction, before commit                            |
+| Unsealed window                  | About `intervalMs` (1 s), more if the sealer is behind | None                                                          |
+| Writes for one tenant            | Run in parallel (not on SQLite)                        | Run one at a time: each holds the chain head until it commits |
+| On Postgres, 8 writers, 1 tenant | 1 480 entries/s                                        | 1 077 entries/s                                               |
+| Needs a process outside requests | Yes: a loop, a cron job or the CLI                     | No, except to sign checkpoints                                |
+| Postgres `--roles`               | `generate --roles`                                     | `generate --roles --inline`                                   |
+
+```ts twoslash title="src/audit.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  sealing: 'inline',
+});
+```
+
+Use deferred sealing unless you cannot run anything outside requests and your app is small. Inline sealing tops out
+at about 1 100 entries per second for one tenant on the test machine, and a long business transaction holds the lock
+for its whole length, so every other write for that tenant waits.
+
+Inline sealing does not sign. A sealer process with the signing key still has to run now and then: it finds the
+tenants whose chain moved past their last checkpoint and signs them.
+
+## Three ways to run it
+
+### 1. A loop in your server
+
+For a long-running Node server. `startSealer()` runs a seal, waits `intervalMs`, and runs again. When a run hits its
+limit and leaves entries behind, it runs again at once. If you set `anchors`, sending the copies runs in a second
+loop, so a slow anchor never delays a seal or a checkpoint; `stop()` stops both loops, and stops waiting for a send in progress.
+
+```ts twoslash title="src/sealer.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+
+const audit = auditeur({
+  database: pgAdapter(pool),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  signing: {
+    current: { keyId: 'sig_2026_12', privateKey: process.env.AUDITEUR_SIGNING_KEY! },
+  },
+});
+```
+
+Then start the loop, and stop it when the process gets `SIGTERM`:
+
+```ts twoslash title="src/sealer.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const audit = auditeur({
+  database: pgAdapter(pool),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+  signing: {
+    current: { keyId: 'sig_2026_12', privateKey: process.env.AUDITEUR_SIGNING_KEY! },
+  },
+});
+// ---cut---
+const sealer = audit.startSealer({
+  intervalMs: 1000, // the wait after a run that left nothing behind
+  limit: 1000, // the most entries per tenant per run
+  onError: (error) => console.error('sealer:', error), // a failed run is reported, the loop goes on
+});
+
+process.on('SIGTERM', async () => {
+  await sealer.stop(); // waits for the run in progress
+  await pool.end();
+});
+```
+
+A started sealer keeps the Node process alive until you call `stop()`, so a script that only starts it runs until it
+is stopped. Inside a web server, call `stop()` when the server shuts down, as above, or the process does not exit.
+For a process that only seals, the [CLI](#3-the-cli) is simpler.
+
+With `signing.current` set, this instance holds the private signing key. Give that key only to the process that seals,
+not to the web app. To also send checkpoints to [anchors](/docs/integrity/anchors/), add the `anchors` option here:
+this is the only way to anchor, as the CLI does not.
+
+### 2. A cron job calling `seal()`
+
+For serverless apps, where nothing runs between requests: Vercel Cron, Cloudflare Workers Cron Triggers and so on.
+Each call seals once and returns what it did:
+
+```ts twoslash title="app/api/cron/seal/route.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const audit = auditeur({
+  database: pgAdapter(pool),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+export async function GET() {
+  const run = await audit.seal({ limit: 1000 });
+  //    ^?
+
+  return Response.json(run);
+}
+```
+
+The response says what the run did:
+
+```json title="Response"
+{ "sealed": 37, "tenants": 4, "more": false, "checkpoints": 0, "anchored": 0, "certificates": 0, "anchorErrors": [] }
+```
+
+`more: true` means the run's limit left entries behind: call it more often, or raise `limit`. A tenant that fails does
+not stop the others; `seal()` throws after the run, naming how many tenants failed. A failed anchor never fails the run:
+it is in `anchorErrors`, and the copy is retried next time. An anchor that already holds a different copy, after a
+restore, is in `anchorErrors` too, once: see [after a restore](/docs/integrity/anchors/#after-a-restore).
+
+On Cloudflare Workers, make the sealer a Worker of its own with a Cron Trigger, so the web Worker never holds the
+signing key.
+
+### 3. The CLI
+
+A process of its own, with no code to write. It runs until it gets Ctrl+C or `SIGTERM`:
+
+```bash
+npx auditeur seal --watch --url "$DATABASE_URL"
+```
+
+Each run that finds work prints a line:
+
+```text
+Sealed 3 entries.
+Signed 1 checkpoint.
+Sealed 12 entries.
+```
+
+| Option                      | Default                   | What it does                                                                                             |
+| --------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `--watch`                   | off                       | Keep sealing until stopped. Without it, seal once and exit.                                              |
+| `--interval <ms>`           | `1000`                    | With `--watch`: the wait when nothing is left.                                                           |
+| `--limit <n>`               | `1000`                    | The most entries per tenant per run.                                                                     |
+| `--tenant <id>`             | all                       | Seal this tenant only.                                                                                   |
+| `--key-id <id>`             | `AUDITEUR_SIGNING_KEY_ID` | The ID of the key in `AUDITEUR_SIGNING_KEY`. With both, checkpoints and erasure certificates are signed. |
+| `--checkpoint-every <n>`    | `1000`                    | Sign once this many entries are past the last checkpoint (or after 5 minutes).                           |
+| `--checkpoint-max-age <ms>` | `300000`                  | Sign once the first of those entries was sealed this long ago. Give `verify` the same two values.        |
+| `--url <url>`               | `DATABASE_URL`            | The database.                                                                                            |
+| `--schema <name>`           | the `search_path`         | The Postgres schema of the tables.                                                                       |
+
+The CLI needs no KEK: sealing never decrypts. The signing key comes only from the `AUDITEUR_SIGNING_KEY` environment
+variable, never from a command-line option, so it does not show in the process list. Without `--watch`, the command
+exits with code 1 if any tenant failed, which a scheduler can alert on.
+
+The CLI does not send checkpoints to anchors. For that, run `startSealer()` with the `anchors` option.
+
+## Watch the backlog
+
+The **unsealed backlog** is the set of committed entries that are not sealed yet: the rows in `auditeur_pending`.
+They are stored but not tamper-evident. With a healthy sealer it stays small and young. If it grows, the sealer is not
+running or cannot keep up.
+
+```ts twoslash title="src/health.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const audit = auditeur({
+  database: pgAdapter(pool),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+const health = await audit.health();
+
+if (health.oldestPendingMs !== null && health.oldestPendingMs > 60_000) {
+  console.error(`${health.pending} entries have waited over a minute to be sealed`);
+}
+```
+
+- `pending`: how many entries are unsealed.
+- `oldestPendingMs`: how long the oldest one has waited, or `null` when there is none. **Alert when it passes about
+  60 000 (one minute).**
+- `outbox`: with [split storage](/docs/delivery/split-storage/#watch-the-outbox), the entries that wait in the app
+  database to be copied to the log database, which `pending` does not count. Alert on its `oldestPendingMs` the same
+  way. `null` without split storage.
+- The rest of `health()` covers signing, anchors, log streams and warnings; see [verify](/docs/integrity/verify/) and
+  [running the workers](/docs/delivery/workers/).
+
+From a shell or a monitoring check, `npx auditeur health` shows the sealer's part and exits with 1 when the tables
+have a problem:
+
+```bash
+npx auditeur health --url "$DATABASE_URL"
+```
+
+It prints the backlog and the state of the tables:
+
+```text
+Unsealed entries: 42
+Oldest unsealed: 812 ms
+Tables: ok
+```
+
+With inline sealing, nothing enters the queue, so `pending` is always 0.
+
+With [split storage](/docs/delivery/split-storage/), the command says which database it reached. On the log database
+it prints `Database: the log database of split storage` first, then the lines above. On the app database nothing is
+sealed there, so it shows the outbox instead:
+
+```text
+Database: the app database of split storage (the outbox and the keys)
+Outbox entries: 42
+Oldest in the outbox: 812 ms
+Tables: ok
+```
+
+## What `sequence` proves
+
+`sequence` proves that no sealed entry is missing, and that none was slipped in later out of order. It is the order of
+**sealing**, not the exact order things happened. A transaction that started first but committed later gets a later
+sequence. For time, read `occurredAt` and `recordedAt`.

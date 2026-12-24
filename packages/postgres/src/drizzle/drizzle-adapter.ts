@@ -1,10 +1,11 @@
 import { AuditAdapterError, AuditConfigError } from 'auditeur';
 import { sql } from 'drizzle-orm';
+import type { Row, SqlExecutor } from 'auditeur/sql';
 import type { AnyRelations, SQL } from 'drizzle-orm';
 import type { PostgresDatabase } from 'drizzle-orm/postgres';
 import { postgresAdapter } from '~/adapter/postgres-adapter.ts';
 import type { PostgresAdapter, PostgresAdapterOptions } from '~/adapter/postgres-adapter.ts';
-import type { PostgresDriver, Row, SqlExecutor } from '~/executor.ts';
+import type { PostgresDriver } from '~/executor.ts';
 import { watchClient } from './watch.ts';
 
 /** The transaction type of a Drizzle database. It carries the app's relations. */

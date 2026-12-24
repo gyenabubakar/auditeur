@@ -250,7 +250,7 @@ export const audit = auditeur({
 
 A transaction that changes one of these tables and commits with no entry then prints a warning that names the
 table, or throws with `onMissing: 'throw'`. Keep `dev` off in production: it reads every statement your app runs.
-See [unaudited changes](/docs/postgres/unaudited-changes/).
+It works on Postgres only. See [unaudited changes](/docs/postgres/unaudited-changes/).
 
 Auditeur cannot know about a change your code never tells it about. This check finds the ones it can see; review the
 rest by hand.

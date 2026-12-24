@@ -20,6 +20,7 @@ const searchChapters = chapters.map((chapter) => {
 
   return {
     title: chapter.title,
+    heading: chapter.sidebarTitle,
     href: chapter.href,
     label: chapter.label,
     icon: icon ? renderIcon(icon, iconify, iconClass) : '',

@@ -1,11 +1,11 @@
-export { postgresAdapter, WrongStorageSideError } from './adapter/postgres-adapter.ts';
+export { TABLES, WrongStorageSideError } from 'auditeur/sql';
+export type { Row, SqlExecutor, SqlKeyStoreOptions, StorageSide } from 'auditeur/sql';
+export { postgresAdapter } from './adapter/postgres-adapter.ts';
 export type { PostgresAdapter, PostgresAdapterOptions } from './adapter/postgres-adapter.ts';
-export { sqlKeyStore } from './adapter/key-store.ts';
-export type { KeyStoreConnection, SqlKeyStoreOptions } from './adapter/key-store.ts';
-export type { PostgresDriver, Row, SqlExecutor } from './executor.ts';
+export type { PostgresDriver } from './executor.ts';
 export { migrate } from './migrate.ts';
 export type { MigrateOptions, MigrateResult } from './migrate.ts';
-export { namesFor, TABLES } from './sql/names.ts';
+export { namesFor } from './sql/names.ts';
 export type { Names } from './sql/names.ts';
 export { MIGRATIONS, rolesSql, SCHEMA_VERSION } from './sql/schema.ts';
-export type { Migration, RolesOptions, SchemaOptions, StorageSide } from './sql/schema.ts';
+export type { Migration, RolesOptions, SchemaOptions } from './sql/schema.ts';

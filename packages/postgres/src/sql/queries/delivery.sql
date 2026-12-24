@@ -151,8 +151,8 @@ returning count::text as count
 
 -- name: forward_lock
 -- Copies from outboxes go one at a time, until commit: a second copy of the same entries then
--- sees the first and skips them, instead of failing on the duplicate. $1: the events table.
-select pg_advisory_xact_lock(hashtext($1))
+-- sees the first and skips them, instead of failing on the duplicate.
+select pg_advisory_xact_lock(hashtext('{{events}}'))
 
 -- name: insert_intake
 -- $1: the entries, as a JSON list of { tenant_id, id, entry }.

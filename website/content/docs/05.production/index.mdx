@@ -1,0 +1,31 @@
+---
+title: 'Running in production'
+sidebarTitle: 'Production'
+description: 'What to run and what to protect before your audit log goes live: the sealer, your backups and the key-encryption key.'
+icon: ph-gear-six
+---
+
+Writing entries is one part of an audit log. The other part is running it: a process that seals the entries, backups
+that respect erasure, and a key you can replace. These pages are for Postgres, MySQL and SQLite, and say where a
+database differs. The code examples use Postgres. For the imports, the client and the limits of another database, see
+[MySQL](/docs/mysql/) or [SQLite](/docs/sqlite/).
+
+## Before you go live
+
+- **Run the sealer.** Until it runs, an entry is stored, but a change to it would not show.
+- **Watch its backlog.** Alert when the oldest unsealed entry is more than about a minute old.
+- **Back up the KEK apart from the database.** If you lose it, every name and email in the log is lost with it.
+- **Keep the keys table on short backups.** An erasure is complete once the last backup with the person's key is gone.
+- **Give the private signing key to the sealer and the [purge job](/docs/privacy/retention/) only**, never to the web
+  app. See [Signing](/docs/integrity/signing/).
+
+## Pages in this section
+
+| Page                                                      | Read it when                                                                                                                     |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| [Running the sealer](/docs/production/sealer/)            | Before you go live. What sealing is, the three ways to run it, and what to alert on.                                             |
+| [Backups and crypto-shredding](/docs/production/backups/) | You back up the database. See how backups interact with [erasure](/docs/getting-started/how-it-works/#erasure-crypto-shredding). |
+| [Rotating the KEK](/docs/production/rotating-the-kek/)    | The key that protects every data key must change.                                                                                |
+
+Each database has its own way to limit what the app may do: [Postgres](/docs/postgres/roles/),
+[MySQL](/docs/mysql/#give-the-app-fewer-rights) and [SQLite](/docs/sqlite/#who-can-change-the-file).

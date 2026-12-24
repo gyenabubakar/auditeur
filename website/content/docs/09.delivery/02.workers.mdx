@@ -1,0 +1,289 @@
+---
+title: 'Running the workers'
+description: 'Run the delivery worker that sends streams and alerts and closes coalescing windows, in a long-running process or from a cron job.'
+---
+
+Streams and alerts are sent by a worker that runs in your app: `audit.deliver()`. It also writes the summary entries
+of [coalesced](/docs/delivery/alerts/#coalescing) events. You need it as soon as you have one stream, one alert rule,
+or one event with `coalesce`. Nothing is sent while no worker runs; entries wait in the log, and a worker that
+starts late catches up.
+
+The examples on this page use this instance:
+
+```ts twoslash title="audit.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { Pool } from 'pg';
+
+export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: {},
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+## What one run does
+
+`deliver()` does one pass, in this order:
+
+1. **Close coalescing windows.** For each window that has ended, it writes one `audit_log.coalesced` entry with the
+   exact count, if entries were held back.
+2. **Send streams.** It takes up to 100 streams that are due (behind their [tenant](/docs/getting-started/how-it-works/#tenant)'s chain, not paused, and past
+   their retry time), and sends each one batch of at most 500 entries, ten streams at a time. Then it moves each
+   stream's cursor.
+3. **Run alert rules.** For every tenant with sealed entries, each rule looks at what was sealed since its last run,
+   and sends the matches.
+
+```ts twoslash title="deliver-once.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { Pool } from 'pg';
+
+export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: {},
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+const run = await audit.deliver({ limit: 500 });
+//    ^?
+```
+
+| Field    | Meaning                                                                                                  |
+| -------- | -------------------------------------------------------------------------------------------------------- |
+| `sent`   | Streams that sent a batch in this run.                                                                   |
+| `failed` | Streams whose send failed. They retry later, waiting longer each time.                                   |
+| `alerts` | Alert rules that sent.                                                                                   |
+| `more`   | `true` when a stream or rule had a full batch, so there may be more to send right now.                   |
+| `errors` | What went wrong, for your logs. A failure never stops the run: one bad stream does not block the others. |
+
+The worker only sends **sealed** entries. It does not seal them. A sealer must run too, as its own process or job
+(see [Running the sealer](/docs/production/sealer/)), or nothing reaches a stream.
+
+The worker needs your event definitions (for coalescing), your keys (to decrypt and mask entries) and your alert
+rules and destinations, which live in your code. So unlike the sealer, its command runs on your own instance:
+`--config` names a module that exports it, as `audit` or as `default`.
+
+```bash
+npx auditeur deliver --config ./src/audit.js --watch
+```
+
+Without `--watch` it runs `deliver()` once, prints what it sent, and exits 1 if the run reported an error, such as a
+failed stream, which suits a cron job. With `--watch` it runs `startDelivery()` until Ctrl+C or `SIGTERM`. `--interval` and `--limit` set its
+`intervalMs` and `limit`. A `.ts` module works where your Node version runs TypeScript.
+
+## In a long-running process
+
+If your app runs as a server that stays up, start the loop next to it:
+
+```ts twoslash title="server.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { Pool } from 'pg';
+
+export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: {},
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+const worker = audit.startDelivery({
+  intervalMs: 2000,
+  onError: (error) => console.error('audit delivery:', error),
+});
+
+process.once('SIGTERM', async () => {
+  await worker.stop(); // waits for the run in progress
+  await pool.end();
+});
+```
+
+`startDelivery()` runs `deliver()` again at once while `more` is `true`, and waits `intervalMs` (2 seconds by
+default) after a run that left nothing behind. It takes the same `limit` as `deliver()`. Errors go to `onError`
+(`console.error` by default), and the loop keeps going.
+
+### As a process of its own
+
+You can also run the worker in a separate process, so a slow destination never shares CPU with your requests. A
+started loop keeps Node running until you call `stop()`, so a script that only starts the loop is enough. Inside
+your app, stop it when the app shuts down, as above, or the process does not exit. A worker process can also run a
+small health server your platform can check:
+
+```ts twoslash title="delivery-worker.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { Pool } from 'pg';
+
+export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: {},
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+import { createServer } from 'node:http';
+
+const worker = audit.startDelivery();
+
+const server = createServer(async (_request, response) => {
+  const { streams } = await audit.health();
+  const failing = streams.filter((stream) => stream.status === 'failing').length;
+
+  response.writeHead(failing === 0 ? 200 : 503, { 'content-type': 'application/json' });
+  response.end(JSON.stringify({ behind: streams.length, failing }));
+}).listen(8080);
+
+process.once('SIGTERM', async () => {
+  server.close();
+  await worker.stop();
+  await pool.end();
+});
+```
+
+Build this worker from the same `audit` setup your app uses: the same events, keys, alerts and `destinations`. The
+events give the entries it sends their labels and descriptions. Coalescing summaries do not depend on them: each
+window keeps the event's `after` from when it opened.
+
+## From a cron job
+
+On serverless platforms there is no process that stays up. Call `deliver()` from a scheduled job instead. Seal
+first, unless a sealer runs somewhere else, because only sealed entries are sent.
+
+A run sends at most one batch per stream. When `run.more` is `true`, call `deliver()` again in the same job while
+your time limit allows.
+
+**Vercel Cron.** Add the job to `vercel.json`. Vercel sends `CRON_SECRET` as a bearer token, so the route can refuse
+anyone else. Check how often your plan lets a cron job run.
+
+```json title="vercel.json"
+{ "crons": [{ "path": "/api/audit-worker", "schedule": "* * * * *" }] }
+```
+
+The route checks the secret, seals, then delivers until nothing is left or the time is up:
+
+```ts twoslash title="app/api/audit-worker/route.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { Pool } from 'pg';
+
+export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: {},
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+export async function GET(request: Request): Promise<Response> {
+  if (request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+    return new Response('Unauthorized', { status: 401 });
+  }
+
+  await audit.seal();
+
+  const stopAt = Date.now() + 45_000;
+  let run = await audit.deliver();
+
+  while (run.more && Date.now() < stopAt) run = await audit.deliver();
+
+  return Response.json({ ...run, errors: run.errors.map((error) => error.message) });
+}
+```
+
+**Cloudflare Cron Triggers.** Add `crons = ["* * * * *"]` under `[triggers]` in your Wrangler config, and keep the
+run alive after the handler returns with `waitUntil`:
+
+```ts twoslash title="worker.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { Pool } from 'pg';
+
+export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: {},
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+// `ctx` is Cloudflare's ExecutionContext.
+type Context = { waitUntil(promise: Promise<unknown>): void };
+
+export default {
+  async scheduled(_controller: unknown, _env: unknown, ctx: Context) {
+    ctx.waitUntil(audit.seal().then(() => audit.deliver()));
+  },
+};
+```
+
+Between two cron runs nothing is sent, so a stream is up to one interval behind. That is fine for a SIEM. For
+alerts that must arrive within seconds, use a long-running worker.
+
+## When a destination is down
+
+A destination that is down never stops the worker. Each send gives up after 30 seconds. The worker sends ten
+streams at a time, so one destination that is slow does not make the streams of other tenants wait.
+
+- **A stream** keeps its cursor and tries again later: after about 1 second, then 2, 4, and so on, up to 15 minutes
+  between tries. After 5 failures in a row it is `failing`, and an `audit_log.stream_failing` entry is written in the
+  tenant's log. When the destination is back, the stream sends everything it missed, in order, and is `active` again.
+  See [Failures](/docs/delivery/streams/#failures).
+- **An alert rule** keeps its place too, and tries the same matches again with the same wait: 1 second, then 2, 4, and
+  so on, up to 15 minutes. The wait is kept in memory, so a worker that restarts tries again at once.
+- **Sealing is not touched.** The sealer and the worker are separate, so a slow SIEM never leaves entries unsealed.
+
+## Several workers
+
+You can run the worker in every instance of your app. Each run claims the streams it sends (a row lock with
+`FOR UPDATE SKIP LOCKED`, then a claim of 5 minutes), and other runs skip them. A worker that dies mid-send leaves
+its streams to the others after those 5 minutes, and they send that batch again. That is one more reason delivery is
+at least once.
+
+Coalescing windows are safe too: each window's summary entry is written once, by whichever run closes it first.
+
+Alert rules are **not** claimed. Two runs at the same moment can send the same alert twice. If that matters to you,
+run the worker in one place only, or drop repeats on the receiving side.
+
+## Watching it
+
+`audit.health()` lists streams that are behind, paused or failing, the furthest behind first (at most 100), and adds
+a warning when a stream is failing or a coalescing window has waited more than 10 minutes for its summary:
+
+```json title="audit.health()"
+{
+  "sealing": "deferred",
+  "pending": 0,
+  "oldestPendingMs": null,
+  "outbox": null,
+  "problems": [],
+  "signed": true,
+  "anchors": [{ "name": "s3", "behind": 0, "oldestMs": null, "disagrees": 0 }],
+  "streams": [
+    {
+      "tenantId": "tenant_acme",
+      "streamId": "stream_01JF8Q2W7CK3V9T5XHZ4M6B1RA",
+      "status": "failing",
+      "failures": 6,
+      "lastError": "Webhook delivery failed with HTTP 503: upstream unavailable",
+      "lastDeliveredAt": "2026-12-10T09:15:18.020Z",
+      "behind": 412
+    }
+  ],
+  "warnings": ["1 log stream is failing: their destinations refuse entries."]
+}
+```
+
+`behind` counts sealed entries after the stream's cursor, including ones its filter will skip. How to read it:
+
+| What you see                                     | What it means                                                                                                          |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| Many streams a little behind, none failing       | The worker does not run often enough, or a run takes longer than its time limit. Run it more often, or loop on `more`. |
+| One stream `failing`                             | That tenant's destination refuses entries. `lastError` says why. Tell the tenant, or `pause` it.                       |
+| "A coalescing window ended over 10 minutes ago…" | No worker runs. Without it, held-back counts never get their summary entry.                                            |

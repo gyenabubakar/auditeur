@@ -1,0 +1,5 @@
+/docs /docs/getting-started/ 301
+/docs/ /docs/getting-started/ 301
+/docs/postgres/sealer/ /docs/production/sealer/ 301
+/docs/postgres/backups/ /docs/production/backups/ 301
+/docs/postgres/rotating-the-kek/ /docs/production/rotating-the-kek/ 301

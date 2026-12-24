@@ -10,7 +10,7 @@ export async function GET(context: APIContext) {
 
   const sections = (await getCourse()).map((chapter) =>
     [
-      `## ${chapter.title}`,
+      `## ${chapter.sidebarTitle}`,
       '',
       ...[chapter, ...chapter.pages].map(
         (lesson) => `- [${lesson.title}](${markdownUrl(lesson.href)}): ${lesson.description}`,

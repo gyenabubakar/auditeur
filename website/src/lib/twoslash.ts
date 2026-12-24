@@ -3,7 +3,7 @@ import { createTwoslasher } from 'twoslash';
 
 /**
  * pnpm builds a separate drizzle-orm for the website (wrangler adds @cloudflare/workers-types to its peers), and
- * TypeScript sees its types as different from the ones @auditeur/postgres was built against. Docs code resolves
+ * TypeScript sees its types as different from the ones the database packages were built against. Docs code resolves
  * drizzle-orm from @auditeur/postgres instead, as an app with one drizzle-orm would.
  */
 function drizzlePaths() {

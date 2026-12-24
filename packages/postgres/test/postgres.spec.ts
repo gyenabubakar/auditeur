@@ -7,11 +7,12 @@ import {
   sealHash,
   verifyChain,
 } from 'auditeur';
+import { TABLES } from 'auditeur/sql';
 import { afterEach, describe, expect, it } from 'vitest';
 import { postgresAdapter } from '~/adapter/postgres-adapter.ts';
 import { migrate } from '~/migrate.ts';
 import { pgDriver } from '~/pg/pg-adapter.ts';
-import { namesFor, TABLES } from '~/sql/names.ts';
+import { namesFor } from '~/sql/names.ts';
 import { rolesSql, SCHEMA_VERSION } from '~/sql/schema.ts';
 import type { PostgresDriver } from '~/executor.ts';
 import { DATABASES, scratch } from './support/databases.ts';
@@ -196,6 +197,16 @@ describe.skipIf(DATABASES.length === 0)('Postgres', () => {
       const { database: adapter, audit } = instance(db);
 
       expect((await adapter.health()).problems).toEqual([]);
+
+      await db.admin.query(
+        `alter trigger auditeur_release_only on ${n.holds} rename to another_trigger`,
+      );
+      expect((await adapter.health()).problems).toEqual([
+        "auditeur_holds has no auditeur_release_only trigger: apply Auditeur's triggers (auditeur generate)",
+      ]);
+      await db.admin.query(
+        `alter trigger another_trigger on ${n.holds} rename to auditeur_release_only`,
+      );
 
       await db.admin.query(`drop trigger auditeur_insert_only on ${n.events}`);
 

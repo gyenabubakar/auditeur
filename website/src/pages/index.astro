@@ -11,7 +11,34 @@ import { renderCodeBlock } from '$lib/markdown';
 import { site } from '$site';
 
 const chapters = await getCourse();
-const install = 'npm install auditeur @auditeur/postgres';
+const install = 'npm install auditeur';
+
+const databases = [
+  {
+    icon: 'si-postgresql',
+    color: 'text-[#4169E1]',
+    name: 'Postgres',
+    drivers: 'Drizzle or node-postgres',
+    install: 'npm install auditeur @auditeur/postgres',
+    href: '/docs/getting-started/setup/',
+  },
+  {
+    icon: 'si-mysql',
+    color: 'text-[#4479A1]',
+    name: 'MySQL',
+    drivers: 'Drizzle or mysql2',
+    install: 'npm install auditeur @auditeur/mysql mysql2',
+    href: '/docs/mysql/',
+  },
+  {
+    icon: 'si-sqlite',
+    color: 'text-[#003B57] dark:text-[#5BB5E0]',
+    name: 'SQLite and Turso',
+    drivers: 'Drizzle or libSQL',
+    install: 'npm install auditeur @auditeur/sqlite @libsql/client',
+    href: '/docs/sqlite/',
+  },
+];
 
 /** Turns `name` in the copy below into inline code. The copy is ours, so it needs no escaping. */
 function inlineCode(text: string) {
@@ -142,14 +169,16 @@ const integrations = [
 const agentPrompt = `Add audit logging to this app with Auditeur.
 
 1. Install the Auditeur skill: npx skills add gyenabubakar/auditeur
-2. Follow it to install auditeur and @auditeur/postgres, create the tables and run the sealer.
+2. Follow it to install auditeur and the package for our database, create the tables and run the sealer.
 3. Find every place this app changes something an admin or an auditor would ask about: sign-ins, members and roles, API keys, billing, settings and data exports.
 4. Show me the list of events you plan to log, and wait for my OK.
-5. Log each one in the same transaction as its change, then turn on unaudited-change detection in development for those tables and run the tests.`;
+5. Log each one in the same transaction as its change. If the database is Postgres, turn on unaudited-change detection in development for those tables. Then run the tests.`;
 
 // Brand colours from Simple Icons. Bun and Deno are black, and Drizzle's lime vanishes on white, so they follow the text colour.
 const runsOn = [
   { icon: 'si-postgresql', name: 'Postgres 15–18', color: 'text-[#4169E1]' },
+  { icon: 'si-mysql', name: 'MySQL 8 and 9', color: 'text-[#4479A1]' },
+  { icon: 'si-sqlite', name: 'SQLite', color: 'text-[#003B57] dark:text-[#5BB5E0]' },
   { icon: 'si-drizzle', name: 'Drizzle', color: 'text-foreground dark:text-[#C5F74F]' },
   { icon: 'si-nodedotjs', name: 'Node', color: 'text-[#5FA04E]' },
   { icon: 'si-bun', name: 'Bun', color: 'text-foreground' },
@@ -177,7 +206,7 @@ const answers = [
   {
     question: 'Can your own staff change or delete entries?',
     answer:
-      'No. The app can only insert, and every entry is chained, signed and copied out of reach.',
+      'Not without it showing. Entries are insert-only, and every one is chained, signed and copied out of reach.',
     href: '/docs/integrity/threat-model/',
   },
   {
@@ -357,7 +386,7 @@ const docs = chapters[0]?.href ?? '/';
           Log it where the change happens
         </h2>
         <p class="mt-4 leading-7 text-muted-foreground">
-          Define an event once, then log it inside your own transaction, in your own Postgres.
+          Define an event once, then log it inside your own transaction, in your own database.
         </p>
       </div>
 
@@ -396,7 +425,7 @@ const docs = chapters[0]?.href ?? '/';
       </div>
 
       <p class="mt-12 text-sm leading-6 text-muted-foreground">
-        In development, Auditeur flags any change to an audited table that logged nothing.{' '}
+        On Postgres, in development, Auditeur flags any change to an audited table that logged nothing.{' '}
         <a href="/docs/postgres/unaudited-changes/" class="text-foreground underline underline-offset-4 decoration-border hover:decoration-foreground">Unaudited changes</a>
       </p>
     </section>
@@ -523,33 +552,39 @@ const docs = chapters[0]?.href ?? '/';
     </section>
 
     <section class="px-6 py-20 sm:px-10">
-      <h2 class="flex items-center gap-3 font-heading text-3xl leading-tight font-bold tracking-tight">
-        <Icon name="si-postgresql" class="size-8 text-[#4169E1]" /> Start with Postgres
-      </h2>
+      <h2 class="font-heading text-3xl leading-tight font-bold tracking-tight">Start with your database</h2>
       <p class="mt-4 max-w-2xl leading-7 text-muted-foreground">
         Auditeur is in alpha: expect breaking changes before 1.0. Kysely, Prisma, postgres.js, and audit log blocks for
         React and Vue are next. See the{' '}
         <a href="https://github.com/users/gyenabubakar/projects/5" target="_blank" rel="noopener" class="text-foreground underline underline-offset-4 decoration-border hover:decoration-foreground">roadmap</a>.
       </p>
-      <div class="mt-8 flex flex-wrap items-center gap-3">
-        <div class="flex h-11 max-w-full items-center border bg-card font-mono text-[13px]">
-          <span class="pl-4 text-muted-foreground select-none">$</span>
-          <code class="truncate px-2.5">{install}</code>
-          <button
-            type="button"
-            class="copy-code h-full border-l px-3.5 font-sans text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-            data-code={install}
-          >
-            Copy
-          </button>
-        </div>
-        <a
-          href={docs}
-          class="inline-flex h-11 items-center bg-foreground px-5 text-sm font-medium text-background transition-opacity hover:opacity-90"
-        >
-          Read the docs
-        </a>
-      </div>
+      <ul class="mt-10 grid gap-4 lg:grid-cols-3">
+        {databases.map((database) => (
+          <li class="flex min-w-0 flex-col border bg-card p-6">
+            <h3 class="flex items-center gap-2.5 font-medium">
+              <Icon name={database.icon} class:list={['size-6 shrink-0', database.color]} />
+              {database.name}
+            </h3>
+            <p class="mt-2 text-sm text-muted-foreground">{database.drivers}</p>
+            <div class="mt-5 flex items-stretch border bg-background font-mono text-xs leading-5">
+              <code class="min-w-0 flex-1 px-3 py-2.5">{database.install}</code>
+              <button
+                type="button"
+                class="copy-code border-l px-3 font-sans text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                data-code={database.install}
+              >
+                Copy
+              </button>
+            </div>
+            <a
+              href={database.href}
+              class="mt-5 text-sm font-medium underline underline-offset-4 decoration-border hover:decoration-foreground"
+            >
+              Set up {database.name}
+            </a>
+          </li>
+        ))}
+      </ul>
     </section>
   </main>
 
