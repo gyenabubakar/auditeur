@@ -1,0 +1,161 @@
+---
+title: 'Rotating the KEK'
+description: 'Replace the key-encryption key without downtime: teach every instance the new KEK, switch to it, rewrap every data key, then drop the old one.'
+---
+
+The KEK (key-encryption key) wraps every data key in `auditeur_keys`
+([KEK and data keys](/docs/getting-started/how-it-works/#kek-and-data-keys)). Rotate it when it may have leaked, when
+someone who knew it leaves, or on a schedule. A rotation wraps each data key again under the new KEK. The data keys
+themselves do not change, so no entry is touched, and every entry still verifies.
+
+## Name your KEKs
+
+Each key row records the ID of the KEK that wrapped it, in `kek_id`. Give each KEK its own ID. The first one is
+`kek_1` unless you set `keys.kekId`. This is the setup before a rotation:
+
+```ts twoslash title="src/audit.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK!, kekId: 'kek_1' },
+});
+```
+
+## Steps
+
+### 1. Teach every instance the new KEK
+
+Generate the new KEK, 32 random bytes in base64url, and store it in your secret store as `AUDITEUR_KEK_NEXT`:
+
+```bash
+npx auditeur keys kek
+```
+
+Keep it apart from the current KEK: do not put it in `AUDITEUR_KEK` yet. An instance that does not know the new KEK
+cannot read keys wrapped with it.
+
+Deploy with it in `readWith`. The current KEK does not change yet: new keys are still wrapped with `kek_1`, but every
+instance can now unwrap a key wrapped with `kek_2`.
+
+```ts twoslash title="src/audit.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+// ---cut---
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: { MemberRoleUpdated },
+  keys: {
+    kek: process.env.AUDITEUR_KEK!,
+    kekId: 'kek_1',
+    readWith: [{ kek: process.env.AUDITEUR_KEK_NEXT!, kekId: 'kek_2' }],
+  },
+});
+```
+
+### 2. Switch to the new KEK
+
+Once **every** instance runs step 1, deploy with the new KEK as `kek` and the old one in `readWith`. New keys are now
+wrapped with `kek_2`, and keys wrapped with `kek_1` still unwrap:
+
+```ts twoslash title="src/audit.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+// ---cut---
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: { MemberRoleUpdated },
+  keys: {
+    kek: process.env.AUDITEUR_KEK!, // now holds the new KEK
+    kekId: 'kek_2',
+    readWith: [{ kek: process.env.AUDITEUR_PREVIOUS_KEK!, kekId: 'kek_1' }],
+  },
+});
+```
+
+### 3. Rewrap the old keys
+
+Once every instance runs step 2, wrap every key that is still under `kek_1` with `kek_2`. From the CLI:
+
+```bash
+AUDITEUR_KEK=… AUDITEUR_KEK_ID=kek_2 AUDITEUR_PREVIOUS_KEK=… AUDITEUR_PREVIOUS_KEK_ID=kek_1 \
+  npx auditeur rewrap-keys --by ops:jon --url "$DATABASE_URL"
+```
+
+It reports how many keys it rewrapped:
+
+```text
+Rewrapped 1834 keys in 12 tenants with kek_2.
+```
+
+Or from code, with the instance of step 2:
+
+```ts twoslash title="scripts/rewrap.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+export const audit = auditeur({
+  database: pgAdapter(pool),
+  events: { MemberRoleUpdated },
+  keys: {
+    kek: process.env.AUDITEUR_KEK!,
+    kekId: 'kek_2',
+    readWith: [{ kek: process.env.AUDITEUR_PREVIOUS_KEK!, kekId: 'kek_1' }],
+  },
+});
+// ---cut---
+const report = await audit.rewrapKeys({ batchSize: 500 });
+
+console.log(report);
+// { kekId: 'kek_2', tenants: [{ tenantId: 'tenant_acme', count: 212 }, …] }
+```
+
+### 4. Drop the old KEK
+
+Deploy with `readWith` removed, then delete the old KEK from your secret store. Before you delete it, read
+[backups](#backups) below.
+
+### Why step 1 is a step of its own
+
+With more than one instance, as in a rolling deploy, some instances run the new code while others still run the old.
+Without step 1, an instance still on the old setup meets a key that a new instance wrapped with `kek_2`, and cannot
+read it. Step 1 makes every instance able to read both before any of them writes with the new one.
+
+With a single instance, you can go straight to step 2.
+
+## What the rewrap does
+
+- It goes through `auditeur_keys` in batches of 500 (`--batch` or `batchSize`, from 1 to 10 000). It only updates
+  `kek_id` and `wrapped` of live keys, and never an entry.
+- A key is rewrapped only if it is still what the rewrap read. A key destroyed by an
+  [erasure](/docs/getting-started/how-it-works/#erasure-crypto-shredding) in the meantime stays destroyed.
+- It is safe to stop and run again: it only looks for keys not yet under the current KEK.
+- Each batch writes an `audit_log.keys_rewrapped` entry in each [tenant](/docs/getting-started/how-it-works/#tenant) whose keys it rewrapped, with
+  `{ kekId, count }` in its metadata. `--by` names who ran it; from code, the actor comes from the
+  [context](/docs/getting-started/how-it-works/#context).
+- A key wrapped with a KEK the instance was not given stops the run with an `AuditConfigError` that names that KEK's ID.
+
+On Postgres with [roles](/docs/postgres/roles/), it needs the rights of `auditeur_eraser`.
+
+## Backups
+
+A backup taken before the rotation has its keys wrapped with the old KEK. To restore one, put the old KEK in
+`readWith` and run the rewrap again. Keep the old KEK for as long as you keep those backups, or accept that they can no
+longer be decrypted.
+
+If you rotate because the old KEK leaked, the old backups are as exposed as the KEK was. Rotating protects new copies
+only. See [backups and crypto-shredding](/docs/production/backups/).

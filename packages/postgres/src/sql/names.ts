@@ -1,4 +1,5 @@
 import { AuditConfigError } from 'auditeur';
+import { TABLES } from 'auditeur/sql';
 
 /** Every name Auditeur creates in the database, qualified by the Postgres schema if given. */
 export interface Names {
@@ -33,31 +34,6 @@ export interface Names {
   purgeCleanup: string;
   purgeRanges: string;
 }
-
-export const TABLES = {
-  events: 'auditeur_events',
-  pending: 'auditeur_pending',
-  seals: 'auditeur_seals',
-  heads: 'auditeur_chain_heads',
-  keys: 'auditeur_keys',
-  subjects: 'auditeur_subjects',
-  subjectRefs: 'auditeur_subject_refs',
-  idempotency: 'auditeur_idempotency',
-  meta: 'auditeur_meta',
-  checkpoints: 'auditeur_checkpoints',
-  receipts: 'auditeur_anchor_receipts',
-  holds: 'auditeur_holds',
-  purges: 'auditeur_purges',
-  purgeSteps: 'auditeur_purge_steps',
-  streams: 'auditeur_streams',
-  alertStates: 'auditeur_alert_states',
-  coalesce: 'auditeur_coalesce',
-  intake: 'auditeur_intake',
-  erasures: 'auditeur_erasures',
-  certificates: 'auditeur_certificates',
-} as const;
-
-export type TableKey = keyof typeof TABLES;
 
 const IDENTIFIER = /^[a-z_][a-z0-9_]{0,62}$/;
 

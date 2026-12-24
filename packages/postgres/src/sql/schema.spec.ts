@@ -1,16 +1,19 @@
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { TABLES } from 'auditeur/sql';
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
+import type { Column, TableKey } from 'auditeur/sql';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import { auditeurTables } from '~/drizzle/schema.ts';
-import { namesFor, TABLES } from './names.ts';
+import { namesFor } from './names.ts';
 import { COLUMNS, MIGRATIONS, rolesSql, SCHEMA_VERSION } from './schema.ts';
-import type { TableKey } from './names.ts';
-import type { Column } from './schema.ts';
+import type { Migration, SchemaOptions } from './schema.ts';
 
 interface SchemaSnapshot {
   version: number;
+  sqlHash: string;
   tables: Record<string, [name: string, type: string, notNull: boolean][]>;
 }
 
@@ -36,6 +39,34 @@ const DRIZZLE_TABLE: Record<TableKey, keyof ReturnType<typeof auditeurTables>> =
   coalesce: 'auditeurCoalesce',
   intake: 'auditeurIntake',
 };
+
+const HISTORY = join(import.meta.dirname, 'history');
+
+const SNAPSHOTS = readdirSync(HISTORY).map(
+  (file) => JSON.parse(readFileSync(join(HISTORY, file), 'utf8')) as SchemaSnapshot,
+);
+
+const LAYOUTS: SchemaOptions[] = [
+  {},
+  { partition: 'monthly' },
+  { storage: 'app' },
+  { storage: 'log' },
+  { storage: 'log', partition: 'monthly' },
+];
+
+/** Comment lines are left out, so a comment can be fixed without a new schema version. */
+function sqlHash(migration: Migration): string {
+  const sql = LAYOUTS.flatMap((options) => [
+    migration.tables(namesFor(), options),
+    migration.extras(namesFor(), options),
+  ])
+    .join('\n')
+    .split('\n')
+    .filter((line) => !line.trimStart().startsWith('--') || line.startsWith('-->'))
+    .join('\n');
+
+  return createHash('sha256').update(sql).digest('hex');
+}
 
 describe('the schema', () => {
   it('is at the version of its last migration, which records that version', () => {
@@ -92,10 +123,6 @@ describe('the schema', () => {
   });
 
   it('only adds to every earlier schema version: no column dropped, renamed or changed', () => {
-    const folder = join(import.meta.dirname, 'history');
-    const snapshots = readdirSync(folder).map(
-      (file) => JSON.parse(readFileSync(join(folder, file), 'utf8')) as SchemaSnapshot,
-    );
     const current = new Map<string, Map<string, Column>>(
       (Object.keys(COLUMNS) as TableKey[]).map((key) => [
         TABLES[key],
@@ -104,9 +131,9 @@ describe('the schema', () => {
     );
 
     // Each schema version records its columns when it is made.
-    expect(snapshots.map((snapshot) => snapshot.version)).toContain(SCHEMA_VERSION);
+    expect(SNAPSHOTS.map((snapshot) => snapshot.version)).toContain(SCHEMA_VERSION);
 
-    for (const snapshot of snapshots) {
+    for (const snapshot of SNAPSHOTS) {
       for (const [table, columns] of Object.entries(snapshot.tables)) {
         for (const [name, type, notNull] of columns) {
           expect(current.get(table)?.get(name), `${table}.${name} of v${snapshot.version}`).toEqual(
@@ -118,6 +145,17 @@ describe('the schema', () => {
           );
         }
       }
+    }
+  });
+
+  it('never changes the SQL of a released version, triggers and functions included', () => {
+    for (const migration of MIGRATIONS) {
+      const { version } = migration;
+
+      expect(
+        SNAPSHOTS.find((snapshot) => snapshot.version === version)?.sqlHash,
+        `The SQL of v${version} changed. A database already at v${version} never gets the change: put it in a new migration and raise SCHEMA_VERSION.`,
+      ).toBe(sqlHash(migration));
     }
   });
 

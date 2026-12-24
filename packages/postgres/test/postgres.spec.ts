@@ -7,11 +7,12 @@ import {
   sealHash,
   verifyChain,
 } from 'auditeur';
+import { TABLES } from 'auditeur/sql';
 import { afterEach, describe, expect, it } from 'vitest';
 import { postgresAdapter } from '~/adapter/postgres-adapter.ts';
 import { migrate } from '~/migrate.ts';
 import { pgDriver } from '~/pg/pg-adapter.ts';
-import { namesFor, TABLES } from '~/sql/names.ts';
+import { namesFor } from '~/sql/names.ts';
 import { rolesSql, SCHEMA_VERSION } from '~/sql/schema.ts';
 import type { PostgresDriver } from '~/executor.ts';
 import { DATABASES, scratch } from './support/databases.ts';

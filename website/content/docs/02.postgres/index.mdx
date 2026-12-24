@@ -1,13 +1,13 @@
 ---
 title: 'Postgres'
-description: 'How Auditeur writes, seals, protects and stores audit entries in Postgres, and how to run it well in production.'
+description: 'How Auditeur writes, protects and stores audit entries in Postgres: the drivers, the write path, database roles and performance.'
 icon: ph-database
 ---
 
 `@auditeur/postgres` keeps the audit log in your own Postgres, in the same database as your app's data. This section
-is the deep reference: what happens on each write, how sealing works, how to lock the tables down, and how to keep
-backups and keys safe. To install it and log your first entry, start with the
-[quickstart](/docs/getting-started/setup/).
+is the reference for it: what happens on each write, how to lock the tables down, and what it costs. To install it and
+log your first entry, start with the [quickstart](/docs/getting-started/setup/). For the sealer, backups and keys, see
+[Running in production](/docs/production/).
 
 It supports Postgres 15 to 18, through [node-postgres](/docs/postgres/node-postgres/) (`pg`) or
 [Drizzle's own Postgres driver](/docs/postgres/drizzle/) (`drizzle-orm/postgres`).
@@ -32,14 +32,11 @@ and can be encrypted.
 
 ## The pages, in reading order
 
-| Page                                                    | Read it when                                                                                                                     |
-| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| [Drizzle](/docs/postgres/drizzle/)                      | Your app uses Drizzle. The instance, a full transaction, the limits.                                                             |
-| [node-postgres](/docs/postgres/node-postgres/)          | Your app uses `pg`. The instance, the `begin`/`commit` pattern, the limits.                                                      |
-| [The write path](/docs/postgres/write-path/)            | You want to know what one `audit.log.Event()` call does in your database, what it stores, and why nobody can update it.          |
-| [Running the sealer](/docs/postgres/sealer/)            | Before you go to production. What sealing is, the three ways to run it, and what to alert on.                                    |
-| [Hardening with roles](/docs/postgres/roles/)           | You want database roles with the least rights each job needs.                                                                    |
-| [Unaudited changes](/docs/postgres/unaudited-changes/)  | You want your tests to fail when new code changes data without logging it.                                                       |
-| [Performance](/docs/postgres/performance/)              | You want measured numbers: write cost, sealing speed, queries on 10 million entries.                                             |
-| [Backups and crypto-shredding](/docs/postgres/backups/) | You back up the database. See how backups interact with [erasure](/docs/getting-started/how-it-works/#erasure-crypto-shredding). |
-| [Rotating the KEK](/docs/postgres/rotating-the-kek/)    | The key that protects every data key must change.                                                                                |
+| Page                                                   | Read it when                                                                                                            |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| [Drizzle](/docs/postgres/drizzle/)                     | Your app uses Drizzle. The instance, a full transaction, the limits.                                                    |
+| [node-postgres](/docs/postgres/node-postgres/)         | Your app uses `pg`. The instance, the `begin`/`commit` pattern, the limits.                                             |
+| [The write path](/docs/postgres/write-path/)           | You want to know what one `audit.log.Event()` call does in your database, what it stores, and why nobody can update it. |
+| [Hardening with roles](/docs/postgres/roles/)          | You want database roles with the least rights each job needs.                                                           |
+| [Unaudited changes](/docs/postgres/unaudited-changes/) | You want your tests to fail when new code changes data without logging it.                                              |
+| [Performance](/docs/postgres/performance/)             | You want measured numbers: write cost, sealing speed, queries on 10 million entries.                                    |

@@ -46,13 +46,24 @@
         "@lucide/svelte",
         "@mastra/core",
         "agents",
+        "@auditeur/mysql",
         "@auditeur/postgres",
+        "@auditeur/sqlite",
         "@auditeur/svelte",
         "@polar-sh/sdk",
         "@valibot/to-json-schema",
         "stripe",
       ],
       "ignoreExportsUsedInFile": true,
+    },
+    "packages/mysql": {
+      // As for packages/postgres.
+      "entry": ["src/index.ts", "src/mysql2/index.ts", "src/drizzle/index.ts", "src/cli/index.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"],
+    },
+    "packages/sqlite": {
+      "entry": ["src/index.ts", "src/libsql/index.ts", "src/drizzle/index.ts", "src/cli/index.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"],
     },
     "packages/postgres": {
       // The build names its entries itself (dist/pg.js is src/pg/index.ts), so list them.

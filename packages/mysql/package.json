@@ -1,0 +1,76 @@
+{
+  "name": "@auditeur/mysql",
+  "version": "0.0.0",
+  "description": "MySQL storage for auditeur: tables, the write path, the sealer, the key store and the CLI.",
+  "license": "MIT",
+  "homepage": "https://auditeur.gyen.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gyenabubakar/auditeur.git",
+    "directory": "packages/mysql"
+  },
+  "keywords": [
+    "audit",
+    "audit-log",
+    "drizzle",
+    "mysql",
+    "mysql2",
+    "tamper-evident"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./mysql2": {
+      "types": "./dist/mysql2/index.d.ts",
+      "import": "./dist/mysql2.js"
+    },
+    "./drizzle": {
+      "types": "./dist/drizzle/index.d.ts",
+      "import": "./dist/drizzle.js"
+    },
+    "./cli": {
+      "types": "./dist/cli/index.d.ts",
+      "import": "./dist/cli.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "vite build",
+    "prepack": "pnpm run build",
+    "test": "vitest run",
+    "test:mysql": "AUDITEUR_MYSQL_URLS='mysql84=mysql://auditeur:auditeur@localhost:53384/auditeur?allowPublicKeyRetrieval=true,mysql9=mysql://auditeur:auditeur@localhost:53390/auditeur?allowPublicKeyRetrieval=true' vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist node_modules"
+  },
+  "peerDependencies": {
+    "auditeur": "workspace:^",
+    "drizzle-orm": ">=1.0.0-rc.6",
+    "mysql2": "^3.11.0"
+  },
+  "peerDependenciesMeta": {
+    "drizzle-orm": {
+      "optional": true
+    },
+    "mysql2": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "auditeur": "workspace:*",
+    "drizzle-orm": "1.0.0-rc.6",
+    "mysql2": "^3.27.0",
+    "vite": "^8.0.8",
+    "vite-plugin-dts": "^4.5.4",
+    "vitest": "^4.1.12",
+    "zod": "^4.6.7"
+  }
+}

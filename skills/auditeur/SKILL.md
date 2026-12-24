@@ -1,6 +1,6 @@
 ---
 name: auditeur
-description: Auditeur audit logging for TypeScript apps on Postgres. Use when adding audit logs or an audit trail to an app, setting up Auditeur, logging or defining Auditeur events, or changing code that imports `auditeur` or `@auditeur/postgres`.
+description: Auditeur audit logging for TypeScript apps on Postgres, MySQL or SQLite. Use when adding audit logs or an audit trail to an app, setting up Auditeur, logging or defining Auditeur events, or changing code that imports `auditeur`, `@auditeur/postgres`, `@auditeur/mysql` or `@auditeur/sqlite`.
 ---
 
 # Auditeur
@@ -21,13 +21,22 @@ Work through these steps in order. Each ends on a condition you can check.
 
 Find out, from the code:
 
-- **The database access.** Auditeur needs Postgres 15 to 18 through one of:
-  - Drizzle on Drizzle's own driver: `drizzle-orm` 1.0 (`1.0.0-rc.6` or later) with
-    `drizzle-orm/postgres`;
-  - node-postgres (`pg`), with your own transactions on a `pool.connect()` client.
+- **The database access.** Auditeur needs one of these. Drizzle means `drizzle-orm` 1.0
+  (`1.0.0-rc.6` or later):
 
-  Drizzle on another driver (`drizzle-orm/node-postgres`, `drizzle-orm/postgres-js`), Prisma,
-  Kysely or postgres.js are not supported yet. Stop and tell the user which one the app uses.
+  | Database              | Package              | Drivers                                                                |
+  | --------------------- | -------------------- | ---------------------------------------------------------------------- |
+  | Postgres 15 to 18     | `@auditeur/postgres` | Drizzle on `drizzle-orm/postgres`; `pg` on a `pool.connect()` client   |
+  | MySQL 8.0.19 or later | `@auditeur/mysql`    | Drizzle on `drizzle-orm/mysql2`; `mysql2/promise` on a pool connection |
+  | SQLite file, or Turso | `@auditeur/sqlite`   | Drizzle on `drizzle-orm/libsql`; `@libsql/client`                      |
+
+  Drizzle on another driver (`drizzle-orm/node-postgres`, `drizzle-orm/postgres-js`,
+  `drizzle-orm/better-sqlite3`), Prisma, Kysely, postgres.js, `better-sqlite3`, D1 and MariaDB
+  are not supported. Stop and tell the user which one the app uses.
+
+  The examples here use Postgres. For MySQL and SQLite, read
+  https://auditeur.gyen.dev/docs/mysql/ or https://auditeur.gyen.dev/docs/sqlite/ first: the
+  tables are made with `auditeur migrate`, and `dev.auditedTables` is not available.
 
 - **The tenant and the user.** Where a request learns its organization or workspace (the
   tenant) and the signed-in user. A single-tenant app uses one fixed tenant id.
@@ -66,7 +75,12 @@ export const audit = auditeur({
 });
 ```
 
-With node-postgres, `pgAdapter(pool)` from `@auditeur/postgres/pg`. `events` is an object of
+With node-postgres, `pgAdapter(pool)` from `@auditeur/postgres/pg`. On MySQL,
+`mysql2Adapter(pool)` from `@auditeur/mysql/mysql2` or `drizzleAdapter(db)` from
+`@auditeur/mysql/drizzle`. On SQLite, `libsqlAdapter(client)` from `@auditeur/sqlite/libsql` or
+`drizzleAdapter(db)` from `@auditeur/sqlite/drizzle`; for a database file, wrap the app's client
+in `waitingClient()` from `@auditeur/sqlite/libsql` and use it for every query, or writes can be
+lost. `events` is an object of
 every event the app writes, catalog ones included, keyed by the name you call it with, such as
 `audit.log.MemberRoleUpdated()`. An event that isn't listed has no method, so a typo or a
 missing event is a compile error. `tx` is typed by the instance. Keep the events
@@ -141,8 +155,8 @@ await db.transaction(async (tx) => {
   concurrently, so `before` is what this change really replaced.
 - **A refused action** (no permission) is logged with `audit.deny.Event({ ..., reason })`, outside any
   transaction: it commits on its own, even when the request fails. It takes a second
-  connection: with a pool of one connection, call it after the transaction ends. Writes with
-  `tx` need no second connection.
+  connection: with a pool of one connection, call it after the transaction ends. On SQLite,
+  always call it after the transaction ends. Writes with `tx` need no second connection.
 - **An event with no write of its own**, such as a failed sign-in, is defined with
   `standalone: true` and logged without `tx`.
 - **With node-postgres**, `tx` is the `pool.connect()` client between `begin` and `commit`.

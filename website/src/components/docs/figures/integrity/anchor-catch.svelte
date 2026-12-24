@@ -63,7 +63,7 @@
 
     <div class="stage">
       <div class="box db">
-        <p class="box-name">Postgres <span class="who mono" class:on={step >= REWRITE}>rewritten</span></p>
+        <p class="box-name">Your database <span class="who mono" class:on={step >= REWRITE}>rewritten</span></p>
 
         <p class="label mono">auditeur_seals</p>
         <ol class="chain mono">

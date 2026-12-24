@@ -136,7 +136,7 @@ The rest of this page explains each word, in the order you meet them.
 ### Entry
 
 An entry is one record in the audit log: who did what, to what, when, and whether it was allowed. Auditeur writes an
-entry once and never changes it. Postgres triggers [refuse every `update`](/docs/postgres/write-path/#insert-only) on the entries table, and every `delete`
+entry once and never changes it. Database triggers [refuse every `update`](/docs/postgres/write-path/#insert-only) on the entries table, and every `delete`
 except the one a [retention purge](#retention-and-purge) makes.
 
 This is the entry from Ada's change, as a reader with the right to see personal data gets it back:
@@ -187,7 +187,7 @@ A few fields need a word:
 - `seal` is `null` until the sealer has run. See [sealing](#sealing-and-the-sealer).
 - `outcome` is `denied` when the entry records something a person tried and was not allowed to do.
 
-Postgres does not store this JSON as it is shown here. It stores a **body**: the same object with the personal data
+The database does not store this JSON as it is shown here. It stores a **body**: the same object with the personal data
 encrypted, written as canonical JSON bytes, so the same entry always gives the same bytes and the same hash. The
 [KEK and data keys](#kek-and-data-keys) section shows what the stored body looks like.
 
@@ -393,7 +393,7 @@ is stored, but not yet protected.
 
 The **sealer** is the code that seals. It runs after commit, separate from your requests. You can run it in three
 ways: as the `npx auditeur seal --watch` command, as a loop in your server with `audit.startSealer()`, or as a cron
-job that calls `audit.seal()`. See [running the sealer](/docs/postgres/sealer/).
+job that calls `audit.seal()`. See [running the sealer](/docs/production/sealer/).
 
 Before and after the sealer runs, the entry's `seal` field looks like this:
 
@@ -416,8 +416,8 @@ would wait in one line for the one before it to commit. With a separate sealer, 
 the sealer links their entries in order a moment later, usually within a second.
 
 The price is a short **unsealed window**: between commit and seal, an entry is not yet in the chain.
-`npx auditeur health` shows [how many entries are waiting](/docs/postgres/sealer/#watch-the-backlog) and for how long. If your app cannot run anything outside
-requests, [`sealing: 'inline'`](/docs/postgres/sealer/#deferred-or-inline) seals in the request instead, and writes for one tenant then run one at a time.
+`npx auditeur health` shows [how many entries are waiting](/docs/production/sealer/#watch-the-backlog) and for how long. If your app cannot run anything outside
+requests, [`sealing: 'inline'`](/docs/production/sealer/#deferred-or-inline) seals in the request instead, and writes for one tenant then run one at a time.
 
 :::note
 The chain proves the order of **sealing**, not the exact order things happened in. A transaction that started first
@@ -523,7 +523,7 @@ Why two levels of keys and not one? Because of what you need to do later:
 - To [erase](#erasure-crypto-shredding) Lin, Auditeur destroys Lin's one small data key. Every entry about Lin becomes
   unreadable at once, and no entry is touched.
 - To replace the KEK, Auditeur wraps each data key again with the new KEK. The entries are not touched either. See
-  [rotating the KEK](/docs/postgres/rotating-the-kek/).
+  [rotating the KEK](/docs/production/rotating-the-kek/).
 
 :::danger[Back up the KEK]
 If you lose the KEK, every encrypted value in the log is lost with it: every name, email and IP address. The entries
@@ -585,7 +585,7 @@ can hand to the person.
 What stays, on purpose: Lin's ID, what happened, when, and the outcome. The ID is a pseudonym, not an anonymous
 value: if your own tables still map `usr_lin` to Lin, erase that too. Data you stored in a field with no
 [marker](#personal-data-markers) stays readable, and a database backup taken before the erasure still holds the key.
-See [privacy requests](/docs/privacy/requests/) and [backups](/docs/postgres/backups/).
+See [privacy requests](/docs/privacy/requests/) and [backups](/docs/production/backups/).
 
 ### Retention and purge
 
@@ -651,7 +651,7 @@ The log is **tamper-evident**, not tamper-proof: nothing can stop a person with 
 Auditeur makes the change show up. And some things no log can prove:
 
 - **That everything was logged.** A code path that changes data and never calls `audit.log.Event()` leaves no trace. In
-  development, Auditeur can warn about these: see [unaudited changes](/docs/postgres/unaudited-changes/).
+  development, Auditeur can warn about these on Postgres: see [unaudited changes](/docs/postgres/unaudited-changes/).
 - **That an entry was true.** If your code logs the wrong user, the log keeps a well-signed wrong entry.
 - **That nothing happened before the seal.** An entry is protected once it is sealed, and signed once a checkpoint
   covers it. Keep the sealer running.

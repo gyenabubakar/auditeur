@@ -1,7 +1,7 @@
 # Installing Auditeur
 
 Full guides: [setup](https://auditeur.gyen.dev/docs/getting-started/setup/),
-[sealer](https://auditeur.gyen.dev/docs/postgres/sealer/),
+[sealer](https://auditeur.gyen.dev/docs/production/sealer/),
 [signing](https://auditeur.gyen.dev/docs/integrity/signing/).
 
 ```bash
@@ -33,6 +33,10 @@ key into a tracked file.
 ## Create the tables
 
 Every table is named `auditeur_*`. They belong to Auditeur.
+
+On MySQL and SQLite, run `npx auditeur migrate --url "$DATABASE_URL"`, or put the output of
+`npx auditeur generate --database mysql` (or `sqlite`) in a custom migration of drizzle-kit. The two
+parts below are for Postgres.
 
 ### With drizzle-kit
 

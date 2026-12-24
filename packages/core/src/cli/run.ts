@@ -14,9 +14,14 @@ import type { Env } from './anchor-option.ts';
 /** Parsed options, as commander gives them to a command. */
 export type CommandOptions = Record<string, unknown>;
 
+/** The databases with a package, `@auditeur/<name>`, in the order they are looked for. */
+const DATABASES = ['postgres', 'mysql', 'sqlite'] as const;
+
+export type DatabaseName = (typeof DATABASES)[number];
+
 /**
- * The database commands, from `@auditeur/postgres/cli`. Each takes its parsed options and
- * returns the exit code.
+ * The database commands, from the `/cli` entry of the database's package. Each takes its parsed
+ * options and returns the exit code.
  */
 export interface DatabaseCli {
   generate(options: CommandOptions): Promise<number>;
@@ -47,8 +52,8 @@ export interface CliIo {
   err(text: string): void;
   readFile(path: string): Promise<string>;
   readStream(path: string): AsyncIterable<string>;
-  /** `@auditeur/postgres`'s commands, or `null` when it is not installed. */
-  database(): Promise<DatabaseCli | null>;
+  /** The commands of `@auditeur/<name>`, or `null` when it is not installed. */
+  database(name: DatabaseName): Promise<DatabaseCli | null>;
   /** Today, for the default key id. */
   now(): Date;
   /** Imports the module at this path, relative to where the command runs. */
@@ -84,7 +89,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
 
 function program(io: CliIo, exit: Exit): Command {
   const cli = new Command('auditeur')
-    .description("Auditeur's command line: keys, verification, and the Postgres tables.")
+    .description("Auditeur's command line: keys, verification, and the database tables.")
     .exitOverride()
     .configureOutput({ writeOut: io.out, writeErr: io.err })
     .showHelpAfterError('(run auditeur --help for usage)');
@@ -116,11 +121,17 @@ function program(io: CliIo, exit: Exit): Command {
   })
     .addOption(
       new Option(
+        '--database <name>',
+        'the database to write for (default: the one in DATABASE_URL, or whose package is installed)',
+      ).choices(DATABASES),
+    )
+    .addOption(
+      new Option(
         '--orm <orm>',
-        'only what the ORM cannot make: triggers and the schema version',
+        'Postgres: only what the ORM cannot make: triggers and the schema version',
       ).choices(['drizzle']),
     )
-    .option('--roles', 'also write least-rights roles (writer, sealer, eraser, purger)')
+    .option('--roles', 'Postgres: also write least-rights roles (writer, sealer, eraser, purger)')
     .option('--inline', "with --roles: let the app's role seal inline")
     .addOption(partitionOption())
     .addOption(storageOption())
@@ -290,18 +301,10 @@ function lifecycleCommands(cli: Command, io: CliIo, exit: Exit): void {
 
   function run(name: LifecycleCommand) {
     return async (options: CommandOptions): Promise<void> => {
-      const database = await io.database();
+      const database = await databaseFor(name, options, io);
 
-      if (database === null) {
-        io.err(
-          `auditeur: "${name}" needs @auditeur/postgres. Install it, or run auditeur --help.\n`,
-        );
-        exit.code = 1;
-
-        return;
-      }
-
-      exit.code = await database.lifecycle(name, await withPublicKeys(options, io));
+      exit.code =
+        database === null ? 1 : await database.lifecycle(name, await withPublicKeys(options, io));
     };
   }
 
@@ -363,20 +366,49 @@ function retentionOptions(command: Command): Command {
     );
 }
 
-/** Runs one of `@auditeur/postgres`'s commands, or says it is missing. */
+/** Runs one of the database package's commands. */
 function runOn(io: CliIo, exit: Exit, name: Exclude<keyof DatabaseCli, 'lifecycle'>) {
   return async (options: CommandOptions): Promise<void> => {
-    const database = await io.database();
+    const database = await databaseFor(name, options, io);
 
-    if (database === null) {
-      io.err(`auditeur: "${name}" needs @auditeur/postgres. Install it, or run auditeur --help.\n`);
-      exit.code = 1;
-
-      return;
-    }
-
-    exit.code = await database[name](options);
+    exit.code = database === null ? 1 : await database[name](options);
   };
+}
+
+const SCHEMES: Record<string, DatabaseName> = {
+  'postgres:': 'postgres',
+  'postgresql:': 'postgres',
+  'mysql:': 'mysql',
+  'file:': 'sqlite',
+  'libsql:': 'sqlite',
+};
+
+/**
+ * The commands for the database that `--database` or the URL names, or else for the first
+ * database whose package is installed. Says so when the package is missing.
+ */
+async function databaseFor(
+  command: string,
+  options: CommandOptions,
+  io: CliIo,
+): Promise<DatabaseCli | null> {
+  const url = (options.url as string | undefined) ?? io.env.DATABASE_URL ?? '';
+  const scheme = /^[a-z][a-z\d+.-]*:/i.exec(url)?.[0].toLowerCase() ?? '';
+  const named = (options.database as DatabaseName | undefined) ?? SCHEMES[scheme];
+
+  for (const name of named === undefined ? DATABASES : [named]) {
+    const database = await io.database(name);
+
+    if (database !== null) return database;
+  }
+
+  let missing = `a database package: ${DATABASES.map((name) => `@auditeur/${name}`).join(', ')}`;
+
+  if (named !== undefined) missing = `@auditeur/${named}`;
+
+  io.err(`auditeur: "${command}" needs ${missing}. Install it, or run auditeur --help.\n`);
+
+  return null;
 }
 
 interface CommandSpec {

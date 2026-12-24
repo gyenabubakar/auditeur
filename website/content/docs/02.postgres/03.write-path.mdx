@@ -124,7 +124,7 @@ Two transactions that create keys for new people can wait for each other: one ha
 key of Lin, the other the reverse. To stop this from ending in a deadlock, a transaction that creates a key first takes a
 lock for the tenant, which it keeps until it ends. Another transaction that creates a key for the same tenant waits
 for it. A write that has to insert a new row in the email directory takes the same lock first, for the same reason.
-Transactions that only read existing keys, and writes whose directory rows are stored already, never wait. With [inline sealing](/docs/postgres/sealer/#deferred-or-inline),
+Transactions that only read existing keys, and writes whose directory rows are stored already, never wait. With [inline sealing](/docs/production/sealer/#deferred-or-inline),
 every write takes this lock, because the chain head is locked until the transaction ends anyway.
 
 When Postgres does end a transaction with a deadlock (`40P01`) or a serialization failure (`40001`), the error from
@@ -143,8 +143,8 @@ export function canRetry(error: unknown): boolean {
 
 The entry gets its place in the [hash chain](/docs/getting-started/how-it-works/#hash-chain) later, from the sealer.
 Giving it a number now would mean locking the tenant's chain until your transaction commits, so two requests for the
-same tenant would wait for each other. See [running the sealer](/docs/postgres/sealer/) for why, and for the option to
-[seal inside the transaction](/docs/postgres/sealer/#deferred-or-inline) anyway.
+same tenant would wait for each other. See [running the sealer](/docs/production/sealer/) for why, and for the option to
+[seal inside the transaction](/docs/production/sealer/#deferred-or-inline) anyway.
 
 ## What is stored
 

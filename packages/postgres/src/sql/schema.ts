@@ -1,4 +1,6 @@
 import { AuditConfigError } from 'auditeur';
+import { render, statements, TABLES, tablesOf } from 'auditeur/sql';
+import type { Column, StorageSide, TableKey } from 'auditeur/sql';
 import extras0001 from './files/0001-extras.sql?raw';
 import tables0001 from './files/0001-tables.sql?raw';
 import forgetKeys from './files/forget-keys.sql?raw';
@@ -8,20 +10,13 @@ import rolesApp from './files/roles-app.sql?raw';
 import rolesInline from './files/roles-inline.sql?raw';
 import rolesLog from './files/roles-log.sql?raw';
 import roles from './files/roles.sql?raw';
-import { TABLES } from './names.ts';
-import { placeholders, render, statements } from './render.ts';
-import type { Names, TableKey } from './names.ts';
+import { placeholders } from './render.ts';
+import type { Names } from './names.ts';
 
 /** The schema version this package writes and expects. Bumped by every migration. */
 export const SCHEMA_VERSION = 1;
 
-export interface Column {
-  name: string;
-  /** As Postgres's `format_type()` writes it. */
-  type: string;
-  notNull: boolean;
-}
-
+/** `type` is as Postgres's `format_type()` writes it. */
 function col(name: string, type: string, notNull = true): Column {
   return { name, type, notNull };
 }
@@ -194,38 +189,6 @@ export const COLUMNS: Record<TableKey, Column[]> = {
     col('entry', 'jsonb'),
   ],
 };
-
-/**
- * Tables made insert-only by triggers. Entries can still be deleted, by the purge function
- * only; holds can be released.
- */
-export const INSERT_ONLY: readonly TableKey[] = [
-  'events',
-  'seals',
-  'checkpoints',
-  'receipts',
-  'purges',
-  'erasures',
-  'certificates',
-  'purgeSteps',
-];
-
-/**
- * With split storage, which database: `app` keeps what a write needs (the outbox, the keys and
- * the coalescing counters), `log` keeps everything else. `null`: one database keeps it all.
- */
-export type StorageSide = 'app' | 'log';
-
-const APP_TABLES: readonly TableKey[] = ['keys', 'coalesce', 'intake'];
-
-/** The tables of a database: every one without split storage. Both sides have `meta`. */
-export function tablesOf(storage: StorageSide | null): TableKey[] {
-  const all = Object.keys(COLUMNS) as TableKey[];
-
-  if (storage === null) return all;
-
-  return all.filter((key) => key === 'meta' || APP_TABLES.includes(key) === (storage === 'app'));
-}
 
 export interface SchemaOptions {
   /** Range-partition `auditeur_events` by month of `recorded_at`. Plain SQL setups only. */

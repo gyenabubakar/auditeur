@@ -58,6 +58,14 @@
       "types": "./dist/schemas/index.d.ts",
       "import": "./dist/schemas.js"
     },
+    "./sql": {
+      "types": "./dist/sql/index.d.ts",
+      "import": "./dist/sql.js"
+    },
+    "./sql/cli": {
+      "types": "./dist/sql/cli/index.d.ts",
+      "import": "./dist/sql-cli.js"
+    },
     "./cli": {
       "types": "./dist/cli/index.d.ts",
       "import": "./dist/cli-api.js"

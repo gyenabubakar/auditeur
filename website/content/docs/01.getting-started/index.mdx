@@ -4,8 +4,8 @@ description: 'What an audit log is, who asks you for one, what Auditeur adds to 
 icon: ph-rocket-launch
 ---
 
-Auditeur is an audit log library for TypeScript apps on Postgres. This section explains what an audit log is and what
-Auditeur does, then takes you from an empty app to a first entry that nobody can change without being caught.
+Auditeur is an audit log library for TypeScript apps on Postgres, MySQL or SQLite. This section explains what an audit
+log is and what Auditeur does, then takes you from an empty app to a first entry that nobody can change without being caught.
 
 ## What an audit log is
 
@@ -63,8 +63,9 @@ hard question. This is what Auditeur adds:
 What Auditeur does not do, so you know from the start:
 
 - It does not find changes by itself. Your code calls `audit.log.Event()` at each change that matters. In development,
-  Auditeur can [warn about a change to an audited table](/docs/postgres/unaudited-changes/) with no entry.
-- It works with Postgres 15 to 18, through Drizzle or node-postgres. Other databases and ORMs are not supported yet.
+  Auditeur can [warn about a change to an audited table](/docs/postgres/unaudited-changes/) with no entry (Postgres only).
+- It works with Postgres 15 to 18 (Drizzle or node-postgres), [MySQL](/docs/mysql/) 8 and 9 (Drizzle or mysql2), and
+  [SQLite](/docs/sqlite/) (Drizzle or libSQL). Other databases and ORMs are not supported yet.
 - It makes the log **tamper-evident**, not tamper-proof. Someone with enough access can still change rows; Auditeur
   makes sure the change shows. See the [threat model](/docs/integrity/threat-model/).
 - It is not a security monitoring system (SIEM). It can [stream entries](/docs/delivery/streams/) to one.
@@ -80,7 +81,8 @@ What Auditeur does not do, so you know from the start:
 
 After that, go where your app needs you:
 
-- [Postgres](/docs/postgres/): the drivers, the sealer, database roles and performance.
+- Your database: [Postgres](/docs/postgres/), [MySQL](/docs/mysql/) or [SQLite](/docs/sqlite/).
+- [Running in production](/docs/production/): the sealer, backups and keys.
 - [Integrity](/docs/integrity/): signing, anchors, and checking the log.
 - [Reading the log](/docs/reading/) and [UI](/docs/ui/): show the log to your users.
 - [Privacy](/docs/privacy/): erasure, [legal holds](/docs/privacy/holds/) and retention.

@@ -1,6 +1,7 @@
 {
   "version": 1,
-  "about": "The columns of schema version 1: [name, type, not null]. Never edit once released: a later version may only add.",
+  "about": "Schema version 1: the hash of its SQL, and its columns as [name, type, not null]. Never edit once released: a later version may only add.",
+  "sqlHash": "f2d5fe76aae921d039f8dc39885d8cba0d2f2db6dd042befb74819c2447ae07a",
   "tables": {
     "auditeur_events": [
       ["tenant_id", "text", true],

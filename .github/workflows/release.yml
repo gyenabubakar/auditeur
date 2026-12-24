@@ -81,7 +81,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # In dependency order: @auditeur/postgres and @auditeur/svelte build against auditeur.
+      # In dependency order: the other packages build against auditeur.
       - name: Build
         run: pnpm build
 
@@ -125,7 +125,7 @@ jobs:
 
       - name: Tag latest
         run: |
-          for dir in core postgres svelte; do
+          for dir in core postgres mysql sqlite svelte; do
             spec=$(node -p "const p = require('./packages/$dir/package.json'); p.name + '@' + p.version")
             npm dist-tag add "$spec" latest
           done

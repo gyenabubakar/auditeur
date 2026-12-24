@@ -1,33 +1,37 @@
 ---
 title: 'Install and log your first entry'
-description: 'Install Auditeur, make the KEK, create the tables in Postgres, log a first entry in a transaction, seal it, and check that it all works.'
+description: 'Install Auditeur, make the KEK, create the tables in your database, log a first entry in a transaction, seal it, and check that it all works.'
 ---
 
-This page takes an app with no audit log to a first sealed entry. It uses Drizzle in the examples. With
-node-postgres, the steps are the same. The two lines that differ are shown in the
-[node-postgres page](/docs/postgres/node-postgres/).
+This page takes an app with no audit log to a first sealed entry. The steps are the same for every database. The
+examples use Postgres with Drizzle; where your database or driver needs something else, the step says so.
 
 If a word here is new, such as "seal" or "KEK", it is explained in
 [How it works](/docs/getting-started/how-it-works/).
 
 ## What you need
 
-- **Postgres 15 to 18.**
-- **One of these drivers:**
-  - Drizzle 1.0 (`drizzle-orm` `1.0.0-rc.6` or later) with its own Postgres driver, `drizzle-orm/postgres`. Drizzle
-    on another driver, such as `drizzle-orm/node-postgres` or `drizzle-orm/postgres-js`, is not supported.
-  - node-postgres (`pg` 8.11 or later), with a `Pool`.
+One of these databases, with one of its drivers:
 
-Prisma, Kysely and postgres.js are not supported yet.
+| Database                          | Package              | Drivers                                                  |
+| --------------------------------- | -------------------- | -------------------------------------------------------- |
+| [Postgres](/docs/postgres/) 15–18 | `@auditeur/postgres` | Drizzle on `drizzle-orm/postgres`, or `pg` 8.11 or later |
+| [MySQL](/docs/mysql/) 8 and 9     | `@auditeur/mysql`    | Drizzle on `drizzle-orm/mysql2`, or `mysql2`             |
+| [SQLite](/docs/sqlite/) or Turso  | `@auditeur/sqlite`   | Drizzle on `drizzle-orm/libsql`, or `@libsql/client`     |
+
+Drizzle must be version 1.0 (`1.0.0-rc.6` or later). On Postgres it must use its own driver: `drizzle-orm/node-postgres`
+and `drizzle-orm/postgres-js` are not supported. Prisma, Kysely and postgres.js are not supported yet.
 
 ## 1. Install
+
+Install the core and the package for your database:
 
 ```bash
 npm install auditeur @auditeur/postgres
 ```
 
-`auditeur` is the core: events, encryption, hashing and the `auditeur` command. `@auditeur/postgres` stores the log
-in your Postgres database.
+`auditeur` is the core: events, encryption, hashing and the `auditeur` command. The other package, here
+`@auditeur/postgres`, stores the log in your database.
 
 ## 2. Make the KEK
 
@@ -63,9 +67,27 @@ The tables belong to Auditeur. Do not add columns to them or write to them yours
 by the hash chain, and an added `NOT NULL` column with no default makes every write fail. Put extra data in an
 event's `metadata` instead.
 
-### With Drizzle
+### With one command
 
-Re-export Auditeur's tables from your schema file, so drizzle-kit creates and upgrades them with yours:
+Auditeur can create the tables itself, on every database. It keeps track of what it applied, and a lock stops two
+deploys from applying the same migration at once:
+
+```bash
+npx auditeur migrate --url "$DATABASE_URL"
+```
+
+It reports the schema version it reached:
+
+```text
+Migrated from schema version 0 to 1.
+```
+
+If you keep migrations in your repository, use one of the two ways below instead.
+
+### With drizzle-kit, on Postgres
+
+For MySQL and SQLite, see [the MySQL page](/docs/mysql/#2-create-the-tables) or
+[the SQLite page](/docs/sqlite/#2-create-the-tables). On Postgres, re-export Auditeur's tables from your schema file, so drizzle-kit creates and upgrades them with yours:
 
 ```ts twoslash title="src/server/db/schema.ts"
 import { pgTable, text } from 'drizzle-orm/pg-core';
@@ -110,12 +132,13 @@ When a later version of Auditeur adds to the tables, `drizzle-kit generate` show
 Auditeur only ever adds tables, columns with defaults and indexes; it never renames or drops anything. To keep the
 tables in a Postgres schema of their own, see the [Drizzle page](/docs/postgres/drizzle/).
 
-### With plain SQL
+### With SQL files
 
-Write the migration files and apply them with the migrator you already use:
+Write the migration files and apply them with the migrator you already use. `--database` takes `postgres`, `mysql` or
+`sqlite`:
 
 ```bash
-npx auditeur generate --out migrations
+npx auditeur generate --database postgres --out migrations
 ```
 
 It names the file it wrote:
@@ -124,21 +147,9 @@ It names the file it wrote:
 Wrote migrations/auditeur-0001-init.sql
 ```
 
-Or let Auditeur apply them itself. It keeps track of what it applied, and a lock stops two deploys from applying the
-same migration at once:
-
-```bash
-npx auditeur migrate --url "$DATABASE_URL"
-```
-
-It reports the schema version it reached:
-
-```text
-Migrated from schema version 0 to 1.
-```
-
-Both commands take `--schema <name>` to put the tables in a Postgres schema of their own, and `--partition monthly`
-to split `auditeur_events` by month, which helps very large logs. See [performance](/docs/postgres/performance/).
+On Postgres, `generate` and `migrate` take `--schema <name>` to put the tables in a schema of their own, and
+`--partition monthly` to split `auditeur_events` by month, which helps very large logs. See
+[performance](/docs/postgres/performance/).
 With [split storage](/docs/delivery/split-storage/), run them once per database, with `--storage app` and
 `--storage log`.
 
@@ -164,8 +175,12 @@ export const audit = auditeur({
 });
 ```
 
-- `database` is the adapter: how Auditeur reaches your Postgres. With node-postgres, it is `pgAdapter(pool)` from
-  `@auditeur/postgres/pg`.
+- `database` is the adapter: how Auditeur reaches your database. It is the only part that depends on your driver:
+  [`pgAdapter(pool)`](/docs/postgres/node-postgres/) for node-postgres,
+  [`mysql2Adapter(pool)`](/docs/mysql/#3-create-the-instance) for mysql2,
+  [`libsqlAdapter(client)`](/docs/sqlite/#3-create-the-instance) for libSQL. For Drizzle, `drizzleAdapter(db)` comes from
+  your database's package. With a SQLite file, first wrap your client in
+  [`waitingClient()`](/docs/sqlite/#one-transaction-writes-at-a-time), or writes can be lost.
 - `events` holds every [event](/docs/getting-started/how-it-works/#event) this app writes, by the name you call it
   with: `MemberRoleUpdated` gives you `audit.log.MemberRoleUpdated()`. An event that is not in the object has no
   method, so a typo or a missing event is a compile error. `MemberRoleUpdated` comes from the
@@ -323,7 +338,8 @@ next step.
 Two more calls you will need soon:
 
 - When someone tries something they may not do, log it with `audit.deny.Event({ …, reason })`. It takes no `tx` and
-  commits on its own, so it is kept even when the request fails.
+  commits on its own, so it is kept even when the request fails. On SQLite, call it
+  [after your transaction ends](/docs/sqlite/#one-transaction-writes-at-a-time).
 - Events with no change of their own, such as a failed sign-in, are `standalone`: their `audit.log.Event()` needs no `tx`.
 
 ## 7. Run the sealer
@@ -415,7 +431,7 @@ Other ways to run the sealer:
 - **An app that can run nothing outside requests**: `sealing: 'inline'`. Each write seals its own entries, and writes
   for one tenant then run one at a time. Checkpoints still need a process with the signing key.
 
-Each one is covered in [Running the sealer](/docs/postgres/sealer/). One thing the command cannot do is send checkpoints to
+Each one is covered in [Running the sealer](/docs/production/sealer/). One thing the command cannot do is send checkpoints to
 [anchors](/docs/getting-started/how-it-works/#anchor). When you add anchors, run the sealer from your own script
 with `audit.startSealer()` and the `anchors` option.
 
@@ -446,7 +462,7 @@ Problem: auditeur_seals has no auditeur_insert_only trigger: apply Auditeur's tr
 Problem: auditeur_meta has no schema_version: apply Auditeur's triggers
 ```
 
-The command does not fail when the sealer is behind. [Watch "Oldest unsealed"](/docs/postgres/sealer/#watch-the-backlog) yourself, and alert when it passes about
+The command does not fail when the sealer is behind. [Watch "Oldest unsealed"](/docs/production/sealer/#watch-the-backlog) yourself, and alert when it passes about
 a minute: the sealer is not running, or cannot keep up. In code, `audit.health()` gives the same numbers and more,
 such as anchors and warnings.
 

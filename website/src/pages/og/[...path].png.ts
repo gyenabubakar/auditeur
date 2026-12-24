@@ -11,7 +11,7 @@ export async function getStaticPaths() {
   const lessons = flatten(chapters).map((lesson) => {
     const chapter = chapters.find((candidate) => lesson.href.startsWith(candidate.href))!;
     const label =
-      chapter === lesson ? `Section ${chapter.label}` : `${lesson.label} · ${chapter.title}`;
+      chapter === lesson ? `Section ${chapter.label}` : `${lesson.label} · ${chapter.sidebarTitle}`;
 
     return {
       params: { path: lesson.href.slice(1, -1) },

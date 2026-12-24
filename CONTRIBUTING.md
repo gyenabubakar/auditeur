@@ -66,6 +66,14 @@ pnpm db:up
 pnpm test:pg
 ```
 
+The MySQL tests work the same way, with `AUDITEUR_MYSQL_URLS`:
+
+```bash
+pnpm test:mysql
+```
+
+The SQLite tests need no server, so `pnpm test` runs them.
+
 Core's tests also run on every supported runtime. To run them yourself, from `packages/core`:
 
 ```bash
