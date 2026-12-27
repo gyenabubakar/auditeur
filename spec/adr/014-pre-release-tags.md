@@ -1,6 +1,6 @@
 # ADR 014: Pre-releases use the npm tag that matches their label
 
-Status: accepted
+Status: replaced by [ADR 017](./017-pre-releases-on-latest.md)
 
 ## Context
 
