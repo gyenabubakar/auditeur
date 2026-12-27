@@ -1,21 +1,22 @@
 ---
 import { renderIcon } from '$lib/icons';
 import { site } from '$site';
-import type { Chapter } from '$lib/course';
+import { getCourse, getSections } from '$lib/course';
 import Icon from './icon.astro';
 import Logo from './logo.astro';
 import Search from './search.svelte';
 import ThemeToggle from './theme-toggle.svelte';
 
 interface Props {
-  chapters: Chapter[];
   /** "course" = the sidebar + lesson layout: shows the menu button and reserves the scrollbar gutter. */
   frame?: 'page' | 'course';
 }
 
-const { chapters, frame = 'page' } = Astro.props;
+const { frame = 'page' } = Astro.props;
+const chapters = await getCourse();
+const sections = await getSections();
 const iconClass = 'size-[15px] shrink-0 text-muted-foreground';
-const searchChapters = chapters.map((chapter) => {
+const searchChapters = [...chapters, ...sections].map((chapter) => {
   const { icon, iconify } = chapter.entry.data;
 
   return {
@@ -59,6 +60,14 @@ const inCourse = frame === 'course';
           Docs
         </a>
       )}
+      {sections.map((section) => (
+        <a
+          href={section.href}
+          class="px-2.5 py-1.5 text-muted-foreground transition-colors hover:text-foreground"
+        >
+          {section.sidebarTitle}
+        </a>
+      ))}
       <a
         href={`${site.repo}/blob/${site.branch}/spec/entry-v1.md`}
         target="_blank"

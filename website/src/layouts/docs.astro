@@ -13,19 +13,30 @@ interface Props {
   chapters: Chapter[];
   currentId: string;
   headings: MarkdownHeading[];
+  /** The way to this page from the home page, itself included. */
+  breadcrumbs: { name: string; href: string }[];
 }
 
-const { title, description, chapters, currentId, headings } = Astro.props;
+const { title, description, chapters, currentId, headings, breadcrumbs } = Astro.props;
+const breadcrumbList = {
+  '@type': 'BreadcrumbList',
+  itemListElement: breadcrumbs.map((crumb, index) => ({
+    '@type': 'ListItem',
+    position: index + 1,
+    name: crumb.name,
+    item: new URL(crumb.href, Astro.site).href,
+  })),
+};
 ---
 
-<Base title={title} description={description}>
+<Base title={title} description={description} structuredData={[breadcrumbList]}>
   <!--
     App shell: the top bar stays put and only the area below it scrolls, so the scrollbar belongs to the content.
     The scroll area always reserves the scrollbar's space (scrollbar-gutter: stable), so short and long pages
     have the same width. The top bar reserves the same space, so both stay lined up.
   -->
   <div data-app-shell class="flex h-dvh flex-col">
-    <TopBar chapters={chapters} frame="course" />
+    <TopBar frame="course" />
 
     <div
       data-content-scroll

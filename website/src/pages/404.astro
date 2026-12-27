@@ -1,13 +1,10 @@
 ---
 import TopBar from '$components/top-bar.astro';
 import Base from '$layouts/base.astro';
-import { getCourse } from '$lib/course';
-
-const chapters = await getCourse();
 ---
 
 <Base title="Not found">
-  <TopBar chapters={chapters} />
+  <TopBar />
   <main class="mx-auto grid min-h-[70dvh] max-w-6xl place-items-center border-x px-6 text-center">
     <div>
       <p class="font-mono text-sm text-ch-e">404</p>

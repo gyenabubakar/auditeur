@@ -280,10 +280,31 @@ const frameworks = [
 ];
 
 const docs = chapters[0]?.href ?? '/';
+const home = new URL('/', Astro.site).href;
+const structuredData = [
+  {
+    '@type': 'WebSite',
+    '@id': `${home}#website`,
+    url: home,
+    name: site.name,
+    // "Auditeur" is also a French word, so search engines need a clearer name next to it.
+    alternateName: ['Auditeur audit logs', 'auditeur.gyen.dev'],
+    description: site.description,
+    publisher: { '@id': `${home}#organization` },
+  },
+  {
+    '@type': 'Organization',
+    '@id': `${home}#organization`,
+    name: site.name,
+    url: home,
+    logo: new URL('/favicon.svg', Astro.site).href,
+    sameAs: [site.repo, 'https://www.npmjs.com/package/auditeur'],
+  },
+];
 ---
 
-<Base>
-  <TopBar chapters={chapters} />
+<Base structuredData={structuredData}>
+  <TopBar />
 
   <main class="mx-auto max-w-6xl border-x">
     <section class="border-b px-6 pt-16 pb-10 sm:px-10 lg:pt-24">

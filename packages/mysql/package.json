@@ -1,7 +1,7 @@
 {
   "name": "@auditeur/mysql",
   "version": "0.0.0",
-  "description": "MySQL storage for auditeur: tables, the write path, the sealer, the key store and the CLI.",
+  "description": "MySQL audit logs for TypeScript apps, with Drizzle or mysql2: the MySQL storage of Auditeur.",
   "license": "MIT",
   "homepage": "https://auditeur.gyen.dev",
   "repository": {
@@ -12,7 +12,11 @@
   "keywords": [
     "audit",
     "audit-log",
+    "audit-logging",
+    "audit-trail",
+    "append-only",
     "drizzle",
+    "drizzle-orm",
     "mysql",
     "mysql2",
     "tamper-evident"

@@ -9,9 +9,16 @@ import { site } from '$site';
 interface Props {
   title?: string;
   description?: string;
+  /** schema.org objects about this page, for search engines. */
+  structuredData?: Record<string, unknown>[];
 }
 
-const { title, description = site.description } = Astro.props;
+const { title, description = site.description, structuredData = [] } = Astro.props;
+// `<` escaped, so no text in it can close the script element.
+const jsonLd = JSON.stringify({ '@context': 'https://schema.org', '@graph': structuredData }).replaceAll(
+  '<',
+  '\\u003c',
+);
 const fullTitle = title ? `${title} · ${site.name}` : site.homeTitle;
 const canonical = new URL(Astro.url.pathname, Astro.site);
 // src/pages/og/[...path].png.ts renders a card for every page at /og/<path>.png.
@@ -35,7 +42,7 @@ const beaconToken = import.meta.env.PUBLIC_CF_BEACON_TOKEN;
     <title>{fullTitle}</title>
     <link rel="canonical" href={canonical} />
     {
-      Astro.url.pathname.startsWith('/docs/') && (
+      /^\/(docs|guides|compare)\//.test(Astro.url.pathname) && (
         <link rel="alternate" type="text/markdown" href={new URL('index.md', canonical)} />
       )
     }
@@ -54,6 +61,9 @@ const beaconToken = import.meta.env.PUBLIC_CF_BEACON_TOKEN;
     <meta name="twitter:site" content={site.author.handle} />
     <meta name="twitter:creator" content={site.author.handle} />
     <meta name="twitter:image" content={ogImage} />
+    {structuredData.length > 0 && (
+      <script is:inline type="application/ld+json" set:html={jsonLd} />
+    )}
     {beaconToken && (
       <script
         is:inline

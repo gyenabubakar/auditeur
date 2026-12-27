@@ -1,7 +1,7 @@
 {
   "name": "@auditeur/sqlite",
   "version": "0.0.0",
-  "description": "SQLite and libSQL (Turso) storage for auditeur: tables, the write path, the sealer, the key store and the CLI.",
+  "description": "SQLite and Turso audit logs for TypeScript apps, with Drizzle or libSQL: the SQLite storage of Auditeur.",
   "license": "MIT",
   "homepage": "https://auditeur.gyen.dev",
   "repository": {
@@ -12,7 +12,11 @@
   "keywords": [
     "audit",
     "audit-log",
+    "audit-logging",
+    "audit-trail",
+    "append-only",
     "drizzle",
+    "drizzle-orm",
     "libsql",
     "sqlite",
     "tamper-evident",
