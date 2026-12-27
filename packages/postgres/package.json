@@ -1,6 +1,6 @@
 {
   "name": "@auditeur/postgres",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "description": "Postgres audit logs for TypeScript apps, with Drizzle or node-postgres: the Postgres storage of Auditeur.",
   "license": "MIT",
   "homepage": "https://auditeur.gyen.dev",

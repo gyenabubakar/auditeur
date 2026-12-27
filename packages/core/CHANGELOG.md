@@ -1,5 +1,16 @@
 # auditeur
 
+## 0.1.0-alpha.3
+
+### Minor Changes
+
+- 6cc92e4: The parts of the Postgres adapter that every SQL database shares are now in `auditeur/sql` and `auditeur/sql/cli`, for the new `@auditeur/mysql` and `@auditeur/sqlite`. The CLI picks the package by the database URL; `auditeur generate` takes `--database` when it cannot tell. Adapters have a new optional capability, `singleWriter`, for a database where one transaction writes at a time. The Postgres SQL and tables did not change. Breaking: `@auditeur/postgres` no longer exports `sqlKeyStore` and `KeyStoreConnection` (use the adapter's `keyStore`), and `@auditeur/postgres/cli` no longer exports `processIo` and `Io`, which are in `auditeur/sql/cli`.
+
+### Patch Changes
+
+- abd47d7: The description of a refused action now starts with "Denied:", in the reader's language, in queries, exports and streams. Before, a refused role change read as if it had happened: "Lin Park changed the role of Lin Park to admin".
+- 98d6aac: New descriptions and keywords on npm, so the packages are easier to find. No code changed.
+
 ## 0.1.0-alpha.2
 
 ### Patch Changes
