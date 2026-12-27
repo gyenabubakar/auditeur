@@ -5,4 +5,654 @@ description: 'How to build an append-only log in Postgres with triggers, roles, 
 draft: true
 ---
 
-Draft.
+import Figure from '$components/docs/figure.astro';
+import HashChain from '$components/docs/figures/getting-started/hash-chain.svelte';
+
+An **append-only log** is a log where you can add new entries, but never change or delete the ones already there. In
+Postgres you build one with a table that your app may only insert into, and triggers that refuse `update`, `delete` and
+`truncate`. Then a bug or a hacked app cannot change old entries. The owner of the table and a superuser still can.
+
+To protect the log from them too, you need two more things: a **hash chain**, which shows that an entry was changed, and
+a signed copy in **WORM storage**, where nobody can change it. This guide builds each layer with working SQL. After
+each one, it shows who can still change an entry.
+
+## Append-only, immutable, WORM or tamper-evident?
+
+You will read about append-only logs, immutable logs, WORM storage and tamper-evident logs. The words are close, but they
+promise different things:
+
+| Word                             | What it promises                                                                     | Who can still break it                                                     |
+| -------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| **Append-only**                  | The normal way to use the log only adds entries.                                     | Whoever controls the rule: in Postgres, the table owner and superusers.    |
+| **Immutable**                    | An entry never changes after it is written. It does not say what makes sure of that. | Depends on how it is built. Ask "who can turn this off?"                   |
+| **WORM** (write once, read many) | The storage itself refuses changes and deletes until a date.                         | With a strict lock, nobody before that date. With a softer lock, an admin. |
+| **Tamper-evident**               | A change is still possible, but a check finds it.                                    | Someone who can also change everything the check compares with.            |
+
+So "append-only" and "WORM" are about **stopping** a change, and "tamper-evident" is about **finding** one. A good
+immutable audit log uses both.
+
+## Step 1: an append-only table, with roles
+
+Start with who owns the table. In Postgres, the owner of a table can always change it, and
+[that right cannot be taken away](https://www.postgresql.org/docs/current/ddl-priv.html). So the owner must not be the
+role your app logs in with. Make two roles:
+
+```sql
+create role log_owner nologin;
+create role app_user login password '…';
+
+create schema audit authorization log_owner;
+grant usage on schema audit to app_user;
+```
+
+If Postgres answers `must be able to SET ROLE "log_owner"`, your login is not a superuser and is not a member of
+the new role. Run `grant log_owner to current_user;` after the first line, and try again.
+
+Now create the table as `log_owner`, and give the app the right to read it and to insert:
+
+```sql
+set role log_owner;
+
+create table audit.entries (
+  id bigint generated always as identity primary key,
+  tenant_id text not null,
+  actor text not null,
+  action text not null,
+  target text not null,
+  occurred_at timestamptz not null default now()
+);
+
+grant select on audit.entries to app_user;
+grant insert (tenant_id, actor, action, target) on audit.entries to app_user;
+```
+
+The insert right names four columns. The app cannot choose `occurred_at`, so it cannot write an entry with a false date.
+
+Ada, an admin at Acme, changes Lin's role and removes Sam. The app writes two entries:
+
+```sql
+insert into audit.entries (tenant_id, actor, action, target)
+values ('tenant_acme', 'user_ada', 'member.role_updated', 'user_lin'),
+       ('tenant_acme', 'user_ada', 'member.removed', 'user_sam');
+```
+
+After that, the app cannot change them:
+
+```text
+app_user=> update audit.entries set actor = 'user_lin';
+ERROR:  permission denied for table entries
+
+app_user=> delete from audit.entries where target = 'user_sam';
+ERROR:  permission denied for table entries
+
+app_user=> truncate audit.entries;
+ERROR:  permission denied for table entries
+```
+
+### If your app already owns the table
+
+A `revoke` alone is not enough, because an owner can give the right back to itself:
+
+```text
+app_user=> revoke update, delete, truncate on old_log from app_user;
+REVOKE
+app_user=> delete from old_log;
+ERROR:  permission denied for table old_log
+app_user=> grant delete on old_log to app_user;
+GRANT
+app_user=> delete from old_log;
+DELETE 1
+```
+
+Change the owner first, then set the rights. Run this as a superuser, or as a role that is a member of both:
+
+```sql
+alter table old_log owner to log_owner;
+revoke all on old_log from app_user;
+grant select, insert on old_log to app_user;
+```
+
+**Who can still change an entry:** `log_owner`, every role that is a member of it, and superusers. A migration that runs
+as the owner can also do it by mistake. Triggers are for that.
+
+## Step 2: triggers that refuse update, delete and truncate
+
+A trigger runs for everyone, the owner too. This function refuses whatever called it:
+
+```sql
+create function audit.refuse_change() returns trigger
+language plpgsql as $$
+begin
+  raise exception '% on %.% is not allowed: the table is append-only',
+    tg_op, tg_table_schema, tg_table_name;
+end;
+$$;
+```
+
+It needs two triggers. A `truncate` does not run row triggers, so
+[it needs one of its own, `for each statement`](https://www.postgresql.org/docs/current/sql-createtrigger.html).
+Without it, one `truncate` empties the log:
+
+```sql
+create trigger refuse_update_delete before update or delete on audit.entries
+  for each row execute function audit.refuse_change();
+
+create trigger refuse_truncate before truncate on audit.entries
+  for each statement execute function audit.refuse_change();
+```
+
+Now the owner is refused as well, and so is a superuser who does not try to get around it:
+
+```text
+log_owner=> update audit.entries set actor = 'user_lin' where id = 2;
+ERROR:  UPDATE on audit.entries is not allowed: the table is append-only
+
+log_owner=> truncate audit.entries;
+ERROR:  TRUNCATE on audit.entries is not allowed: the table is append-only
+
+postgres=# delete from audit.entries where id = 2;
+ERROR:  DELETE on audit.entries is not allowed: the table is append-only
+```
+
+### The owner can turn the trigger off
+
+The owner can turn a trigger off, change an entry and turn it on again. Here the entry about Sam now says that Lin did
+it, and nothing in the table shows the change:
+
+```text
+log_owner=> alter table audit.entries disable trigger user;
+ALTER TABLE
+log_owner=> update audit.entries set actor = 'user_lin' where id = 2;
+UPDATE 1
+log_owner=> alter table audit.entries enable trigger user;
+ALTER TABLE
+log_owner=> select id, actor, action, target from audit.entries order by id;
+ id |  actor   |       action        |  target
+----+----------+---------------------+----------
+  1 | user_ada | member.role_updated | user_lin
+  2 | user_lin | member.removed      | user_sam
+```
+
+The owner can also drop the whole table: no table trigger runs for `drop table`.
+
+### A superuser can skip it with `session_replication_role`
+
+This setting is made for replication. With the value `replica`,
+[normal triggers do not run](https://www.postgresql.org/docs/current/runtime-config-client.html) in that session. The
+table itself is not altered:
+
+```text
+postgres=# set session_replication_role = replica;
+SET
+postgres=# delete from audit.entries where id = 2;
+DELETE 1
+```
+
+The app and the table owner cannot do this. They get `permission denied to set parameter "session_replication_role"`,
+unless someone gave them that right. To close this path, tell the triggers to run
+[in every mode](https://www.postgresql.org/docs/current/sql-altertable.html):
+
+```sql
+alter table audit.entries
+  enable always trigger refuse_update_delete,
+  enable always trigger refuse_truncate;
+```
+
+The same `delete` is now refused, also with `session_replication_role = replica`.
+
+**Who can still change an entry:** the owner and superusers, by turning the triggers off first. No setting inside
+Postgres can change that, because they control the settings. What you can do is make their change visible.
+
+## Step 3: a hash chain, so that a change shows
+
+A **hash** is a short fingerprint of some data: change one letter of the data and the hash is different. In a hash
+chain, the hash of each entry is computed from the entry **and the hash of the entry before it**. If someone changes or
+deletes an entry, the hashes after it no longer fit. This is what makes a log tamper-evident.
+
+### Why a simple hash chain breaks with two writers
+
+The simple version is: read the newest hash, compute the new one, insert. It works until two requests do it at the same
+time:
+
+| Time | Ada's request                      | Jon's request                          |
+| ---- | ---------------------------------- | -------------------------------------- |
+| 1    | reads the newest hash: `ba2bec75`  |                                        |
+| 2    |                                    | reads the newest hash: `ba2bec75`      |
+| 3    | inserts an entry that points to it |                                        |
+| 4    |                                    | inserts an entry that points to it too |
+
+Now two entries have the same `prev_hash`. The chain has two ends, and a check reports tampering that never happened:
+
+```text
+ id |  actor   |       action        | prev_hash |   hash
+----+----------+---------------------+-----------+----------
+  1 | user_ada | member.invited      |           | ba2bec75
+  2 | user_ada | member.role_updated | ba2bec75  | 3cc9e1da
+  3 | user_jon | member.removed      | ba2bec75  | 199b4135
+```
+
+A transaction alone does not help: until one of them commits, both
+[read the same newest entry](https://www.postgresql.org/docs/current/transaction-iso.html). The writers must take turns.
+The way to do that is one row that holds the end of the chain, which each writer locks.
+
+### A hash chain that is safe with many writers
+
+Add three columns to the log, and a table with the end of each tenant's chain:
+
+```sql
+alter table audit.entries
+  add column seq bigint not null,
+  add column prev_hash bytea,
+  add column hash bytea not null,
+  add unique (tenant_id, seq);
+
+create table audit.heads (
+  tenant_id text primary key,
+  seq bigint not null default 0,
+  hash bytea
+);
+```
+
+This needs an empty table, because of `not null`. If yours has entries already, leave out both `not null`: the chain
+then starts with the next entry, and the old ones are not protected by it. Add `and seq is not null` to the check below.
+
+Next, the function that computes a hash. It puts the values in a JSON array, so that `ab` + `c` and `a` + `bc` give
+different hashes. It turns the time into a number, because the text form of a time depends on the time zone of the
+session:
+
+```sql
+create function audit.entry_hash(e audit.entries) returns bytea
+language sql stable as $$
+  select sha256(convert_to(jsonb_build_array(
+    e.tenant_id, e.seq, e.actor, e.action, e.target,
+    extract(epoch from e.occurred_at), encode(e.prev_hash, 'hex')
+  )::text, 'UTF8'))
+$$;
+```
+
+Every column that matters must be in this list. A column that is not in it can be changed and the check stays green.
+
+Last, a trigger links each new entry to the one before it:
+
+```sql
+create function audit.link_entry() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  insert into audit.heads (tenant_id) values (new.tenant_id)
+  on conflict do nothing;
+
+  select seq + 1, hash into new.seq, new.prev_hash
+  from audit.heads where tenant_id = new.tenant_id for update;
+
+  new.hash := audit.entry_hash(new);
+
+  update audit.heads set seq = new.seq, hash = new.hash
+  where tenant_id = new.tenant_id;
+
+  return new;
+end;
+$$;
+```
+
+The important words are `for update`. They lock the tenant's row in `audit.heads`
+[until the transaction ends](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS). A second
+writer waits there, and then reads the new hash. If you use the `repeatable read` isolation level, Postgres
+[stops the second writer with an error](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-REPEATABLE-READ)
+instead, and your app has to try again.
+
+`security definer` runs the function as its owner, `log_owner`, so the app needs no rights on `audit.heads`. Now turn it
+on, and let no other role use the function for a trigger:
+
+```sql
+revoke execute on function audit.link_entry() from public;
+
+create trigger link_entry before insert on audit.entries
+  for each row execute function audit.link_entry();
+```
+
+The app inserts as before. After three entries, each `prev_hash` is the `hash` of the row above it (here the first 8
+characters):
+
+```text
+ seq |  actor   |       action        | prev_hash |   hash
+-----+----------+---------------------+-----------+----------
+   1 | user_ada | member.invited      |           | 09f5c63b
+   2 | user_ada | member.role_updated | 09f5c63b  | 3300aa32
+   3 | user_ada | member.removed      | 3300aa32  | 42b82e83
+```
+
+This lock has a price. Two transactions of the same tenant that both write an entry now run one after the other, until
+commit. If that is too slow, write entries without a hash and let one separate process link them after commit.
+
+### Check the chain
+
+This query computes every hash again and compares each link:
+
+```sql
+select seq,
+  hash is distinct from audit.entry_hash(e) as changed,
+  prev_hash is distinct from lag(hash) over (order by seq) as link_broken
+from audit.entries e
+where tenant_id = 'tenant_acme'
+order by seq;
+```
+
+Say the owner turns the triggers off and changes the actor of entry 2. The check finds it:
+
+```text
+ seq | changed | link_broken
+-----+---------+-------------
+   1 | f       | f
+   2 | t       | f
+   3 | f       | f
+```
+
+If they also write a new `hash` for entry 2, or delete it, then `link_broken` is `t` at entry 3. One case is missing: when the
+**newest** entries are deleted, the links that are left still fit. So compare the end of the chain too:
+
+```sql
+select h.seq as head, max(e.seq) as newest_entry
+from audit.heads h left join audit.entries e using (tenant_id)
+where tenant_id = 'tenant_acme'
+group by h.seq;
+```
+
+After someone deletes entry 3, the two numbers are not the same:
+
+```text
+ head | newest_entry
+------+--------------
+    3 |            2
+```
+
+### The owner can build the whole chain again
+
+A hash has no secret in it. Whoever may write to the table can compute all of them again. As `log_owner`, this block
+changes entry 2 and then repairs every hash after it:
+
+```sql
+do $$
+declare
+  e audit.entries;
+  last_hash bytea;
+begin
+  alter table audit.entries disable trigger user;
+  update audit.entries set actor = 'user_lin'
+  where tenant_id = 'tenant_acme' and seq = 2;
+
+  for e in
+    select * from audit.entries where tenant_id = 'tenant_acme' order by seq
+  loop
+    e.prev_hash := last_hash;
+    last_hash := audit.entry_hash(e);
+    update audit.entries set prev_hash = e.prev_hash, hash = last_hash
+    where id = e.id;
+  end loop;
+
+  update audit.heads set hash = last_hash where tenant_id = 'tenant_acme';
+  alter table audit.entries enable trigger user;
+end;
+$$;
+```
+
+After it, both checks above find nothing wrong. You can try the same steps on a chain made by Auditeur, the library this
+site is about. Its check is called `verify()`:
+
+<Figure caption="A hash chain of three audit log entries, with real SHA-256 hashes. Press the red button to change entry 2 and then hide the change, one hash at a time. In the last step every hash fits again, and the check finds no problem.">
+  <HashChain client:visible />
+</Figure>
+
+**Who can still change an entry:** the owner and superusers, if they build the chain again. But one thing they cannot
+change is a hash that has already left the database. That is the next step.
+
+## Step 4: sign the newest hash and keep it outside the database
+
+The newest hash depends on every entry before it. So a copy of that one hash, kept somewhere else, is enough to check
+the whole chain up to that point. Sign it as well: a signature shows that the copy comes from you, and that nobody
+edited it.
+
+Make a key pair. You need the private key to sign, and anyone can check with the public key:
+
+```bash
+openssl genpkey -algorithm ed25519 -out signing-key.pem
+openssl pkey -in signing-key.pem -pubout -out public-key.pem
+```
+
+This script signs the newest hash of every tenant. `SIGNING_KEY` holds the text of `signing-key.pem`. Run it on a schedule, for example every 5
+minutes, as a process of its own. **Never give the private key to the app or store it in the database.** Its database
+login only needs to read `audit.heads`:
+
+```ts twoslash title="sign-heads.ts"
+import { createPrivateKey, sign } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
+import pg from 'pg';
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const privateKey = createPrivateKey(process.env.SIGNING_KEY!);
+
+const { rows: heads } = await pool.query(
+  `select tenant_id, seq, encode(hash, 'hex') as hash from audit.heads where seq > 0`,
+);
+
+const statement = JSON.stringify({ signedAt: new Date().toISOString(), heads });
+const signature = sign(null, Buffer.from(statement), privateKey).toString('base64');
+
+await writeFile('heads.json', JSON.stringify({ statement, signature }));
+await pool.end();
+```
+
+To check, verify the signature first. Then see if the database still has the same hash at the same place:
+
+```ts twoslash title="check-heads.ts"
+import { createPublicKey, verify } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import pg from 'pg';
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const publicKey = createPublicKey(process.env.PUBLIC_KEY!);
+
+const { statement, signature } = JSON.parse(await readFile('heads.json', 'utf8'));
+
+if (!verify(null, Buffer.from(statement), publicKey, Buffer.from(signature, 'base64'))) {
+  throw new Error('heads.json was not signed with this key');
+}
+
+for (const head of JSON.parse(statement).heads) {
+  const { rows } = await pool.query(
+    `select encode(hash, 'hex') as hash from audit.entries where tenant_id = $1 and seq = $2`,
+    [head.tenant_id, head.seq],
+  );
+  const same = rows[0]?.hash === head.hash;
+  console.log(head.tenant_id, head.seq, same ? 'same hash' : 'HISTORY WAS CHANGED');
+}
+
+await pool.end();
+```
+
+Say you signed the chain while it was still correct. The check prints:
+
+```text
+tenant_acme 3 same hash
+```
+
+Then the owner builds the chain again, as above. Check with the same `heads.json`, and the change that both SQL checks
+missed is found:
+
+```text
+tenant_acme 3 HISTORY WAS CHANGED
+```
+
+Always run the SQL check from step 3 too. The signature covers the hashes, and the SQL check shows that the entries
+still match them.
+
+**Who can still change an entry:** someone who can delete or replace the signed files. If that person also has the
+private key, they can sign the false chain. And entries newer than the last signed file are not covered yet.
+
+## Step 5: put the signed copies in WORM storage
+
+**WORM storage** (write once, read many) accepts a file and then refuses to change or delete it until a date that you
+set. The rule is kept by the storage service, not by your code. One example is
+[S3 Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html).
+
+Create a bucket with Object Lock on:
+
+```bash
+aws s3api create-bucket --bucket acme-log-heads --region eu-west-1 \
+  --create-bucket-configuration LocationConstraint=eu-west-1 \
+  --object-lock-enabled-for-bucket
+```
+
+Then upload each signed file under a new name, with a date until which it is locked:
+
+```bash
+aws s3api put-object --bucket acme-log-heads --region eu-west-1 \
+  --key 2026-12-27T19-53.json --body heads.json \
+  --object-lock-mode COMPLIANCE \
+  --object-lock-retain-until-date 2033-12-27T00:00:00Z
+```
+
+### Governance mode, compliance mode and legal hold
+
+S3 has three kinds of lock, and [the difference](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html)
+is who can remove it:
+
+| Lock                | Until              | Who can remove it early                                                                                                    |
+| ------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| **Governance mode** | the date you set   | Anyone with a special permission.                                                                                          |
+| **Compliance mode** | the date you set   | Nobody, not even the root user. The date can be moved later, never earlier. The only way out is to delete the AWS account. |
+| **Legal hold**      | someone removes it | Anyone with the permission to set legal holds.                                                                             |
+
+The two permissions are `s3:BypassGovernanceRetention` and `s3:PutObjectLegalHold`.
+
+To protect the log from your own admins, you need compliance mode. Test with governance mode or a date a day away: a
+wrong date in compliance mode cannot be made shorter.
+
+One detail of S3: a lock protects one **version** of an object. Someone can still upload a new version with the same
+name, or add a delete marker on top. The locked version stays below it, so when you check, read the oldest version.
+
+### WORM storage on other clouds
+
+- **Google Cloud Storage** has [Bucket Lock](https://docs.cloud.google.com/storage/docs/bucket-lock), a retention period
+  for a whole bucket. Once you lock it, it cannot be removed or made shorter.
+  [Object Retention Lock](https://docs.cloud.google.com/storage/docs/object-lock) does the same for one object,
+  in its locked mode.
+- **Azure Blob Storage** has [immutable storage](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-storage-overview)
+  with time-based policies and legal holds. A policy starts unlocked and can then still be deleted. Lock it when your test
+  is done.
+- **Cloudflare R2** has [bucket locks](https://developers.cloudflare.com/r2/buckets/bucket-locks/), rules that refuse
+  deletes and overwrites for a time or forever. Someone who may edit the bucket's settings can remove a rule, so this is
+  closer to S3's governance mode.
+
+### What WORM storage adds, and what it does not
+
+It adds the one thing the database cannot give you: a copy that the database owner cannot change. A false chain no
+longer matches the locked file.
+
+It does not check what you put in. A false entry is stored as a false entry. It also does not protect what was never
+uploaded, so the last few minutes before each upload stay open. And it does not find a change by itself: someone has to
+run the check.
+
+You can store the entries themselves in WORM storage too, for example one file a day. Then you can also read what the
+original said. But think about personal data first: in compliance mode, you cannot delete it either.
+
+### Which regulations ask for WORM storage?
+
+The clearest example is the rule for brokers and dealers of securities in the US, and even that one now has an
+alternative:
+
+- **SEC Rule 17a-4(f)** asks that electronic records are kept in one of two ways:
+  [with a complete, time-stamped audit trail, or in a format that cannot be rewritten or erased](https://www.law.cornell.edu/cfr/text/17/240.17a-4).
+  The second one is WORM, and it used to be the only way. In 2022 the SEC
+  [added the audit-trail alternative](https://www.federalregister.gov/documents/2022/11/03/2022-22670/electronic-recordkeeping-requirements-for-broker-dealers-security-based-swap-dealers-and-major)
+  in a change that took effect on 3 January 2023. That audit trail must make it possible to create the original record
+  again after it was changed or deleted. A hash chain alone does not do that: it shows that something changed, not what was
+  there before.
+- **FINRA Rule 4511** asks its members to keep records
+  [in a format that complies with SEC Rule 17a-4](https://www.finra.org/rules-guidance/rulebooks/finra-rules/4511).
+- **CFTC Rule 1.31**, for futures and swaps, is often named next to them. Its text today asks for systems that
+  [ensure the "authenticity and reliability" of records](https://www.law.cornell.edu/cfr/text/17/1.31), and names no
+  storage format.
+
+If one of these applies to you, ask your compliance team what they need. The rules have more parts than the storage format.
+
+## How do you delete old or personal data from an immutable log?
+
+Most logs cannot keep everything forever. You need a planned way to delete, and the app must not be able to use it.
+
+**Old entries.** Split the table into monthly partitions, and drop a whole month when it is too old:
+
+```sql
+create table audit.entries (
+  id bigint generated always as identity,
+  tenant_id text not null,
+  actor text not null,
+  action text not null,
+  target text not null,
+  occurred_at timestamptz not null default now(),
+  primary key (id, occurred_at)
+) partition by range (occurred_at);
+
+create table audit.entries_2025_11 partition of audit.entries
+  for values from ('2025-11-01 00:00+00') to ('2025-12-01 00:00+00');
+```
+
+The primary key must contain `occurred_at`, since the table is split by it. The unique constraint of
+step 3 must contain it too, as `(tenant_id, seq, occurred_at)`. The `refuse_update_delete` trigger
+[is copied to every partition](https://www.postgresql.org/docs/current/sql-createtrigger.html), but the `truncate`
+trigger is not, so create that one on each partition.
+
+Then a job that runs as `log_owner` can delete a month, and `delete` stays refused:
+
+```text
+log_owner=> delete from audit.entries where occurred_at < '2025-12-01';
+ERROR:  DELETE on audit.entries_2025_11 is not allowed: the table is append-only
+
+log_owner=> drop table audit.entries_2025_11;
+DROP TABLE
+```
+
+With a hash chain, a dropped month looks like tampering: the first entry that is left points to a hash that is gone. So
+before you drop it, sign and store a list of what you delete: the tenant, `seq` and `hash` of each entry. Your check can then
+accept exactly those gaps, and no others.
+
+**Personal data of one person.** When someone asks you to erase their data, you cannot wait for the month to be old, and
+you cannot edit the entries without breaking the chain. The usual answer is to encrypt personal data with one key per
+person and destroy the key: see [Crypto-shredding](/guides/crypto-shredding/).
+
+## What each layer stops, in one table
+
+| Layer                                  | What it stops or finds                                         | What it does not                                            | What it costs to run                                                 |
+| -------------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------- |
+| **Roles**: the app may only insert     | Stops bugs in the app, and an attacker who has the app's login | The table owner, superusers, false new entries              | Almost nothing: a second role, and migrations that run as the owner  |
+| **Triggers**                           | Stop mistakes by the owner, such as a bad migration            | An owner or superuser who turns them off, `drop table`      | Almost nothing                                                       |
+| **Hash chain**                         | Finds a changed, removed or moved entry                        | Someone who computes every hash again                       | Writers of one tenant take turns, and a check must run on a schedule |
+| **Signed hashes outside the database** | Find a chain that was built again                              | Someone who can delete the signed files, or who has the key | A scheduled process and a private key to keep safe                   |
+| **WORM storage**                       | Stops changes to the signed files, also by your own admins     | Entries newer than the last upload, false entries           | A bucket, and files you cannot delete before their date              |
+
+Start with roles and triggers: they are a few lines of SQL and they stop mistakes. Add the other three when someone who
+does not trust you, such as a customer or an auditor, must be able to believe the log. To choose the columns of the table
+itself, see
+[Audit tables in Postgres](/guides/audit-tables/).
+
+## How Auditeur does this
+
+[Auditeur](/docs/getting-started/) is an open-source audit log library for TypeScript that has these layers built in. It
+is **tamper-evident**: it does not make a change impossible, it makes a change show up when you check.
+
+- **Append-only tables.** On Postgres, triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on the tables that hold the log
+  (see [the write path](/docs/postgres/write-path/#insert-only)), and a command writes the SQL for separate
+  [roles](/docs/postgres/roles/) for the app, the sealer, privacy requests and the retention job.
+- **A hash chain without the wait.** Your transaction only inserts the entry. A separate process, the
+  [sealer](/docs/production/sealer/), links entries after commit, so on Postgres the writers of one tenant do not wait for
+  each other's chain.
+- **Signatures and WORM copies.** The sealer [signs the newest hash](/docs/integrity/signing/) of each tenant and copies
+  it to [S3 Object Lock in compliance mode, R2 or a server your customer runs](/docs/integrity/anchors/). You turn on both
+  in the config.
+- **One check.** [`verify()`](/docs/integrity/verify/) compares the entries, the chain and the signatures, and with
+  `anchors: true` also the copies. It says at which entry something is wrong.
+- **Deleting on purpose.** A [purge](/docs/privacy/retention/) deletes old entries and leaves a signed record that the
+  check accepts. An [erasure](/docs/privacy/) destroys one person's key, and the chain still verifies.
+
+It has the same limits as the layers above. Someone who controls the database, the signing key and every copy can still
+rewrite history, and the newest entries are open until they are signed. In the
+[threat model](/docs/integrity/threat-model/), each attacker is listed with what stops them.
