@@ -436,9 +436,15 @@ const { rows: heads } = await pool.query(
 const statement = JSON.stringify({ signedAt: new Date().toISOString(), heads });
 const signature = sign(null, Buffer.from(statement), privateKey).toString('base64');
 
-await writeFile('heads.json', JSON.stringify({ statement, signature }));
+const file = `heads-${Date.now()}.json`;
+
+await writeFile(file, JSON.stringify({ statement, signature }), { flag: 'wx' });
+console.log(file);
 await pool.end();
 ```
+
+Each run writes a **new** file, and `wx` refuses to write over one that exists. Keep the old files. If someone builds a false
+chain, the next run signs that false chain, and only the files from before can show it.
 
 To check, verify the signature first. Then see if the database still has the same hash at the same place:
 
@@ -450,10 +456,11 @@ import pg from 'pg';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const publicKey = createPublicKey(process.env.PUBLIC_KEY!);
 
-const { statement, signature } = JSON.parse(await readFile('heads.json', 'utf8'));
+const file = process.argv[2]!;
+const { statement, signature } = JSON.parse(await readFile(file, 'utf8'));
 
 if (!verify(null, Buffer.from(statement), publicKey, Buffer.from(signature, 'base64'))) {
-  throw new Error('heads.json was not signed with this key');
+  throw new Error(`${file} was not signed with this key`);
 }
 
 for (const head of JSON.parse(statement).heads) {
@@ -468,14 +475,15 @@ for (const head of JSON.parse(statement).heads) {
 await pool.end();
 ```
 
-Say you signed the chain while it was still correct. The check prints:
+Give the check the name of a file, for example `node check-heads.ts heads-1798401180000.json`. Say you signed the chain
+while it was still correct. The check prints:
 
 ```text
 tenant_acme 3 same hash
 ```
 
-Then the owner builds the chain again, as above. Check with the same `heads.json`, and the change that both SQL checks
-missed is found:
+Then the owner builds the chain again, as above. Check with the same file, and the change that both SQL checks missed is
+found:
 
 ```text
 tenant_acme 3 HISTORY WAS CHANGED
@@ -505,7 +513,7 @@ Then upload each signed file under a new name, with a date until which it is loc
 
 ```bash
 aws s3api put-object --bucket acme-log-heads --region eu-west-1 \
-  --key 2026-12-27T19-53.json --body heads.json \
+  --key heads-1798401180000.json --body heads-1798401180000.json \
   --object-lock-mode COMPLIANCE \
   --object-lock-retain-until-date 2033-12-27T00:00:00Z
 ```
