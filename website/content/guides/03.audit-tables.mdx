@@ -175,8 +175,9 @@ update it keeps only the columns that changed:
 create function audit_row() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare
-  old_row  jsonb := to_jsonb(old) - tg_argv;
-  new_row  jsonb := to_jsonb(new) - tg_argv;
+  skipped  text[] := coalesce(tg_argv, '{}');
+  old_row  jsonb := to_jsonb(old) - skipped;
+  new_row  jsonb := to_jsonb(new) - skipped;
   any_row  jsonb := coalesce(new_row, old_row);
   app_user text  := nullif(current_setting('app.user_id', true), '');
 begin
@@ -195,14 +196,18 @@ begin
           app_user, old_row, new_row);
   return null;
 end $$;
+
+revoke execute on function audit_row() from public;
 ```
 
-Three details are easy to miss:
+Four details are easy to miss:
 
 - `tg_argv` holds the arguments of the trigger. Here they are the columns to leave out, such as password hashes. An
-  update that changes only those columns writes nothing.
+  update that changes only those columns writes nothing. With no arguments it is `null`, hence the `coalesce`.
 - `security definer` runs the function with the rights of its owner, so your app needs no right to write to
   `row_changes` itself.
+- The `revoke` matters because of that. Without it, any database user can put this function on a temporary table of
+  their own, and write false entries through it. Triggers you create as the owner still work.
 - `nullif(…, '')` is needed because, after a transaction that set `app.user_id`, the setting is an empty string on that
   connection, not `null`.
 
@@ -375,6 +380,8 @@ begin
   end if;
   return null;
 end $$;
+
+revoke execute on function keep_member_version() from public;
 
 create trigger members_history
 after insert or delete or update of name, email, role on members
