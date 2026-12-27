@@ -26,7 +26,7 @@
     "clean": "pnpm -r --parallel run clean && rm -rf node_modules",
     "changeset": "changeset",
     "version-packages": "changeset version && pnpm install --lockfile-only && pnpm format",
-    "release": "changeset publish",
+    "release": "rm -f .changeset/pre.json && changeset publish",
     "check": "pnpm format && pnpm typecheck && pnpm lint && pnpm knip && pnpm dup && pnpm test",
     "check:ci": "pnpm format:check && pnpm typecheck && pnpm lint:check && pnpm knip && pnpm dup && pnpm test",
     "site": "pnpm --filter @auditeur/website run dev"
