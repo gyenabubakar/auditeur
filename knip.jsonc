@@ -35,7 +35,13 @@
       "ignore": ["src/lib/components/ui/**"],
       // The Cloudflare deploy configs are read by the cf and wrangler CLIs; the content collection loads the
       // docs pages by glob; src/lib/og.ts reads the static @fontsource files from node_modules by path.
-      "entry": ["cloudflare.config.ts", "wrangler.config.ts", "content/**/*.mdx"],
+      // scripts/ui-screenshots.ts is run by hand.
+      "entry": [
+        "cloudflare.config.ts",
+        "wrangler.config.ts",
+        "content/**/*.mdx",
+        "scripts/ui-screenshots.ts",
+      ],
       // @lucide/svelte is imported by the shadcn-svelte blocks the docs render through the $registry alias. The
       // rest are imported only by the docs' twoslash code blocks, which the build type-checks.
       "ignoreDependencies": [

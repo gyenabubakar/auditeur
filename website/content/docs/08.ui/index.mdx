@@ -71,6 +71,29 @@ rest in the details.
 
 <Screenshot name="ui/audit-log-ui-phone" alt="Audit log UI at phone width, with two columns: what happened, and the outcome. Eleven entries are listed, and three of them are marked Denied in red." caption="The same log at phone width, with two columns. The time and the other details are one tap away." />
 
+With the blocks below, you choose the columns yourself, so leave two out on a small screen. `{#key}` draws the table again
+when the screen crosses the limit, which keeps the columns in order:
+
+```svelte title="Two columns on a phone, four on a wider screen"
+<script lang="ts">
+  import { MediaQuery } from 'svelte/reactivity';
+  import * as AuditLog from '#lib/components/audit-log/index.js';
+
+  const phone = new MediaQuery('max-width: 639px');
+</script>
+
+{#key phone.current}
+  <AuditLog.Table>
+    {#if !phone.current}
+      <AuditLog.Column field="occurredAt" />
+      <AuditLog.Column field="actor" />
+    {/if}
+    <AuditLog.Column field="description" />
+    <AuditLog.Column field="outcome" />
+  </AuditLog.Table>
+{/key}
+```
+
 ## Audit log, activity log or audit trail?
 
 People use these three names for the same screen. When a team does mean different things by them, the screen changes too:

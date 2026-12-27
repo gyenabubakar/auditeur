@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { MediaQuery } from 'svelte/reactivity';
   import * as AuditLog from '$registry/audit-log/index.js';
   import { acmeSource } from './acme-source';
   import type { Reader } from './acme-source';
@@ -14,6 +15,7 @@
 
   let reader = $state<Reader>('ada');
   const source = $derived(acmeSource(reader));
+  const phone = new MediaQuery('max-width: 639px');
 </script>
 
 <div class="live not-prose">
@@ -36,12 +38,16 @@
         <AuditLog.Export format="csv" />
       </AuditLog.Toolbar>
 
-      <AuditLog.Table>
-        <AuditLog.Column field="occurredAt" />
-        <AuditLog.Column field="actor" />
-        <AuditLog.Column field="description" />
-        <AuditLog.Column field="outcome" />
-      </AuditLog.Table>
+      {#key phone.current}
+        <AuditLog.Table>
+          {#if !phone.current}
+            <AuditLog.Column field="occurredAt" />
+            <AuditLog.Column field="actor" />
+          {/if}
+          <AuditLog.Column field="description" />
+          <AuditLog.Column field="outcome" />
+        </AuditLog.Table>
+      {/key}
 
       <AuditLog.Detail />
       <AuditLog.Pagination />

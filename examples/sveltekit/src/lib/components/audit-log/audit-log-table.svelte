@@ -38,24 +38,35 @@
 
   setColumns(columns.add);
 
-  // Fixed widths, so columns do not move as rows load or scroll by. The description takes the
-  // rest. Plain percentages: browsers ignore `min()` on a column when it has a percentage in it.
-  const widths: Partial<Record<Field, string>> = {
-    occurredAt: '28%',
-    recordedAt: '28%',
-    actor: '15%',
-    action: '18%',
-    target: '16%',
-    affectedUser: '14%',
-    outcome: '15%',
-    changes: '20%',
-    country: '12%',
-    requestId: '14%',
+  // Fixed widths, so columns do not move as rows load or scroll by: each column gets its share of
+  // the table. With a `width` on any column, the ones without one share what is left equally.
+  const shares: Record<Field, number> = {
+    occurredAt: 3,
+    recordedAt: 3,
+    actor: 1.7,
+    action: 2,
+    description: 4,
+    target: 1.8,
+    affectedUser: 1.7,
+    outcome: 1.7,
+    changes: 2.2,
+    country: 1.3,
+    requestId: 1.6,
   };
 
-  function widthOf(column: ColumnSpec): string | null {
-    return column.width ?? (column.field === undefined ? null : (widths[column.field] ?? null));
+  function shareOf(column: ColumnSpec): number {
+    return column.field === undefined ? 2 : shares[column.field];
   }
+
+  const widths = $derived.by(() => {
+    if (columns.items.some((column) => column.width !== undefined)) {
+      return columns.items.map((column) => column.width ?? null);
+    }
+
+    const total = columns.items.reduce((sum, column) => sum + shareOf(column), 0);
+
+    return columns.items.map((column) => `${(100 * shareOf(column)) / total}%`);
+  });
 
   function headerOf(column: ColumnSpec): string {
     return column.header ?? (column.field === undefined ? '' : text.columns[column.field]);
@@ -153,8 +164,8 @@
     aria-rowcount={log.entries.length + 1}
   >
     <colgroup>
-      {#each columns.items as column (column)}
-        <col style:width={widthOf(column)} />
+      {#each columns.items as column, index (column)}
+        <col style:width={widths[index]} />
       {/each}
     </colgroup>
     <Table.Header class="bg-background sticky top-0 z-10 shadow-[0_1px_0_var(--border)]">

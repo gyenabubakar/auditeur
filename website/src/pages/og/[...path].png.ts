@@ -1,5 +1,5 @@
 import type { APIContext } from 'astro';
-import { flatten, getCourse } from '$lib/course';
+import { flatten, getCourse, getSections } from '$lib/course';
 import { renderCard } from '$lib/og';
 import { getPages, hrefOf } from '$lib/pages';
 import { site } from '$site';
@@ -7,7 +7,7 @@ import type { Card } from '$lib/og';
 
 // One share card per page, at /og/<page path>.png. base.astro points og:image at the matching file.
 export async function getStaticPaths() {
-  const chapters = await getCourse();
+  const chapters = [...(await getCourse()), ...(await getSections())];
   const lessons = flatten(chapters).map((lesson) => {
     const chapter = chapters.find((candidate) => lesson.href.startsWith(candidate.href))!;
     const label =
