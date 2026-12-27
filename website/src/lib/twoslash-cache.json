@@ -29,8 +29,18 @@
     "queries": [],
     "errors": []
   },
+  "03cb86fb25fcbd1c": {
+    "code": "import { createPublicKey, verify } from 'node:crypto';\nimport { readFile } from 'node:fs/promises';\nimport pg from 'pg';\n\nconst pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });\nconst publicKey = createPublicKey(process.env.PUBLIC_KEY!);\n\nconst file = process.argv[2]!;\nconst { statement, signature } = JSON.parse(await readFile(file, 'utf8'));\n\nif (!verify(null, Buffer.from(statement), publicKey, Buffer.from(signature, 'base64'))) {\n  throw new Error(`${file} was not signed with this key`);\n}\n\nfor (const head of JSON.parse(statement).heads) {\n  const { rows } = await pool.query(\n    `select encode(hash, 'hex') as hash from audit.entries where tenant_id = $1 and seq = $2`,\n    [head.tenant_id, head.seq],\n  );\n  const same = rows[0]?.hash === head.hash;\n  console.log(head.tenant_id, head.seq, same ? 'same hash' : 'HISTORY WAS CHANGED');\n}\n\nawait pool.end();",
+    "queries": [],
+    "errors": []
+  },
   "048d762b1cc17087": {
     "code": "import { AuditAdapterError } from 'auditeur';\n\nexport function canRetry(error: unknown): boolean {\n  return error instanceof AuditAdapterError && (error.code === '40001' || error.code === '40P01');\n}",
+    "queries": [],
+    "errors": []
+  },
+  "07370841c3608fca": {
+    "code": "import { unwrap } from './keys';\n\nexport async function readEvent(db: Db, id: string) {\n  const { rows } = await db.query(\n    `select e.*, k.wrapped from events e\n     join person_keys k on k.id = e.key_id where e.id = $1`,\n    [id],\n  );\n  const { person_id, action, key_id, iv, personal, wrapped } = rows[0];\n\n  if (wrapped === null) return { person_id, action, personal: 'erased' };\n\n  const key = await unwrap(wrapped);\n  const bytes = await crypto.subtle.decrypt(gcm(iv, id, person_id, key_id), key, personal);\n  const plain = JSON.parse(new TextDecoder().decode(bytes));\n\n  return { person_id, action, personal: plain };\n}",
     "queries": [],
     "errors": []
   },
@@ -148,6 +158,11 @@
     "queries": [],
     "errors": []
   },
+  "1dbe9ab93b788d0d": {
+    "code": "import { Pool } from 'pg';\nimport { erasePerson } from './erase';\nimport { addEvent, readEvent } from './log';\n\nconst db = new Pool({ connectionString: process.env.DATABASE_URL });\nconst lin = await addEvent(db, 'usr_lin', 'member.joined', { email: 'lin@acme.dev' });\nconst sam = await addEvent(db, 'usr_sam', 'member.joined', { email: 'sam@acme.dev' });\n\nconsole.log(await readEvent(db, lin));\nawait erasePerson(db, 'usr_lin');\nconsole.log(await readEvent(db, lin));\nconsole.log(await readEvent(db, sam));\nawait db.end();",
+    "queries": [],
+    "errors": []
+  },
   "1e95ae00d12e8c19": {
     "code": "export const audit = auditeur({\n  database: pgAdapter(pool),\n  events: { MemberRoleUpdated },\n  keys: {\n    kek: process.env.AUDITEUR_KEK!,\n    kekId: 'kek_1',\n    readWith: [{ kek: process.env.AUDITEUR_KEK_NEXT!, kekId: 'kek_2' }],\n  },\n});",
     "queries": [],
@@ -160,6 +175,16 @@
   },
   "2139c805364263cb": {
     "code": "import { Pool } from 'pg';\nimport { auditeur } from 'auditeur';\nimport { pgAdapter } from '@auditeur/postgres/pg';\nimport { MemberInvited, MemberRoleUpdated } from 'auditeur/events/members';\n\n// Connects as the auditeur_sealer database role.\nconst pool = new Pool({ connectionString: process.env.SEALER_DATABASE_URL });\n\nconst audit = auditeur({\n  database: pgAdapter(pool),\n  events: { MemberInvited, MemberRoleUpdated },\n  keys: { kek: process.env.AUDITEUR_KEK! },\n  signing: {\n    current: { keyId: 'sig_2026_12', privateKey: process.env.AUDITEUR_SIGNING_KEY! },\n  },\n});\n\naudit.startSealer();",
+    "queries": [],
+    "errors": []
+  },
+  "26afbb171f52f35c": {
+    "code": "await db.transaction(async (tx) => {\n  await tx.update(members).set({ role: 'admin' }).where(eq(members.id, 'usr_lin'));\n\n  await audit.log.MemberRoleUpdated({\n    tx,\n    tenantId: 'tenant_acme',\n    actor: { type: 'user', id: 'usr_ada' },\n    target: { id: 'usr_lin', name: 'Lin Park' },\n    affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },\n    changes: { before: { role: 'viewer' }, after: { role: 'admin' } },\n  });\n});",
+    "queries": [],
+    "errors": []
+  },
+  "29693c023e75718f": {
+    "code": "import { libsqlAdapter, waitingClient } from '@auditeur/sqlite/libsql';\nimport { createClient } from '@libsql/client';\nimport { auditeur } from 'auditeur';\nimport { MemberRoleUpdated } from 'auditeur/events/members';\n\nexport const client = waitingClient(createClient({ url: 'file:./app.db' }));\n\nexport const audit = auditeur({\n  database: libsqlAdapter(client),\n  events: { MemberRoleUpdated },\n  keys: { kek: process.env.AUDITEUR_KEK! },\n});",
     "queries": [],
     "errors": []
   },
@@ -211,6 +236,11 @@
     ],
     "errors": []
   },
+  "321afab350ce7a89": {
+    "code": "import { asUser } from './db';\n\nexport async function changeRole(userId: string, tenantId: string, memberId: string, role: string) {\n  await asUser(userId, async (tx) => {\n    const found = await tx.query(\n      'select role from members where id = $1 and tenant_id = $2 for update',\n      [memberId, tenantId],\n    );\n    if (found.rows.length === 0) throw new Error(`No member ${memberId}`);\n\n    await tx.query('update members set role = $1 where id = $2', [role, memberId]);\n\n    const changes = { role: { from: found.rows[0].role, to: role } };\n    await tx.query(\n      `insert into audit_log\n         (tenant_id, actor_type, actor_id, action, target_type, target_id, changes)\n       values ($1, 'user', $2, 'member.role_updated', 'member', $3, $4)`,\n      [tenantId, userId, memberId, changes],\n    );\n  });\n}",
+    "queries": [],
+    "errors": []
+  },
   "32a831db14901c3d": {
     "code": "import { tool } from '@openai/agents';\nimport { auditToolOptions } from 'auditeur/integrations/openai-agents';\nimport * as z from 'zod';\nimport { audit } from './audit';\n\nexport const rename = tool(\n  auditToolOptions(\n    audit,\n    {\n      name: 'rename_document',\n      description: 'Rename a document',\n      parameters: z.object({ id: z.string(), title: z.string() }),\n      execute: async ({ id, title }: { id: string; title: string }) => {\n        await audit.log.DocumentUpdated({\n          target: { id },\n          changes: { before: null, after: { title } },\n        });\n\n        return 'Renamed';\n      },\n    },\n    { keep: ['id'] },\n  ),\n);",
     "queries": [],
@@ -257,6 +287,11 @@
     "queries": [],
     "errors": []
   },
+  "38f4264237c4e281": {
+    "code": "await db.transaction(async (tx) => {\n  await tx.update(members).set({ role: 'admin' }).where(eq(members.id, 'usr_lin'));\n\n  await audit.log.MemberRoleUpdated({\n    tx,\n    tenantId: 'tenant_acme',\n    actor: {\n      type: 'user',\n      user: { id: 'usr_ada', email: 'ada@acme.dev', name: 'Ada Moreau' },\n    },\n    target: { id: 'usr_lin', name: 'Lin Park' },\n    affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },\n    changes: { before: { role: 'member' }, after: { role: 'admin' } },\n  });\n});",
+    "queries": [],
+    "errors": []
+  },
   "3b6c8faab4733952": {
     "code": "import { drizzleAdapter } from '@auditeur/postgres/drizzle';\nimport { auditeur } from 'auditeur';\nimport { betterAuthEvents, readsOwnActivity } from 'auditeur/integrations/better-auth';\nimport { drizzle } from 'drizzle-orm/postgres';\n\nexport const db = drizzle(process.env.DATABASE_URL!);\n\n// Your app's own rules for every other read, such as an admin reading the whole log.\ndeclare function adminRules(request: Parameters<typeof readsOwnActivity>[0]): { allow: boolean };\n\nexport const audit = auditeur({\n  database: drizzleAdapter(db),\n  events: betterAuthEvents(),\n  keys: { kek: process.env.AUDITEUR_KEK! },\n  authorize: (request) =>\n    readsOwnActivity(request) ? { allow: true, pii: 'decrypt' } : adminRules(request),\n});",
     "queries": [],
@@ -300,6 +335,11 @@
     ],
     "errors": []
   },
+  "403c8d77ffd3d8bc": {
+    "code": "const tx = await client.transaction('write');\n\ntry {\n  await tx.execute({ sql: 'update members set role = ? where id = ?', args: ['admin', 'usr_lin'] });\n\n  await audit.log.MemberRoleUpdated({\n    tx,\n    tenantId: 'tenant_acme',\n    actor: { type: 'user', id: 'usr_ada' },\n    target: { id: 'usr_lin', name: 'Lin Park' },\n    affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },\n    changes: { before: { role: 'viewer' }, after: { role: 'admin' } },\n  });\n\n  await tx.commit();\n} finally {\n  // Rolls back if it did not commit.\n  tx.close();\n}",
+    "queries": [],
+    "errors": []
+  },
   "40d062a21a9f6448": {
     "code": "import { definePack } from 'auditeur';\n\nexport const accessPolicy = definePack({\n  id: 'access-policy',\n  name: 'Acme access policy',\n  version: '1.0.0',\n  source: { title: 'Acme access policy v3', note: 'Our own policy.' },\n  retention: { minimum: '2y' },\n  controls: [\n    {\n      id: 'AP-4',\n      title: 'Admin rights are reviewed',\n      asks: 'Every admin grant is approved by a second person.',\n      events: ['member.role_updated'],\n      evidence: [\n        {\n          question: 'Every role change',\n          translations: { de: 'Jede Rollenänderung', fr: 'Chaque changement de rôle' },\n          filter: 'action:member.role_updated outcome:allowed',\n        },\n      ],\n      limits: ['The log shows the grant, not the approval, unless the app logs the approval as its own event.'],\n    },\n  ],\n});",
     "queries": [],
@@ -312,11 +352,6 @@
   },
   "44d0953e5fc83dca": {
     "code": "const audit = auditeur({\n  database: pgAdapter(pool),\n  events: { MemberInvited, MemberRoleUpdated },\n  keys: { kek: process.env.AUDITEUR_KEK! },\n  signing: {\n    current: { keyId: 'sig_2026_12', privateKey: process.env.AUDITEUR_SIGNING_KEY! },\n  },\n  checkpoints: { every: 1000, maxAgeMs: 5 * 60_000 },\n});",
-    "queries": [],
-    "errors": []
-  },
-  "46c5ad3284961d26": {
-    "code": "import { createTestAudit } from 'auditeur/testing';\nimport { MemberRemoved } from 'auditeur/events/members';\n\nconst testAudit = createTestAudit({ events: { MemberRemoved } });\n\nawait testAudit.run({ tenantId: 'tenant_acme', actor: { type: 'system', name: 'cleanup' } }, () =>\n  testAudit.log.MemberRemoved({ tx: null, target: { id: 'mem_old' }, affectedUser: { id: 'usr_old' } }),\n);\n\nawait testAudit.expectLogged(MemberRemoved, { target: { id: 'mem_old' } });",
     "queries": [],
     "errors": []
   },
@@ -370,6 +405,11 @@
     "queries": [],
     "errors": []
   },
+  "4fb16708b635186e": {
+    "code": "await db.transaction(async (tx) => {\n  await tx.update(members).set({ role: 'admin' }).where(eq(members.id, 'usr_lin'));\n\n  await audit.log.MemberRoleUpdated({\n    tx,\n    tenantId: 'tenant_acme',\n    actor: { type: 'user', id: 'usr_ada' },\n    target: { id: 'usr_lin', name: 'Lin Park' },\n    affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },\n    changes: { before: { role: 'viewer' }, after: { role: 'admin' } },\n  });\n});",
+    "queries": [],
+    "errors": []
+  },
   "503cb09e44f2f5eb": {
     "code": "import { d, defineEvent } from 'auditeur';\nimport { z } from 'zod';\n\nexport const RoleChangeTried = defineEvent('member.role_change_tried', {\n  target: 'member',\n  targetIsPerson: true,\n  affectedUser: 'required',\n  changes: z.object({ role: z.string() }),\n  describe: {\n    en: (e) =>\n      e.changes?.after?.role\n        ? d`${e.actor} changed the role of ${e.affectedUser} to ${e.changes.after.role}`\n        : d`${e.actor} tried to change the role of ${e.affectedUser}`,\n  },\n});",
     "queries": [],
@@ -395,8 +435,18 @@
     "queries": [],
     "errors": []
   },
+  "52a8947a6a944176": {
+    "code": "// Fits a pg pool, and a pg client inside a transaction.\nexport interface Db {\n  query(sql: string, values?: unknown[]): Promise<{ rows: any[] }>;\n}\n\nconst { subtle } = globalThis.crypto;\nconst bytes = Buffer.from(process.env.KEK!, 'base64'); // 32 random bytes\nconst kekUses = ['wrapKey', 'unwrapKey'] as const;\nconst kek = await subtle.importKey('raw', bytes, 'AES-KW', false, kekUses);\n\nasync function liveKey(db: Db, personId: string) {\n  const { rows } = await db.query(\n    `select id, wrapped from person_keys\n     where person_id = $1 and wrapped is not null`,\n    [personId],\n  );\n\n  return rows[0];\n}\n\nexport function unwrap(wrapped: Uint8Array<ArrayBuffer>) {\n  const uses = ['encrypt', 'decrypt'] as const;\n\n  return subtle.unwrapKey('raw', wrapped, kek, 'AES-KW', 'AES-GCM', false, uses);\n}",
+    "queries": [],
+    "errors": []
+  },
   "53c1573ff864675b": {
     "code": "const client = await appPool.connect();\n\ntry {\n  await client.query('begin');\n  await client.query('update members set role = $1 where id = $2', ['admin', 'usr_lin']);\n  await audit.log.MemberRoleUpdated({\n    tx: client,\n    tenantId: 'tenant_acme',\n    actor: { type: 'user', id: 'usr_ada' },\n    target: { id: 'usr_lin', name: 'Lin Park' },\n    affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },\n    changes: { before: { role: 'member' }, after: { role: 'admin' } },\n  });\n  await client.query('commit');\n} catch (error) {\n  await client.query('rollback');\n  throw error;\n} finally {\n  client.release();\n}",
+    "queries": [],
+    "errors": []
+  },
+  "53d4580d8633f885": {
+    "code": "export async function keyForWriting(db: Db, personId: string) {\n  let row = await liveKey(db, personId);\n\n  if (row === undefined) {\n    const algorithm = { name: 'AES-GCM', length: 256 };\n    const fresh = await subtle.generateKey(algorithm, true, ['encrypt', 'decrypt']);\n    const wrapped = Buffer.from(await subtle.wrapKey('raw', fresh, kek, 'AES-KW'));\n\n    await db.query(\n      `insert into person_keys (id, person_id, wrapped)\n       values ($1, $2, $3) on conflict do nothing`,\n      [crypto.randomUUID(), personId, wrapped],\n    );\n    row = await liveKey(db, personId);\n  }\n\n  return { id: row.id as string, key: await unwrap(row.wrapped) };\n}",
     "queries": [],
     "errors": []
   },
@@ -483,6 +533,11 @@
       }
     ]
   },
+  "6030737abc6e1a87": {
+    "code": "await tx.query('update members set role = $1 where id = $2', ['admin', 'usr_lin']);\n\nawait audit.log.MemberRoleUpdated({\n  tx,\n  tenantId: 'tenant_acme',\n  actor: { type: 'user', id: 'usr_ada' },\n  target: { id: 'usr_lin', name: 'Lin Park' },\n  affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },\n  changes: { before: { role: 'member' }, after: { role: 'admin' } },\n});",
+    "queries": [],
+    "errors": []
+  },
   "6243d9cec9141616": {
     "code": "import { drizzleAdapter } from '@auditeur/postgres/drizzle';\nimport { auditeur } from 'auditeur';\nimport { MemberRoleUpdated } from 'auditeur/events/members';\nimport { pgTable, text } from 'drizzle-orm/pg-core';\nimport { drizzle } from 'drizzle-orm/postgres';\n\n// Your app's own table.\nexport const members = pgTable('members', {\n  id: text().primaryKey(),\n  name: text().notNull(),\n  email: text().notNull(),\n  role: text().notNull(),\n});\n\nexport const db = drizzle(process.env.DATABASE_URL!);",
     "queries": [],
@@ -490,6 +545,11 @@
   },
   "642e538719281ca2": {
     "code": "import { iso27001 } from 'auditeur/packs/iso27001';\n\nconst ids = iso27001.controls.map((control) => control.id);",
+    "queries": [],
+    "errors": []
+  },
+  "65dae027040cfde2": {
+    "code": "// Opens a transaction, checks the rights, and closes it in both cases.\nconst result = await changeRole();\n\nif (result === 'not allowed') {\n  await audit.deny.MemberRoleUpdated({\n    tenantId: 'tenant_acme',\n    actor: { type: 'user', id: 'usr_lin' },\n    target: { id: 'usr_sam', name: 'Sam Okafor' },\n    affectedUser: { id: 'usr_sam' },\n    reason: 'Only admins can change roles',\n  });\n}",
     "queries": [],
     "errors": []
   },
@@ -505,6 +565,11 @@
   },
   "6727d9e4502ac5c3": {
     "code": "import { soc2 } from 'auditeur/packs/soc2';\n\nconst ids = soc2.controls.map((control) => control.id);",
+    "queries": [],
+    "errors": []
+  },
+  "67a31ab88ff4164e": {
+    "code": "import type { Db } from './keys';\n\nexport async function erasePerson(db: Db, personId: string) {\n  await db.query(\n    `update person_keys set wrapped = null, destroyed_at = now()\n     where person_id = $1 and wrapped is not null`,\n    [personId],\n  );\n}",
     "queries": [],
     "errors": []
   },
@@ -526,6 +591,11 @@
   },
   "6892affd29981da0": {
     "code": "const first = await audit.log.InvoicePaid({ tenantId: 'tenant_acme', ...fromStripeEvent(event) });\nconst again = await audit.log.InvoicePaid({ tenantId: 'tenant_acme', ...fromStripeEvent(event) });\n\nfirst.id === again.id; // true: one entry",
+    "queries": [],
+    "errors": []
+  },
+  "699607c14ec9ac45": {
+    "code": "import { mysql2Adapter } from '@auditeur/mysql/mysql2';\nimport { auditeur } from 'auditeur';\nimport { MemberRoleUpdated } from 'auditeur/events/members';\nimport { createPool } from 'mysql2/promise';\n\nexport const pool = createPool({ uri: process.env.DATABASE_URL! });\n\nexport const audit = auditeur({\n  database: mysql2Adapter(pool),\n  events: { MemberRoleUpdated },\n  keys: { kek: process.env.AUDITEUR_KEK! },\n});",
     "queries": [],
     "errors": []
   },
@@ -566,6 +636,16 @@
   },
   "6e9e60534028b4ec": {
     "code": "import { drizzleAdapter } from '@auditeur/postgres/drizzle';\nimport { auditeur, defineEvent } from 'auditeur';\nimport * as agents from 'auditeur/events/agents';\nimport { drizzle } from 'drizzle-orm/postgres';\nimport * as z from 'zod';\n\nconst db = drizzle(process.env.DATABASE_URL!);\n\nexport const DocumentUpdated = defineEvent('document.updated', {\n  standalone: true,\n  target: 'document',\n  changes: z.object({ title: z.string() }),\n});\n\nexport const audit = auditeur({\n  database: drizzleAdapter(db),\n  events: { ...agents, DocumentUpdated },\n  keys: { kek: process.env.AUDITEUR_KEK! },\n});",
+    "queries": [],
+    "errors": []
+  },
+  "6f456217b7bf7b02": {
+    "code": "const report = await audit.verify({ tenantId: 'tenant_acme' });\n\nconsole.log(report.ok, report.problems);",
+    "queries": [],
+    "errors": []
+  },
+  "6fae04192abb7495": {
+    "code": "import { McpServer } from '@modelcontextprotocol/server';\nimport * as z from 'zod';\n\nconst server = new McpServer(\n  { name: 'docs', version: '1.0.0' },\n  { capabilities: { logging: {} } },\n);\n\nserver.registerTool(\n  'import_documents',\n  { description: 'Import documents', inputSchema: z.object({ url: z.string() }) },\n  async ({ url }, ctx) => {\n    await ctx.mcpReq.log('info', { step: 'download', url }, 'import');\n\n    return { content: [{ type: 'text', text: 'Imported' }] };\n  },\n);",
     "queries": [],
     "errors": []
   },
@@ -781,6 +861,11 @@
     "queries": [],
     "errors": []
   },
+  "8f41747d1c7c865c": {
+    "code": "import { createPrivateKey, sign } from 'node:crypto';\nimport { writeFile } from 'node:fs/promises';\nimport pg from 'pg';\n\nconst pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });\nconst privateKey = createPrivateKey(process.env.SIGNING_KEY!);\n\nconst { rows: heads } = await pool.query(\n  `select tenant_id, seq, encode(hash, 'hex') as hash from audit.heads where seq > 0`,\n);\n\nconst statement = JSON.stringify({ signedAt: new Date().toISOString(), heads });\nconst signature = sign(null, Buffer.from(statement), privateKey).toString('base64');\n\nconst file = `heads-${Date.now()}.json`;\n\nawait writeFile(file, JSON.stringify({ statement, signature }), { flag: 'wx' });\nconsole.log(file);\nawait pool.end();",
+    "queries": [],
+    "errors": []
+  },
   "8f7a33c99b8b7dbe": {
     "code": "import { database } from './db';\nimport { auditeur } from 'auditeur';\nimport { MemberRoleUpdated } from 'auditeur/events/members';\n\nexport const audit = auditeur({\n  database,\n  events: { MemberRoleUpdated },\n  keys: { kek: process.env.AUDITEUR_KEK! },\n  dev: process.env.NODE_ENV !== 'production' && {\n    auditedTables: ['members', 'api_keys', 'workspace_settings'],\n  },\n});",
     "queries": [],
@@ -922,6 +1007,11 @@
     "queries": [],
     "errors": []
   },
+  "a616c00c787036d6": {
+    "code": "import pg from 'pg';\n\nconst pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });\n\n/** Runs `work` in one transaction that knows which user is acting. */\nexport async function asUser<T>(userId: string, work: (tx: pg.PoolClient) => Promise<T>) {\n  const tx = await pool.connect();\n\n  try {\n    await tx.query('begin');\n    await tx.query(`select set_config('app.user_id', $1, true)`, [userId]);\n    const result = await work(tx);\n    await tx.query('commit');\n    return result;\n  } catch (error) {\n    await tx.query('rollback');\n    throw error;\n  } finally {\n    tx.release();\n  }\n}",
+    "queries": [],
+    "errors": []
+  },
   "a8f451c3087c8684": {
     "code": "import { eq } from 'drizzle-orm';\n\nexport async function makeAdmin(memberId: string) {\n  await db.transaction(async (tx) => {\n    const [member] = await tx.select().from(members).where(eq(members.id, memberId)).for('update');\n\n    if (member === undefined) throw new Error(`No member ${memberId}`);\n\n    await tx.update(members).set({ role: 'admin' }).where(eq(members.id, member.id));\n\n    await audit.log.MemberRoleUpdated({\n      tx,\n      target: { id: member.id, name: member.name },\n      affectedUser: { id: member.id, email: member.email, name: member.name },\n      changes: { before: { role: member.role }, after: { role: 'admin' } },\n    });\n  });\n}",
     "queries": [],
@@ -1023,6 +1113,11 @@
     "queries": [],
     "errors": []
   },
+  "bba66be894aba86b": {
+    "code": "import { drizzleAdapter } from '@auditeur/sqlite/drizzle';\nimport { waitingClient } from '@auditeur/sqlite/libsql';\nimport { createClient } from '@libsql/client';\nimport { auditeur } from 'auditeur';\nimport { MemberRoleUpdated } from 'auditeur/events/members';\nimport { drizzle } from 'drizzle-orm/libsql';\n\nexport const db = drizzle({ client: waitingClient(createClient({ url: 'file:./app.db' })) });\n\nexport const audit = auditeur({\n  database: drizzleAdapter(db),\n  events: { MemberRoleUpdated },\n  keys: { kek: process.env.AUDITEUR_KEK! },\n});",
+    "queries": [],
+    "errors": []
+  },
   "bc9e556eaadadeb9": {
     "code": "import { defineEvent, pii } from 'auditeur';\nimport * as v from 'valibot';\n\nexport const LoginFailed = defineEvent('auth.login_failed', {\n  standalone: true,\n  affectedUser: 'optional',\n  metadata: v.object({ identifier: v.string(), reason: v.string() }),\n  privacy: { 'metadata.identifier': pii('affectedUser') },\n  coalesce: {\n    key: (e) => [e.origin?.ip ?? null, e.metadata.identifier ?? null],\n    after: 5,\n    window: '10m',\n  },\n});",
     "queries": [],
@@ -1042,6 +1137,11 @@
         "text": "const first: AuditEntryView<Changes | null, JsonObject>"
       }
     ],
+    "errors": []
+  },
+  "bfad0d9df9fc04fd": {
+    "code": "import { createTestAudit } from 'auditeur/testing';\nimport { MemberRemoved } from 'auditeur/events/members';\n\nconst testAudit = createTestAudit({ events: { MemberRemoved } });\n\nawait testAudit.run({ tenantId: 'tenant_acme', actor: { type: 'system', name: 'cleanup' } }, () =>\n  testAudit.log.MemberRemoved({ tx: {}, target: { id: 'mem_old' }, affectedUser: { id: 'usr_old' } }),\n);\n\nawait testAudit.expectLogged(MemberRemoved, { target: { id: 'mem_old' } });",
+    "queries": [],
     "errors": []
   },
   "c057d18511d66c58": {
@@ -1116,6 +1216,11 @@
   },
   "c9ba51b34be6c416": {
     "code": "import { createReadStream } from 'node:fs';\nimport { readFile } from 'node:fs/promises';\nimport { s3Anchor } from 'auditeur/anchors';\nimport { verifyBundle } from 'auditeur/verify';\n\nconst publicKeys = JSON.parse(await readFile('audit-keys.json', 'utf8'));\nconst anchor = s3Anchor({\n  accessKeyId: process.env.AWS_ACCESS_KEY_ID!,\n  secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,\n  region: 'eu-west-1',\n  bucket: 'acme-audit-anchors',\n});\nconst report = await verifyBundle(createReadStream('acme.ndjson', 'utf8'), {\n  publicKeys,\n  anchors: [anchor],\n});",
+    "queries": [],
+    "errors": []
+  },
+  "cb0c06ac995f8377": {
+    "code": "import { type Db, keyForWriting } from './keys';\n\n// Ties a ciphertext to its row, so it cannot be moved to another one.\nfunction gcm(iv: Uint8Array<ArrayBuffer>, ...row: string[]) {\n  const additionalData = new TextEncoder().encode(JSON.stringify(row));\n\n  return { name: 'AES-GCM', iv, additionalData };\n}\n\nexport async function addEvent(db: Db, personId: string, action: string, personal: object) {\n  const id = crypto.randomUUID();\n  const { id: keyId, key } = await keyForWriting(db, personId);\n  const iv = crypto.getRandomValues(new Uint8Array(12)); // new every time\n  const plain = new TextEncoder().encode(JSON.stringify(personal));\n  const sealed = await crypto.subtle.encrypt(gcm(iv, id, personId, keyId), key, plain);\n\n  await db.query(\n    `insert into events (id, person_id, action, key_id, iv, personal)\n     values ($1, $2, $3, $4, $5, $6)`,\n    [id, personId, action, keyId, iv, Buffer.from(sealed)],\n  );\n\n  return id;\n}",
     "queries": [],
     "errors": []
   },
@@ -1349,6 +1454,11 @@
     "queries": [],
     "errors": []
   },
+  "f4c5b0ca84638855": {
+    "code": "import { drizzleAdapter } from '@auditeur/mysql/drizzle';\nimport { auditeur } from 'auditeur';\nimport { MemberRoleUpdated } from 'auditeur/events/members';\nimport { drizzle } from 'drizzle-orm/mysql2';\n\nexport const db = drizzle(process.env.DATABASE_URL!);\n\nexport const audit = auditeur({\n  database: drizzleAdapter(db),\n  events: { MemberRoleUpdated },\n  keys: { kek: process.env.AUDITEUR_KEK! },\n});",
+    "queries": [],
+    "errors": []
+  },
   "f51298a030478d7b": {
     "code": "const report = await audit.rewrapKeys({ batchSize: 500 });\n\nconsole.log(report);\n// { kekId: 'kek_2', tenants: [{ tenantId: 'tenant_acme', count: 212 }, …] }",
     "queries": [],
@@ -1402,6 +1512,11 @@
   },
   "ffa6bdd17bbea587": {
     "code": "export async function GET(request: Request): Promise<Response> {\n  if (request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {\n    return new Response('Unauthorized', { status: 401 });\n  }\n\n  await audit.seal();\n\n  const stopAt = Date.now() + 45_000;\n  let run = await audit.deliver();\n\n  while (run.more && Date.now() < stopAt) run = await audit.deliver();\n\n  return Response.json({ ...run, errors: run.errors.map((error) => error.message) });\n}",
+    "queries": [],
+    "errors": []
+  },
+  "fff3215b8aff4e72": {
+    "code": "const connection = await pool.getConnection();\n\ntry {\n  await connection.beginTransaction();\n  await connection.execute('update members set role = ? where id = ?', ['admin', 'usr_lin']);\n\n  await audit.log.MemberRoleUpdated({\n    tx: connection,\n    tenantId: 'tenant_acme',\n    actor: { type: 'user', id: 'usr_ada' },\n    target: { id: 'usr_lin', name: 'Lin Park' },\n    affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },\n    changes: { before: { role: 'viewer' }, after: { role: 'admin' } },\n  });\n\n  await connection.commit();\n} catch (error) {\n  await connection.rollback();\n  throw error;\n} finally {\n  connection.release();\n}",
     "queries": [],
     "errors": []
   }

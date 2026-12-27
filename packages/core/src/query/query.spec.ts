@@ -337,6 +337,28 @@ describe('audit.query()', () => {
     );
   });
 
+  it('starts the sentence of a refused action with "Denied", in the locale asked for', async () => {
+    const t = setup();
+
+    await inContext(t, () =>
+      t.audit.deny.Renamed({
+        target: { id: 'ws_1', name: 'Acme' },
+        changes: diff({ title: 'Acme' }, { title: 'Acme Inc' }),
+        reason: 'not_allowed',
+      }),
+    );
+
+    async function sentence(locale: string) {
+      const { entries } = await inContext(t, () => t.audit.read.Renamed({ locale }));
+
+      return toText(entries[0]!.description);
+    }
+
+    expect(await sentence('en')).toBe('Denied: Zoë renamed the workspace to Acme Inc');
+    expect(await sentence('de')).toBe('Abgelehnt: Zoë hat den Workspace in Acme Inc umbenannt');
+    expect(await sentence('sw')).toBe('Denied: Zoë renamed the workspace to Acme Inc');
+  });
+
   it('describes an event without describe as actor, action and target', async () => {
     const t = setup();
 

@@ -53,7 +53,8 @@ export class AuditTenantError extends AuditError {
 /**
  * The database adapter failed or cannot provide what was asked of it. When the database
  * failed, `code` is its error code (with Postgres, the SQLSTATE: `40001` for a serialization
- * failure, `40P01` for a deadlock), so retry code can tell these from other errors.
+ * failure, `40P01` for a deadlock; with MySQL, `ER_LOCK_DEADLOCK`; with SQLite, `SQLITE_BUSY`),
+ * so retry code can tell these from other errors.
  */
 export class AuditAdapterError extends AuditError {
   override name = 'AuditAdapterError';

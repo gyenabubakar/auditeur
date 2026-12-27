@@ -1,7 +1,7 @@
 {
   "name": "auditeur",
   "version": "0.1.0-alpha.2",
-  "description": "Product audit logs for JS/TS apps: typed events, written in your own transaction, tamper-evident and privacy-aware.",
+  "description": "Open-source audit logs for TypeScript, stored in your own database: tamper-evident, with GDPR erasure. For Postgres, MySQL and SQLite.",
   "license": "MIT",
   "homepage": "https://auditeur.gyen.dev",
   "repository": {
@@ -12,10 +12,23 @@
   "keywords": [
     "audit",
     "audit-log",
+    "audit-logs",
+    "audit-logging",
     "audit-trail",
+    "append-only",
     "tamper-evident",
+    "hash-chain",
+    "crypto-shredding",
     "compliance",
-    "typescript"
+    "soc2",
+    "iso27001",
+    "hipaa",
+    "gdpr",
+    "typescript",
+    "nodejs",
+    "postgres",
+    "mysql",
+    "sqlite"
   ],
   "type": "module",
   "sideEffects": false,
@@ -57,6 +70,14 @@
     "./schemas": {
       "types": "./dist/schemas/index.d.ts",
       "import": "./dist/schemas.js"
+    },
+    "./sql": {
+      "types": "./dist/sql/index.d.ts",
+      "import": "./dist/sql.js"
+    },
+    "./sql/cli": {
+      "types": "./dist/sql/cli/index.d.ts",
+      "import": "./dist/sql-cli.js"
     },
     "./cli": {
       "types": "./dist/cli/index.d.ts",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { namesFor } from '~/sql/names.ts';
-import { DELIVERY, WRITE } from '~/sql/query-files.ts';
+import { QUERIES } from '~/sql/query-files.ts';
 import { statementsOf } from './statements.ts';
 
 function changes(sql: string): string[] {
@@ -68,10 +68,10 @@ describe('statementsOf', () => {
   it("sees Auditeur's own writes of entries and of the outbox", () => {
     const n = namesFor('audit');
 
-    expect(changes(WRITE(n, 'insert', { fresh: '', erased: '' }))).toContain(
+    expect(changes(QUERIES.write(n, 'insert', { fresh: '', erased: '' }))).toContain(
       'insert auditeur_events',
     );
-    expect(changes(DELIVERY(n, 'insert_intake'))).toEqual(['insert auditeur_intake']);
-    expect(changes(DELIVERY(n, 'coalesce'))).toEqual(['insert auditeur_coalesce']);
+    expect(changes(QUERIES.delivery(n, 'insert_intake'))).toEqual(['insert auditeur_intake']);
+    expect(changes(QUERIES.delivery(n, 'coalesce'))).toEqual(['insert auditeur_coalesce']);
   });
 });

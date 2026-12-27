@@ -1,6 +1,6 @@
 import { runCli } from 'auditeur/cli';
+import type { Io } from 'auditeur/sql/cli';
 import { databaseCommands } from '~/cli/commands.ts';
-import type { Io } from '~/cli/commands.ts';
 
 /** Runs an `auditeur` command line, as the binary does, with this package's commands. */
 export function run(argv: string[], io: Io): Promise<number> {

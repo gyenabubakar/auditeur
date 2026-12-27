@@ -13,6 +13,9 @@ export default defineConfig({
     alias: [
       { find: /^auditeur$/, replacement: core('index.ts') },
       { find: /^auditeur\/adapter-tests$/, replacement: core('adapter-tests/index.ts') },
+      { find: /^auditeur\/cli$/, replacement: core('cli/index.ts') },
+      { find: /^auditeur\/sql$/, replacement: core('sql/index.ts') },
+      { find: /^auditeur\/sql\/cli$/, replacement: core('sql/cli/index.ts') },
       { find: /^auditeur\/testing$/, replacement: core('testing/index.ts') },
       {
         find: /^auditeur\/integrations\/better-auth$/,

@@ -60,7 +60,7 @@
 
       <div class="box db" class:tx={open}>
         <p class="box-name">
-          Postgres
+          Your database
           <span class="tag" class:tx-tag={open} class:on={step !== COMMIT}>{open ? 'open transaction' : 'sealer'}</span>
         </p>
 

@@ -1,6 +1,6 @@
+import { statements } from 'auditeur/sql';
 import { namesFor } from './sql/names.ts';
 import { MIGRATE } from './sql/query-files.ts';
-import { statements } from './sql/render.ts';
 import { MIGRATIONS } from './sql/schema.ts';
 import type { PostgresDriver } from './executor.ts';
 import type { SchemaOptions } from './sql/schema.ts';

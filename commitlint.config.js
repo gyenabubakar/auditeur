@@ -1,6 +1,8 @@
 const scopes = [
   'core',
   'postgres',
+  'mysql',
+  'sqlite',
   'svelte',
   'shadcn-svelte',
   'examples',

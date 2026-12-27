@@ -35,7 +35,13 @@
       "ignore": ["src/lib/components/ui/**"],
       // The Cloudflare deploy configs are read by the cf and wrangler CLIs; the content collection loads the
       // docs pages by glob; src/lib/og.ts reads the static @fontsource files from node_modules by path.
-      "entry": ["cloudflare.config.ts", "wrangler.config.ts", "content/**/*.mdx"],
+      // scripts/ui-screenshots.ts is run by hand.
+      "entry": [
+        "cloudflare.config.ts",
+        "wrangler.config.ts",
+        "content/**/*.mdx",
+        "scripts/ui-screenshots.ts",
+      ],
       // @lucide/svelte is imported by the shadcn-svelte blocks the docs render through the $registry alias. The
       // rest are imported only by the docs' twoslash code blocks, which the build type-checks.
       "ignoreDependencies": [
@@ -46,13 +52,24 @@
         "@lucide/svelte",
         "@mastra/core",
         "agents",
+        "@auditeur/mysql",
         "@auditeur/postgres",
+        "@auditeur/sqlite",
         "@auditeur/svelte",
         "@polar-sh/sdk",
         "@valibot/to-json-schema",
         "stripe",
       ],
       "ignoreExportsUsedInFile": true,
+    },
+    "packages/mysql": {
+      // As for packages/postgres.
+      "entry": ["src/index.ts", "src/mysql2/index.ts", "src/drizzle/index.ts", "src/cli/index.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"],
+    },
+    "packages/sqlite": {
+      "entry": ["src/index.ts", "src/libsql/index.ts", "src/drizzle/index.ts", "src/cli/index.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"],
     },
     "packages/postgres": {
       // The build names its entries itself (dist/pg.js is src/pg/index.ts), so list them.

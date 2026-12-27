@@ -1,8 +1,9 @@
 import { AuditAdapterError } from 'auditeur';
+import type { Row, SqlExecutor } from 'auditeur/sql';
 import type { ClientBase, Pool } from 'pg';
 import { postgresAdapter } from '~/adapter/postgres-adapter.ts';
 import type { PostgresAdapter, PostgresAdapterOptions } from '~/adapter/postgres-adapter.ts';
-import type { PostgresDriver, Row, SqlExecutor } from '~/executor.ts';
+import type { PostgresDriver } from '~/executor.ts';
 import { watchPool } from './watch.ts';
 
 export interface PgAdapterOptions extends PostgresAdapterOptions {

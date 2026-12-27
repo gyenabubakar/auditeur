@@ -1,6 +1,6 @@
 import { AuditError } from 'auditeur';
+import { TABLES } from 'auditeur/sql';
 import type { MutationWatch } from 'auditeur';
-import { TABLES } from '~/sql/names.ts';
 import type { Statement } from './statements.ts';
 
 /** What one transaction has done so far. */

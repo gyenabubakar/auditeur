@@ -1,19 +1,22 @@
 ---
 import { render } from 'astro:content';
 import Docs from '$layouts/docs.astro';
-import { flatten, getCourse } from '$lib/course';
+import { flatten, getCourse, getSections } from '$lib/course';
 import { getPages, hrefOf } from '$lib/pages';
-import { editUrl } from '$site';
+import { editUrl, site } from '$site';
 import type { Chapter, Lesson } from '$lib/course';
 import type { Page } from '$lib/pages';
 
-// Every page in content/, at the URL its path gives it (src/lib/pages.ts). Docs pages, under content/docs/, also
-// get their section label and previous/next links.
+// Every page in content/, at the URL its path gives it (src/lib/pages.ts). Docs pages, guides and comparisons also
+// get their section label and previous/next links. The sidebar of a guide lists the guides and comparisons.
 export async function getStaticPaths() {
-  const chapters = await getCourse();
-  const lessons = flatten(chapters);
+  const course = await getCourse();
+  const sections = await getSections();
 
   return (await getPages()).map((page) => {
+    const inSection = flatten(sections).some((lesson) => lesson.entry.id === page.id);
+    const chapters = inSection ? sections : course;
+    const lessons = flatten(chapters);
     const index = lessons.findIndex((lesson) => lesson.entry.id === page.id);
 
     return {
@@ -41,6 +44,11 @@ const chapter =
 const isOverview = chapter?.id === lesson?.id;
 const { Content, headings } = await render(page);
 const edit = page.filePath ? editUrl(page.filePath) : null;
+const breadcrumbs = [
+  { name: site.name, href: '/' },
+  ...(chapter ? [{ name: chapter.sidebarTitle, href: chapter.href }] : []),
+  ...(isOverview && chapter ? [] : [{ name: page.data.title, href: hrefOf(page.id) }]),
+];
 ---
 
 <Docs
@@ -49,6 +57,7 @@ const edit = page.filePath ? editUrl(page.filePath) : null;
   chapters={chapters}
   currentId={lesson?.id ?? ''}
   headings={headings}
+  breadcrumbs={breadcrumbs}
 >
   {!lesson || !chapter ? (
     <article>
@@ -66,7 +75,7 @@ const edit = page.filePath ? editUrl(page.filePath) : null;
         <p class="label-mono mb-4 flex items-center gap-2" data-pagefind-ignore>
           <span class="text-ch-e">{isOverview ? `Section ${chapter.label}` : lesson.label}</span>
           <span aria-hidden="true">/</span>
-          <span>{chapter.title}</span>
+          <span>{chapter.sidebarTitle}</span>
         </p>
         <h1
           class="text-3xl font-semibold tracking-tight text-balance sm:text-4xl"

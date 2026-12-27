@@ -136,6 +136,30 @@ export function plainSentence(view: AuditEntryView, label = view.action): Descri
   return parts;
 }
 
+/** The same words as the outcome in the UI translations of `@auditeur/svelte`. */
+const DENIED: Readonly<Record<string, string>> = {
+  en: 'Denied: ',
+  de: 'Abgelehnt: ',
+  fr: 'Refusé : ',
+  es: 'Denegado: ',
+  'pt-BR': 'Negado: ',
+  ja: '拒否：',
+  'zh-CN': '已拒绝：',
+  it: 'Negato: ',
+  nl: 'Geweigerd: ',
+  ko: '거부됨: ',
+  ar: 'مرفوض: ',
+  he: 'נדחה: ',
+};
+
+/**
+ * Sentences say what happened, "Lin removed Sam", so a refused one is marked. The mark comes
+ * first: a narrow column cuts the end off.
+ */
+export function markDenied(description: Description, locale: string): Description {
+  return [{ kind: 'text', text: inLocale(DENIED, locale)! }, ...description];
+}
+
 /** A description a `describe()` function returned, with every value as JSON. */
 export function jsonDescription(description: Description): Description {
   return description.map((part) =>

@@ -1,0 +1,290 @@
+---
+title: 'SQLite audit log for TypeScript, with libSQL and Turso'
+sidebarTitle: 'SQLite'
+description: 'Keep an audit log in a SQLite file or on Turso: who did what in your app, written in the same transaction, with libSQL or Drizzle.'
+icon: ph-database
+---
+
+`@auditeur/sqlite` keeps your app's audit log in your own SQLite database. Each entry says who did what, and is
+written in the same transaction as the change it records. Entries are linked in a hash chain, so a changed or deleted
+entry shows.
+
+It works through [`@libsql/client`](https://github.com/tursodatabase/libsql-client-ts) or Drizzle on top of it. That
+covers a SQLite file on your server, and a libSQL server such as [Turso](https://turso.tech). The tests run on SQLite
+files.
+
+## Which SQLite drivers work
+
+Auditeur encrypts and hashes while your transaction is open, and those steps are `async`. So it needs a driver whose
+transactions can wait for async code:
+
+| Driver                                        | Works? | Why                                                  |
+| --------------------------------------------- | ------ | ---------------------------------------------------- |
+| `@libsql/client`                              | Yes    | Its transactions are async.                          |
+| Drizzle on `drizzle-orm/libsql`               | Yes    | It uses `@libsql/client`.                            |
+| `better-sqlite3`, `node:sqlite`, `bun:sqlite` | No     | A transaction function must finish without waiting.  |
+| Cloudflare D1                                 | No     | It has no transactions that your code can keep open. |
+
+`@libsql/client` opens ordinary SQLite files, so an app on `better-sqlite3` can use it on the same file.
+
+## 1. Install
+
+```bash
+npm install auditeur @auditeur/sqlite @libsql/client
+```
+
+Make the KEK, the key that protects the personal data in the log. Put it in your secret store as `AUDITEUR_KEK`, and
+back it up: without it, nobody can read the names and emails in the log.
+
+```bash
+npx auditeur keys kek
+```
+
+In [How it works](/docs/getting-started/how-it-works/), the words these docs use are explained, such as KEK, tenant
+and sealer.
+
+## 2. Create the tables
+
+Let Auditeur create them, before the new version of your app starts:
+
+```bash
+npx auditeur migrate --url file:./app.db
+```
+
+It prints the schema version it reached:
+
+```text
+Migrated from schema version 0 to 1.
+```
+
+For Turso, give the `libsql://` URL with its token:
+
+```bash
+npx auditeur migrate --url "libsql://my-app.turso.io?authToken=$TURSO_AUTH_TOKEN"
+```
+
+The command also puts a database file in [WAL mode](https://www.sqlite.org/wal.html), and the file stays in it. In
+the other modes, a read can make a write fail, so Auditeur refuses to write until the file is in WAL mode.
+
+To keep the SQL with your own migrations, write it to a file. With drizzle-kit, make an empty custom migration first,
+then write Auditeur's SQL into it:
+
+```bash
+npx drizzle-kit generate --custom --name=auditeur
+npx auditeur generate --database sqlite --out drizzle/<the folder it made>/migration.sql
+```
+
+Then run `pragma journal_mode = wal` once on the file yourself.
+
+## 3. Create the instance
+
+### With @libsql/client
+
+```ts twoslash title="src/audit.ts"
+import { libsqlAdapter, waitingClient } from '@auditeur/sqlite/libsql';
+import { createClient } from '@libsql/client';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+
+export const client = waitingClient(createClient({ url: 'file:./app.db' }));
+
+export const audit = auditeur({
+  database: libsqlAdapter(client),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+`waitingClient()` makes the writes to a database file wait for each other. Use the client it returns everywhere in
+your app: see [One transaction writes at a time](#one-transaction-writes-at-a-time) for the reason.
+
+`events` holds every event your app writes. `MemberRoleUpdated` comes from the
+[catalog](/docs/getting-started/catalog/) of ready-made events, and you can define your own.
+
+### With Drizzle
+
+Drizzle 1.0 (`1.0.0-rc.6` or later) on its libSQL driver works too. Give it the same client:
+
+```ts twoslash title="src/audit.ts"
+import { drizzleAdapter } from '@auditeur/sqlite/drizzle';
+import { waitingClient } from '@auditeur/sqlite/libsql';
+import { createClient } from '@libsql/client';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/libsql';
+
+export const db = drizzle({ client: waitingClient(createClient({ url: 'file:./app.db' })) });
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+## 4. Log a change in its transaction
+
+Pass the transaction as `tx`. If it commits, the change and its entry are both saved. If it rolls back, neither is.
+
+### In a libSQL transaction
+
+Start it with `'write'`, so it takes SQLite's write lock at the start:
+
+```ts twoslash title="src/members.ts"
+import { libsqlAdapter } from '@auditeur/sqlite/libsql';
+import { createClient } from '@libsql/client';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+const client = createClient({ url: 'file:./app.db' });
+const audit = auditeur({
+  database: libsqlAdapter(client),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+const tx = await client.transaction('write');
+
+try {
+  await tx.execute({ sql: 'update members set role = ? where id = ?', args: ['admin', 'usr_lin'] });
+
+  await audit.log.MemberRoleUpdated({
+    tx,
+    tenantId: 'tenant_acme',
+    actor: { type: 'user', id: 'usr_ada' },
+    target: { id: 'usr_lin', name: 'Lin Park' },
+    affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },
+    changes: { before: { role: 'viewer' }, after: { role: 'admin' } },
+  });
+
+  await tx.commit();
+} finally {
+  // Rolls back if it did not commit.
+  tx.close();
+}
+```
+
+In a real app you set the tenant and the actor once per request, with
+[`audit.context.run()`](/docs/getting-started/setup/#5-set-the-context-for-each-request).
+
+### In a Drizzle transaction
+
+Pass the `tx` that `db.transaction()` gives you:
+
+```ts twoslash title="src/members.ts"
+import { drizzleAdapter } from '@auditeur/sqlite/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/libsql';
+import { eq } from 'drizzle-orm';
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core';
+const members = sqliteTable('members', { id: text().primaryKey(), role: text().notNull() });
+const db = drizzle('file:./app.db');
+const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+await db.transaction(async (tx) => {
+  await tx.update(members).set({ role: 'admin' }).where(eq(members.id, 'usr_lin'));
+
+  await audit.log.MemberRoleUpdated({
+    tx,
+    tenantId: 'tenant_acme',
+    actor: { type: 'user', id: 'usr_ada' },
+    target: { id: 'usr_lin', name: 'Lin Park' },
+    affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },
+    changes: { before: { role: 'viewer' }, after: { role: 'admin' } },
+  });
+});
+```
+
+## One transaction writes at a time
+
+This is SQLite's own rule, and it changes one thing in how you use Auditeur. A denial commits on its own, apart from
+your transaction. On SQLite it cannot start while your transaction is open, so call `audit.deny.Event()` **after** the
+transaction ends:
+
+```ts twoslash title="src/members.ts"
+import { libsqlAdapter } from '@auditeur/sqlite/libsql';
+import { createClient } from '@libsql/client';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+const client = createClient({ url: 'file:./app.db' });
+const audit = auditeur({
+  database: libsqlAdapter(client),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+declare function changeRole(): Promise<'done' | 'not allowed'>;
+// ---cut---
+// Opens a transaction, checks the rights, and closes it in both cases.
+const result = await changeRole();
+
+if (result === 'not allowed') {
+  await audit.deny.MemberRoleUpdated({
+    tenantId: 'tenant_acme',
+    actor: { type: 'user', id: 'usr_lin' },
+    target: { id: 'usr_sam', name: 'Sam Okafor' },
+    affectedUser: { id: 'usr_sam' },
+    reason: 'Only admins can change roles',
+  });
+}
+```
+
+Inside an open transaction, it waits 5 seconds and then throws `AuditAdapterError` with the code `SQLITE_BUSY`.
+Sealing, erasing and purging wait in the same way. Keep your transactions short.
+
+:::danger[Wrap the client of a database file]
+In `@libsql/client` 0.18, a write that finds a **file** busy spoils its connection: later writes on it are lost, and
+some report no error. Any second writer can cause it, such as the sealer, or two requests at once. So pass your client
+through `waitingClient()`, as the examples on this page do, and use the result for all your queries. Its
+`transaction()`, `batch()` and `execute()` then wait for each other for up to 5 seconds. Its `migrate()` and
+`executeMultiple()` do not wait: call them when nothing else is writing. With a libSQL server it changes nothing.
+:::
+
+## 5. Run the sealer
+
+The sealer links committed entries into the hash chain. Keep it running as a process of its own, next to your app:
+
+```bash
+npx auditeur seal --watch --url file:./app.db
+```
+
+If your app is one long-running process, you can also call `audit.startSealer()` in it. Then check that all is well:
+
+```bash
+npx auditeur health --url file:./app.db
+```
+
+It lists what is wrong, or prints `Tables: ok`. In [Running the sealer](/docs/production/sealer/), the other ways to run
+it are explained.
+
+## Who can change the file
+
+SQLite has no users or rights: whoever can write to the file can change everything in it. Auditeur's triggers refuse
+an `update`, a `delete` or a `replace` of an entry, which stops mistakes and bugs, but someone with the file can remove
+the triggers.
+
+What protects the log is that a change shows. [Sign checkpoints](/docs/integrity/signing/) with a key that is not on
+that machine, and copy them to an [anchor](/docs/integrity/anchors/) such as S3. Then
+[`verify()`](/docs/integrity/verify/) finds a changed, deleted or added entry.
+
+## What is different from Postgres
+
+Reading, privacy, holds, retention, streams, alerts, anchors and
+[split storage](/docs/delivery/split-storage/) all work the same on SQLite. If sealing or purging makes your app's
+writes wait, split storage helps: that work then locks the log's own file. These are the differences:
+
+- **No [database roles](/docs/postgres/roles/) and no monthly partitions.** The `--roles`, `--partition` and
+  `--schema` options are for Postgres.
+- **No [unaudited-change check](/docs/postgres/unaudited-changes/).** `dev.auditedTables` needs Postgres.
+- **The filter on changed fields reads the whole tenant.** `changed:role` has no index on SQLite. Add another filter,
+  such as `action:` or `created:`, on a large log.
+- **Not tested on embedded replicas** (`syncUrl` in `@libsql/client`).
+
+## Next
+
+- [What belongs in the audit log](/docs/getting-started/what-to-log/): how to decide what to log.
+- [Reading the log](/docs/reading/): show it to your users and your auditors.
+- [Testing](/docs/getting-started/testing/): check in your tests that your code writes the right entries.

@@ -4,7 +4,7 @@
  * reads src/lib/twoslash-cache.json, which this script writes.
  *
  *   node scripts/check-code.ts                        every page; also fails when the cache is out of date
- *   node scripts/check-code.ts content/docs/05.ui/*.mdx   only these pages (a faster loop)
+ *   node scripts/check-code.ts content/docs/08.ui/*.mdx   only these pages (a faster loop)
  *   node scripts/check-code.ts --write                 saves the cache; run it after you change a block
  *
  * The cache is committed, so a fresh clone and CI render type boxes without compiling. The check compares each

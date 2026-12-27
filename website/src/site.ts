@@ -1,11 +1,11 @@
 export const site = {
   name: 'Auditeur',
   /** The home page h1. */
-  tagline: 'Audit logs for TypeScript, in your own Postgres',
+  tagline: 'Audit logs for TypeScript, in your own database',
   /** The home page <title>. */
-  homeTitle: 'Auditeur: open-source audit logs for TypeScript and Postgres',
+  homeTitle: 'Auditeur: open-source audit logs for TypeScript',
   description:
-    'Open-source audit logs for TypeScript, stored in your own Postgres: tamper-evident, verifiable, built for SOC 2, ISO 27001, HIPAA and GDPR.',
+    'Open-source audit logs for TypeScript, stored in your own Postgres, MySQL or SQLite: tamper-evident, verifiable, built for SOC 2, ISO 27001, HIPAA and GDPR.',
   author: {
     name: 'Gyen Abubakar',
     /** Profile link for the footer credit. Leave empty to show the name without a link. */

@@ -65,6 +65,22 @@ const CATALOG = Object.values(EVENTS).filter(
 
 const LOCALES = ['en', 'de', 'fr', 'es', 'pt-BR', 'ja', 'zh-CN', 'it', 'nl', 'ko', 'ar', 'he'];
 
+/** Written out again, not imported, so a wrong word in the source fails. */
+const DENIED: Record<string, string> = {
+  en: 'Denied: ',
+  de: 'Abgelehnt: ',
+  fr: 'Refusé : ',
+  es: 'Denegado: ',
+  'pt-BR': 'Negado: ',
+  ja: '拒否：',
+  'zh-CN': '已拒绝：',
+  it: 'Negato: ',
+  nl: 'Geweigerd: ',
+  ko: '거부됨: ',
+  ar: 'مرفوض: ',
+  he: 'נדחה: ',
+};
+
 interface Case {
   actor?: ActorInput;
   write: (audit: CatalogAudit, tx: MemoryTx) => Promise<unknown>;
@@ -882,8 +898,16 @@ describe('the event catalog', () => {
           (entry) => entry.action === 'member.role_updated' && entry.changes === null,
         );
 
-        expect(toText(denied!.description)).toBe('Zoë — Role changed — member thing_1');
+        expect(toText(denied!.description)).toBe('Denied: Zoë — Role changed — member thing_1');
       }
+
+      const marks = entries
+        .filter((entry) => entry.outcome === 'denied')
+        .map((entry) => toText(entry.description.slice(0, 1)));
+
+      expect(marks).toHaveLength(CATALOG.length);
+      expect(new Set(marks).size, locale).toBe(1);
+      expect(marks[0]).toBe(DENIED[locale]);
 
       for (const entry of entries) {
         expect(toText(entry.description), `${entry.action} in ${locale}`).not.toMatch(

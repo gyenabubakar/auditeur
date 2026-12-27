@@ -16,7 +16,7 @@ const rows = [
 <figure class="art grid-paper border bg-background" aria-label="Entries chained by hash, a signed checkpoint, and two anchored copies">
   <div class="flow">
     <div class="stage">
-      <p class="stage-name">Chained in Postgres</p>
+      <p class="stage-name">Chained in your database</p>
       <ol class="ledger">
         {rows.map((row, index) => (
           <li class:list={['ledger-row', index === rows.length - 1 && 'newest']}>

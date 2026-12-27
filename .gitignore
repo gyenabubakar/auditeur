@@ -2,6 +2,7 @@ node_modules
 dist
 build
 .cloudflare
+.wrangler
 # Vitest browser mode: failure screenshots
 .vitest-attachments
 __screenshots__
@@ -27,6 +28,8 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+.dev.vars*
+!.dev.vars.example
 
 *.bak
 _type_experiments

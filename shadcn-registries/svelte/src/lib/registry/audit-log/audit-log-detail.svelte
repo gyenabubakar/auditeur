@@ -27,6 +27,7 @@
    */
   let shown = $state.raw<typeof log.selected>(null);
   const entry = $derived(log.selected ?? shown);
+  const requestId = $derived(entry?.requestId);
 
   $effect.pre(() => {
     if (log.selected) shown = log.selected;
@@ -53,9 +54,9 @@
     return isRedacted(value) ? `[${text.hidden[value.$redacted]}]` : value;
   }
 
-  function sameRequest(requestId: string): void {
+  function sameRequest(id: string): void {
     log.select(null);
-    void log.setFilter(formatFilter({ requestId: [requestId] }));
+    void log.setFilter(formatFilter({ requestId: [id] }));
   }
 </script>
 
@@ -138,8 +139,7 @@
           </dd>
         {/if}
 
-        {#if entry.requestId}
-          {@const requestId = entry.requestId}
+        {#if requestId}
           <dt class="text-muted-foreground">{labels.request}</dt>
           <dd>
             <Button

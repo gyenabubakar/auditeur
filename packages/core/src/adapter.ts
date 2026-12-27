@@ -8,6 +8,11 @@ export interface AdapterCapabilities {
   sealing: 'inline' | 'deferred' | 'both';
   /** The most entries one `insert` accepts, or `null` for no limit. */
   maxBatch: number | null;
+  /**
+   * One transaction writes at a time, as in SQLite. A write of its own transaction, such as a
+   * denial, then waits for the app's open transaction to end, and fails when it takes too long.
+   */
+  singleWriter?: boolean;
 }
 
 /** Copies of body fields, kept as columns so they can be searched. */

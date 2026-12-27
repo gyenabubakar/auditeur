@@ -1,0 +1,258 @@
+---
+title: 'MySQL audit log for Node.js and TypeScript'
+sidebarTitle: 'MySQL'
+description: 'Keep an audit log in your own MySQL 8 or 9: who did what in your app, written in the same transaction, with mysql2 or Drizzle.'
+icon: ph-database
+---
+
+`@auditeur/mysql` keeps your app's audit log in your own MySQL database. Each entry says which user of your app did
+what, and is written in the same transaction as the change it records. Entries are linked in a hash chain, so a
+changed or deleted entry shows.
+
+It is tested on MySQL 8.4 and 9, and needs 8.0.19 or later. MariaDB is not supported: Auditeur uses functions that
+only MySQL has. You can use it through `mysql2` or through Drizzle.
+
+## App audit log or server audit log?
+
+"MySQL audit log" can mean two things, and you may need both:
+
+|                 | An app audit log (Auditeur)                           | A server audit log                                            |
+| --------------- | ----------------------------------------------------- | ------------------------------------------------------------- |
+| What it records | "Ada Moreau changed the role of Lin Park to admin"    | "The user `app` ran `update members set role = …`"            |
+| Who it names    | The person signed in to your app, and their workspace | The database user, which is the same for every person         |
+| Where it lives  | Tables in your database                               | Usually a file on the database server                         |
+| What it catches | What your app logs                                    | Every connection and query, also from someone outside the app |
+| How you get it  | This package                                          | MySQL Enterprise Audit, or your cloud provider's own setting  |
+
+Customers and SOC 2 auditors who ask "who changed what" mean the first one. The rest of this page is about it.
+
+## 1. Install
+
+```bash
+npm install auditeur @auditeur/mysql mysql2
+```
+
+Make the KEK, the key that protects the personal data in the log. Put it in your secret store as `AUDITEUR_KEK`, and
+back it up: without it, nobody can read the names and emails in the log.
+
+```bash
+npx auditeur keys kek
+```
+
+In [How it works](/docs/getting-started/how-it-works/), the words these docs use are explained, such as KEK, tenant
+and sealer.
+
+## 2. Create the tables
+
+The simplest way is to let Auditeur create them. Run this in your deploy, before the new version of your app starts:
+
+```bash
+npx auditeur migrate --url "$DATABASE_URL"
+```
+
+It prints the schema version it reached:
+
+```text
+Migrated from schema version 0 to 1.
+```
+
+It is safe to run again, and a lock stops two deploys from doing it at once. MySQL saves each table as it is created,
+so if the command stops halfway, run it again and it goes on.
+
+:::note[If MySQL refuses the triggers]
+Auditeur's triggers stop anyone from changing or deleting an entry. When the server keeps a binary log, which is the
+default, MySQL lets a user without the `SUPER` right create triggers only if `log_bin_trust_function_creators` is on.
+Turn it on in your server's settings (a "parameter group" on Amazon RDS), or run the command as an admin user.
+:::
+
+To keep the SQL with your own migrations, write it to a file. With drizzle-kit, make an empty custom migration first,
+then write Auditeur's SQL into it:
+
+```bash
+npx drizzle-kit generate --custom --name=auditeur
+npx auditeur generate --database mysql --out drizzle/<the folder it made>/migration.sql
+```
+
+The statements in the file are separated by `--> statement-breakpoint` lines, which drizzle-kit reads. The `mysql`
+command does not, so do not pipe the file into it.
+
+## 3. Create the instance
+
+### With mysql2
+
+Use the pool of `mysql2/promise`, not the one of `mysql2`:
+
+```ts twoslash title="src/audit.ts"
+import { mysql2Adapter } from '@auditeur/mysql/mysql2';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { createPool } from 'mysql2/promise';
+
+export const pool = createPool({ uri: process.env.DATABASE_URL! });
+
+export const audit = auditeur({
+  database: mysql2Adapter(pool),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+`events` holds every event your app writes. `MemberRoleUpdated` comes from the
+[catalog](/docs/getting-started/catalog/) of ready-made events, and you can define your own.
+
+### With Drizzle
+
+Drizzle 1.0 (`1.0.0-rc.6` or later) on its mysql2 driver works too. Only the adapter is different:
+
+```ts twoslash title="src/audit.ts"
+import { drizzleAdapter } from '@auditeur/mysql/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/mysql2';
+
+export const db = drizzle(process.env.DATABASE_URL!);
+
+export const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+```
+
+## 4. Log a change in its transaction
+
+Pass the transaction as `tx`. If it commits, the change and its entry are both saved. If it rolls back, neither is.
+
+### In a mysql2 transaction
+
+Take a connection from the pool, and use it for every query of the transaction and for the log call:
+
+```ts twoslash title="src/members.ts"
+import { mysql2Adapter } from '@auditeur/mysql/mysql2';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { createPool } from 'mysql2/promise';
+const pool = createPool({ uri: process.env.DATABASE_URL! });
+const audit = auditeur({
+  database: mysql2Adapter(pool),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+const connection = await pool.getConnection();
+
+try {
+  await connection.beginTransaction();
+  await connection.execute('update members set role = ? where id = ?', ['admin', 'usr_lin']);
+
+  await audit.log.MemberRoleUpdated({
+    tx: connection,
+    tenantId: 'tenant_acme',
+    actor: { type: 'user', id: 'usr_ada' },
+    target: { id: 'usr_lin', name: 'Lin Park' },
+    affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },
+    changes: { before: { role: 'viewer' }, after: { role: 'admin' } },
+  });
+
+  await connection.commit();
+} catch (error) {
+  await connection.rollback();
+  throw error;
+} finally {
+  connection.release();
+}
+```
+
+Auditeur refuses the pool itself as `tx`, because each query on a pool can take another connection.
+
+### In a Drizzle transaction
+
+Pass the `tx` that `db.transaction()` gives you:
+
+```ts twoslash title="src/members.ts"
+import { drizzleAdapter } from '@auditeur/mysql/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { drizzle } from 'drizzle-orm/mysql2';
+import { eq } from 'drizzle-orm';
+import { mysqlTable, varchar } from 'drizzle-orm/mysql-core';
+const members = mysqlTable('members', {
+  id: varchar({ length: 64 }).primaryKey(),
+  role: varchar({ length: 32 }).notNull(),
+});
+const db = drizzle(process.env.DATABASE_URL!);
+const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+await db.transaction(async (tx) => {
+  await tx.update(members).set({ role: 'admin' }).where(eq(members.id, 'usr_lin'));
+
+  await audit.log.MemberRoleUpdated({
+    tx,
+    tenantId: 'tenant_acme',
+    actor: { type: 'user', id: 'usr_ada' },
+    target: { id: 'usr_lin', name: 'Lin Park' },
+    affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },
+    changes: { before: { role: 'viewer' }, after: { role: 'admin' } },
+  });
+});
+```
+
+In a real app you set the tenant and the actor once per request, with
+[`audit.context.run()`](/docs/getting-started/setup/#5-set-the-context-for-each-request).
+
+## 5. Run the sealer
+
+The sealer links committed entries into the hash chain. Keep it running as a process of its own, next to your app:
+
+```bash
+npx auditeur seal --watch --url "$DATABASE_URL"
+```
+
+Then check that all is well:
+
+```bash
+npx auditeur health --url "$DATABASE_URL"
+```
+
+It lists what is wrong with the tables or the server's settings, or prints `Tables: ok`. In
+[Running the sealer](/docs/production/sealer/), the other ways to run it are explained.
+
+## Give the app fewer rights
+
+A database user that can only read and write rows is enough for the app and the sealer:
+
+```sql
+create user 'app'@'%' identified by '…';
+grant select, insert, update, delete on mydb.* to 'app'@'%';
+```
+
+Do not give it `DROP`. MySQL runs no trigger on `truncate`, so a user with that right could empty the tables. Nor
+`TRIGGER`, which lets it remove the triggers. Run `auditeur migrate` with another user, who has those rights.
+
+Even an admin who changes a sealed entry is found out: [`verify()`](/docs/integrity/verify/) reports it.
+
+## What is different from Postgres
+
+Everything else in these docs works the same on MySQL: reading, privacy, holds, retention, streams, alerts, anchors
+and [split storage](/docs/delivery/split-storage/). These are the differences:
+
+- **IDs have a length limit.** A tenant ID can have 191 characters, and a user, target or request ID 512. A longer
+  one is refused with an error, never cut short.
+- **Strict mode must be on**, as it is by default. Without it MySQL cuts long values short, so Auditeur refuses to
+  write and `health` says why.
+- **No [database roles](/docs/postgres/roles/) and no monthly partitions.** The `--roles`, `--partition` and
+  `--schema` options are for Postgres.
+- **No [unaudited-change check](/docs/postgres/unaudited-changes/).** `dev.auditedTables` needs Postgres.
+- **The filter on changed fields reads the whole tenant.** `changed:role` has no index on MySQL. Add another filter,
+  such as `action:` or `created:`, on a large log.
+- **Error codes are MySQL's.** `AuditAdapterError` has a `code` such as `ER_LOCK_DEADLOCK`.
+
+## Next
+
+- [What belongs in the audit log](/docs/getting-started/what-to-log/): how to decide what to log.
+- [Signing](/docs/integrity/signing/) and [anchors](/docs/integrity/anchors/): prove that the log did not change.
+- [Reading the log](/docs/reading/): show it to your users and your auditors.

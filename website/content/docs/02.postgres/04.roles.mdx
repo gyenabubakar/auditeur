@@ -25,12 +25,12 @@ Wrote migrations/auditeur-roles.sql
 file is safe to run again: a role that exists is left alone. With `--schema audit`, the grants name the tables in that
 schema.
 
-| Role              | Who uses it                                   | Can                                                                                                                                                                                                                          |
-| ----------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auditeur_writer` | your web app                                  | insert and read entries, keys, subject rows and the sealer's queue; read seals, chain heads, checkpoints, receipts, holds, purge records and certificates; manage log streams, alert state, coalescing counts and the outbox |
-| `auditeur_sealer` | the [sealer](/docs/postgres/sealer/)          | read entries and the queue; insert seals; remove sealed entries from the queue; move chain heads; insert checkpoints, anchor receipts and erasure certificates                                                               |
-| `auditeur_eraser` | whoever handles privacy requests              | everything the writer can, plus: place and release [holds](/docs/privacy/holds/), destroy keys (erase, redact), rewrap keys after a [KEK rotation](/docs/postgres/rotating-the-kek/), remove people from the email directory |
-| `auditeur_purger` | the [retention job](/docs/privacy/retention/) | everything the writer can, plus: store purge records and call the purge functions, the only way to delete entries                                                                                                            |
+| Role              | Who uses it                                   | Can                                                                                                                                                                                                                            |
+| ----------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `auditeur_writer` | your web app                                  | insert and read entries, keys, subject rows and the sealer's queue; read seals, chain heads, checkpoints, receipts, holds, purge records and certificates; manage log streams, alert state, coalescing counts and the outbox   |
+| `auditeur_sealer` | the [sealer](/docs/production/sealer/)        | read entries and the queue; insert seals; remove sealed entries from the queue; move chain heads; insert checkpoints, anchor receipts and erasure certificates                                                                 |
+| `auditeur_eraser` | whoever handles privacy requests              | everything the writer can, plus: place and release [holds](/docs/privacy/holds/), destroy keys (erase, redact), rewrap keys after a [KEK rotation](/docs/production/rotating-the-kek/), remove people from the email directory |
+| `auditeur_purger` | the [retention job](/docs/privacy/retention/) | everything the writer can, plus: store purge records and call the purge functions, the only way to delete entries                                                                                                              |
 
 None of them can update, delete or truncate entries, seals, checkpoints, receipts, purge records or certificates. The
 app can read checkpoints but cannot write one: only the sealer signs.
@@ -144,7 +144,7 @@ app can then write seals, which is the separation this page is for. Run the seal
 
 ## With inline sealing
 
-With [inline sealing](/docs/postgres/sealer/#deferred-or-inline), the app seals its own entries inside its transaction,
+With [inline sealing](/docs/production/sealer/#deferred-or-inline), the app seals its own entries inside its transaction,
 so the writer needs the sealer's rights on seals and chain heads:
 
 ```bash

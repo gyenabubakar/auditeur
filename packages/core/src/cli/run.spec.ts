@@ -177,7 +177,7 @@ describe('the auditeur command', () => {
     await expect(runCli([...bundle, 'ftp://audit/'], keyed)).rejects.toThrow(/use s3:\/\//);
   });
 
-  it('parses the database commands, and runs them through @auditeur/postgres', async () => {
+  it('parses the database commands, and runs them through the database package', async () => {
     const seen: [string, CommandOptions][] = [];
 
     function record(name: string) {
@@ -232,11 +232,37 @@ describe('the auditeur command', () => {
     expect(cli.stderr()).toContain("required option '--subject <id>' not specified");
   });
 
-  it('says when @auditeur/postgres is missing', async () => {
+  it('says when no database package is installed', async () => {
     const without = io();
 
     expect(await runCli(['migrate'], without)).toBe(1);
-    expect(without.stderr()).toContain('"migrate" needs @auditeur/postgres');
+    expect(without.stderr()).toContain('"migrate" needs a database package: @auditeur/postgres,');
+    expect(await runCli(['migrate', '--url', 'mysql://h/db'], without)).toBe(1);
+    expect(without.stderr()).toContain('"migrate" needs @auditeur/mysql.');
+  });
+
+  it.each([
+    [['migrate', '--url', 'mysql://h/db'], {}, ['mysql']],
+    [['migrate', '--url', 'postgresql://h/db'], {}, ['postgres']],
+    [['holds', '--tenant', 't', '--by', 'jo'], { DATABASE_URL: 'mysql://h/db' }, ['mysql']],
+    [['generate'], { DATABASE_URL: 'postgres://h/db' }, ['postgres']],
+    [['generate', '--database', 'mysql'], { DATABASE_URL: 'postgres://h/db' }, ['mysql']],
+    [['migrate', '--url', 'file:./app.db'], {}, ['sqlite']],
+    [['migrate', '--url', 'libsql://h'], {}, ['sqlite']],
+    [['migrate', '--url', 'https://h'], {}, ['sqlite']],
+    [['migrate', '--url', 'wss://h'], {}, ['sqlite']],
+    [['generate'], {}, ['postgres', 'mysql', 'sqlite']],
+  ])('looks for the package of the database: %j %j', async (argv, env, expected) => {
+    const asked: string[] = [];
+    const cli = io({}, async (name) => {
+      asked.push(name);
+
+      return null;
+    });
+
+    await runCli(argv, { ...cli, env });
+
+    expect(asked).toEqual(expected);
   });
 
   it('prints usage, and refuses unknown options and bad numbers', async () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createInstance } from '~/auditeur.ts';
 import { generateKek, importKek } from '~/crypto.ts';
+import { AuditAdapterError } from '~/errors.ts';
 import { defineEvent } from '~/events/index.ts';
 import { memoryKeyStore } from '~/memory/key-store.ts';
 import { sealHash } from '~/seal-hash.ts';
@@ -424,8 +425,11 @@ export function describeAdapterConformance<Tx>(name: string, factory: HarnessFac
 
           expect(results.map((result) => result.entry.seal?.sequence)).toEqual([2, 2]);
 
-          // The writer holds both heads until it commits: a sealer skips those tenants.
-          expect(await h.adapter.seal('tenant_y', { limit: 10 })).toMatchObject({ sealed: 0 });
+          // The writer holds both heads until it commits: a sealer skips those tenants. A database
+          // with one writer has no second transaction to seal in.
+          if (h.adapter.capabilities.singleWriter !== true) {
+            expect(await h.adapter.seal('tenant_y', { limit: 10 })).toMatchObject({ sealed: 0 });
+          }
         });
 
         const stored = await h.adapter.getById('tenant_y', rows[1]!.id);
@@ -504,9 +508,17 @@ export function describeAdapterConformance<Tx>(name: string, factory: HarnessFac
           actor: { type: 'system' as const, name: 'conformance' },
         };
 
-        await rolledBack(h, () =>
-          audit.context.run(context, () => audit.deny.Probe({ reason: 'not allowed' })),
-        );
+        function deny() {
+          return audit.context.run(context, () => audit.deny.Probe({ reason: 'not allowed' }));
+        }
+
+        if (h.adapter.capabilities.singleWriter === true) {
+          // It cannot commit apart from the open transaction, so it must say so, and work after.
+          await rolledBack(h, () => expect(deny()).rejects.toBeInstanceOf(AuditAdapterError));
+          await deny();
+        } else {
+          await rolledBack(h, deny);
+        }
 
         const stored = await h.adapter.scan('tenant_denials', { limit: 10 });
 

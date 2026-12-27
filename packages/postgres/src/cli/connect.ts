@@ -1,10 +1,6 @@
 import { AuditConfigError } from 'auditeur';
+import type { Connection } from 'auditeur/sql/cli';
 import type { PostgresDriver } from '~/executor.ts';
-
-export interface Connection {
-  driver: PostgresDriver<unknown>;
-  close(): Promise<void>;
-}
 
 /**
  * Connects with whichever driver the app has installed: `pg`, or Drizzle's own driver.

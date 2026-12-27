@@ -1,0 +1,637 @@
+---
+title: 'Audit tables in Postgres: triggers, pgAudit, CDC or your app'
+sidebarTitle: 'Audit tables in Postgres'
+description: 'A good Postgres audit table with working SQL, what goes wrong with it, and how triggers, history tables, pgAudit, CDC and app-level logging compare.'
+---
+
+import Figure from '$components/docs/figure.astro';
+import WhereItLooks from '$components/docs/figures/guides/tables-where-it-looks.svelte';
+
+An audit table is a table that records who changed what, and when. For most apps, the best one is a table your own code
+writes to, in the same transaction as the change: only your code knows which user acted, and why. Add a trigger when
+rows also change outside your app, for example when someone runs SQL by hand.
+
+Postgres audit logging can also mean a history table, the pgAudit extension, or change data capture (CDC). Each one
+answers a different question. This page has SQL for the tables and the triggers, run on Postgres 17, 18 and 19. It shows
+where each method fails, and [compares them](#postgres-audit-logging-methods-compared).
+
+## Which one do you need?
+
+| Your question                                                             | Use                                                                 |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Who did what in my app, and was it allowed?                               | [A table your app writes to](#what-should-an-audit-table-look-like) |
+| Which rows changed, also when somebody ran SQL by hand?                   | [A trigger](#a-postgres-audit-trigger-for-many-tables)              |
+| What did this row look like on 1 March?                                   | [A history table](#a-history-table-every-version-of-a-row)          |
+| Which SQL statements did each database login run, reads included?         | [pgAudit](#pgaudit-a-log-of-sql-statements)                         |
+| How do I send every row change to another system, such as a search index? | [CDC](#cdc-row-changes-sent-to-another-system)                      |
+
+They differ because each one looks at the change in a different place, and sees only what is known there:
+
+<Figure caption="Ada makes Lin an admin. Your code knows that it was Ada. The SQL statement, the row and the write-ahead log do not, so a method that looks there cannot name her unless your code passes her ID along.">
+  <WhereItLooks />
+</Figure>
+
+The examples use one table of an app. Ada, Lin and Sam work at Acme, a customer of that app, with the ID `tenant_acme`:
+
+```sql title="The app's own table"
+create table members (
+  id            text primary key,
+  tenant_id     text not null,
+  name          text not null,
+  email         text not null,
+  role          text not null,
+  password_hash text not null
+);
+
+insert into members values
+  ('usr_lin', 'tenant_acme', 'Lin Park', 'lin@acme.dev', 'member', 'hash-1'),
+  ('usr_sam', 'tenant_acme', 'Sam Okafor', 'sam@acme.dev', 'member', 'hash-2');
+```
+
+## What should an audit table look like?
+
+One row is one action: who did it, what they did, what they did it to, and what changed.
+
+```sql title="An audit table"
+create table audit_log (
+  id          bigint generated always as identity primary key,
+  tenant_id   text not null,
+  occurred_at timestamptz not null default now(),
+  actor_type  text not null check (actor_type in ('user', 'api_key', 'system')),
+  actor_id    text,
+  action      text not null,
+  target_type text not null,
+  target_id   text not null,
+  outcome     text not null default 'allowed' check (outcome in ('allowed', 'denied')),
+  changes     jsonb,
+  request_id  text,
+  check (actor_type = 'system' or actor_id is not null)
+);
+```
+
+Each column has a reason:
+
+| Column                     | Why it is there                                                                                                                                       |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tenant_id`                | The customer it belongs to. Without it, you cannot safely show customers their own log.                                                               |
+| `occurred_at`              | `timestamptz`, never `timestamp`, so the time zone is never in doubt. `now()` is the start of the transaction, so all its entries have the same time. |
+| `actor_type`, `actor_id`   | Who did it. The `check` refuses a user or an API key with no ID; only a job of your own may have none.                                                |
+| `action`                   | What happened, in words that stay the same when the code changes: `member.role_updated`, not `PATCH /members`.                                        |
+| `target_type`, `target_id` | What it was done to. They are not foreign keys: the entry must still be there after the member is deleted.                                            |
+| `outcome`                  | A refused attempt changes no row, so only your app can record it.                                                                                     |
+| `changes`                  | Only the changed fields, with the old and the new value.                                                                                              |
+| `request_id`               | Links the entry to your other logs of the same request.                                                                                               |
+
+### Indexes for the usual questions
+
+People ask an audit log three things: what happened lately, what happened to this record, and what did this person do.
+Each question gets an index. The tenant comes first in all three, because every query has it:
+
+```sql title="Indexes"
+create index audit_log_tenant on audit_log (tenant_id, occurred_at desc);
+create index audit_log_target on audit_log (tenant_id, target_type, target_id, occurred_at desc);
+create index audit_log_actor  on audit_log (tenant_id, actor_id, occurred_at desc);
+```
+
+The second one matters most and is often missing. This was tested on a table of 200,000 entries, 10,000 of them for
+one customer, with a single entry about the member in the question. With only the first index, Postgres read all 10,000 entries of
+the customer to find that one. With the second index, it read one.
+
+### Write an entry and read it back
+
+The change and its entry go in one transaction, so both are saved or neither is:
+
+```sql title="Ada makes Lin an admin"
+begin;
+
+update members set role = 'admin' where id = 'usr_lin';
+
+insert into audit_log (tenant_id, actor_type, actor_id, action, target_type, target_id, changes)
+values ('tenant_acme', 'user', 'usr_ada', 'member.role_updated', 'member', 'usr_lin',
+        '{"role": {"from": "member", "to": "admin"}}');
+
+commit;
+```
+
+Now ask what happened to Lin:
+
+```sql title="What happened to Lin?"
+select actor_id, action, outcome, changes
+from audit_log
+where tenant_id = 'tenant_acme' and target_type = 'member' and target_id = 'usr_lin'
+order by occurred_at desc, id desc;
+```
+
+The answer has who, what, and the old and new value:
+
+```text title="Output"
+ actor_id | action              | outcome | changes
+----------+---------------------+---------+---------------------------------------------
+ usr_ada  | member.role_updated | allowed | {"role": {"to": "admin", "from": "member"}}
+```
+
+### Common mistakes
+
+- **No actor**, or only the database user. Your app logs in to Postgres as one user, so that name is the same in every
+  entry.
+- **No tenant.** It is hard to add later, when the record that an old entry is about may be gone.
+- **Whole rows in `changes`.** A copy of the full `members` row puts password hashes and email addresses in a table you
+  keep for years. Store the changed fields, and leave secrets out.
+- **A foreign key to the record.** With `on delete cascade`, deleting the member also deletes its history. Without it,
+  Postgres refuses to delete the member.
+- **An entry written after the commit**, or on another connection. If that write fails, the change has no entry.
+- **The app may change old entries.** Give its database user `insert` and `select` on the table, and nothing else. In
+  [Append-only and immutable logs in Postgres](/guides/append-only-log/), this is explained with SQL.
+
+To decide which actions to log, see [What belongs in the audit log](/docs/getting-started/what-to-log/).
+
+## A Postgres audit trigger for many tables
+
+A trigger is a function that Postgres runs on every change of a table. It catches changes from your app, from a
+migration and from a person with `psql`. It writes to a table of its own, because it knows less than your app: a table
+name and values, not an action.
+
+```sql title="Where the trigger writes"
+create table row_changes (
+  id         bigint generated always as identity primary key,
+  changed_at timestamptz not null default now(),
+  tenant_id  text,
+  table_name text not null,
+  row_id     text not null,
+  operation  text not null,
+  app_user   text,
+  db_user    text not null default session_user,
+  old_values jsonb,
+  new_values jsonb
+);
+
+create index row_changes_row on row_changes (table_name, row_id, changed_at desc);
+```
+
+One function works for every table that has an `id` column. It turns the old and the new row into `jsonb`, and for an
+update it keeps only the columns that changed:
+
+```sql title="One trigger function for many tables"
+begin;
+
+create function audit_row() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  skipped  text[] := coalesce(tg_argv, '{}');
+  old_row  jsonb := to_jsonb(old) - skipped;
+  new_row  jsonb := to_jsonb(new) - skipped;
+  any_row  jsonb := coalesce(new_row, old_row);
+  app_user text  := nullif(current_setting('app.user_id', true), '');
+begin
+  if tg_op = 'UPDATE' then
+    select jsonb_object_agg(key, o.value), jsonb_object_agg(key, n.value)
+    into old_row, new_row
+    from jsonb_each(old_row) o join jsonb_each(new_row) n using (key)
+    where o.value <> n.value;
+
+    if old_row is null then return null; end if; -- nothing changed
+  end if;
+
+  insert into public.row_changes
+    (tenant_id, table_name, row_id, operation, app_user, old_values, new_values)
+  values (any_row ->> 'tenant_id', tg_table_name, any_row ->> 'id', lower(tg_op),
+          app_user, old_row, new_row);
+  return null;
+end $$;
+
+revoke execute on function audit_row() from public;
+
+commit;
+```
+
+Four details are easy to miss:
+
+- `tg_argv` holds the arguments of the trigger. Here they are the columns to leave out, such as password hashes. An
+  update that changes only those columns writes nothing. With no arguments it is `null`, hence the `coalesce`.
+- `security definer` runs the function with the rights of its owner, so your app needs no right to write to
+  `row_changes` itself.
+- The `revoke` matters because of that. Without it, any database user can put this function on a temporary table of
+  their own, and write false entries through it. Triggers you create as the owner still work. Keep the function and the
+  `revoke` in one transaction: a trigger that someone adds between the two keeps working after the `revoke`.
+- `nullif(…, '')` is needed because, after a transaction that set `app.user_id`, the setting is an empty string on that
+  connection, not `null`.
+
+Then add the trigger to each table you want to audit:
+
+```sql title="Audit the members table"
+create trigger audit_members
+after insert or update or delete on members
+for each row execute function audit_row('password_hash');
+```
+
+A row trigger does not run for `truncate`. Postgres has a
+[separate kind of trigger](https://www.postgresql.org/docs/current/sql-createtrigger.html) for that, once per statement.
+
+### Pass the app's user to the trigger
+
+The trigger sees the database login, which is the same for all your users. So your code must tell it who is acting.
+Postgres accepts [any setting name with a dot in it](https://www.postgresql.org/docs/current/runtime-config-custom.html),
+and `set_config()` gives it a value. With `true` as the third argument, the value
+[lasts only until the transaction ends](https://www.postgresql.org/docs/current/functions-admin.html#FUNCTIONS-ADMIN-SET):
+
+```sql title="Ada makes Sam an admin"
+begin;
+select set_config('app.user_id', 'usr_ada', true);
+update members set role = 'admin' where id = 'usr_sam';
+commit;
+```
+
+In an app, put this in one function, so nobody has to remember it. This one uses `pg` (node-postgres):
+
+```ts twoslash title="db.ts"
+import pg from 'pg';
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+
+/** Runs `work` in one transaction that knows which user is acting. */
+export async function asUser<T>(userId: string, work: (tx: pg.PoolClient) => Promise<T>) {
+  const tx = await pool.connect();
+
+  try {
+    await tx.query('begin');
+    await tx.query(`select set_config('app.user_id', $1, true)`, [userId]);
+    const result = await work(tx);
+    await tx.query('commit');
+    return result;
+  } catch (error) {
+    await tx.query('rollback');
+    throw error;
+  } finally {
+    tx.release();
+  }
+}
+```
+
+### What happens when the code forgets, or the pool reuses the session
+
+If the code sets no user, the change is still recorded, but without a name. A worse mistake is `false` as the third
+argument, or a plain `set`: the value then stays on the connection. A connection pool gives that connection to the next
+request, which can be from another user:
+
+```sql title="Three requests on one pooled connection"
+-- Request 1: the code forgets to set the user.
+update members set role = 'viewer' where id = 'usr_sam';
+
+-- Request 2, from Lin: set for the whole session, by mistake.
+select set_config('app.user_id', 'usr_lin', false);
+update members set name = 'Lin Park-Diaz' where id = 'usr_lin';
+
+-- Request 3, from Ada, on the same connection: the code forgets again.
+update members set role = 'owner' where id = 'usr_sam';
+```
+
+This is what the trigger wrote, with Ada's correct change first:
+
+```sql title="What the trigger recorded"
+select row_id, app_user, db_user, old_values, new_values from row_changes order by id;
+```
+
+The last row names Lin for a change that Ada made. A wrong name is worse than no name, because nobody will doubt it:
+
+```text title="Output"
+ row_id  | app_user | db_user  | old_values           | new_values
+---------+----------+----------+----------------------+---------------------------
+ usr_sam | usr_ada  | postgres | {"role": "member"}   | {"role": "admin"}
+ usr_sam |          | postgres | {"role": "admin"}    | {"role": "viewer"}
+ usr_lin | usr_lin  | postgres | {"name": "Lin Park"} | {"name": "Lin Park-Diaz"}
+ usr_sam | usr_lin  | postgres | {"role": "viewer"}   | {"role": "owner"}
+```
+
+Three rules prevent this:
+
+- **Always use `true`**, inside a transaction. Outside one, each statement is its own transaction, so the value is gone
+  before the next statement runs.
+- **Do not count on the pool to clean up.** PgBouncer in transaction mode lists `SET` as
+  [never supported](https://www.pgbouncer.org/features.html), and by default it
+  [does not reset the connection](https://www.pgbouncer.org/config.html#server_reset_query) in that mode. The pool of
+  `pg` does not reset it either.
+- **Refuse a change with no user**, if you can. Put this after `begin` in `audit_row()`:
+
+```sql title="Refuse changes with no user"
+  if app_user is null then
+    raise exception 'set app.user_id before you change %', tg_table_name;
+  end if;
+```
+
+Now a forgotten call fails in your tests, not in front of an auditor. Migrations and jobs must then set a name too, for
+example `job:nightly-cleanup`:
+
+```text title="Output of an update with no user"
+ERROR:  set app.user_id before you change members
+```
+
+### What a trigger cannot tell you
+
+- **What the action meant.** `role: member → admin` can be Ada's decision, an invitation that was accepted, or support
+  fixing a mistake. The row looks the same.
+- **What was refused.** If Lin tries to change a role and your app says no, no row changes and no trigger runs.
+- **What happened while it was off.** The owner of the table can run `alter table members disable trigger audit_members`,
+  and a superuser can skip triggers with
+  [`session_replication_role`](https://www.postgresql.org/docs/current/runtime-config-client.html#GUC-SESSION-REPLICATION-ROLE).
+  In a test of both cases, the update left no entry.
+
+The Postgres wiki has an older, longer [audit trigger](https://wiki.postgresql.org/wiki/Audit_trigger_91plus) that also
+records the client address and the SQL text. Its page gives the same warning: owners and superusers can easily change what
+the trigger recorded.
+
+## A history table: every version of a row
+
+A history table answers another question: what did the row look like at some moment? It keeps each version of the row,
+with the time range in which it was true. Use it for prices, contracts and permissions, where you ask "what was the
+value on 1 March?" more often than "who changed it?".
+
+```sql title="A history table"
+create extension if not exists btree_gist;
+
+create table members_history (
+  id           text not null,
+  tenant_id    text not null,
+  name         text not null,
+  email        text not null,
+  role         text not null,
+  valid_during tstzrange not null,
+  exclude using gist (id with =, valid_during with &&)
+);
+
+insert into members_history
+select id, tenant_id, name, email, role, tstzrange(now(), null) from members;
+```
+
+The `exclude` line makes Postgres refuse two versions of one member that overlap in time. It needs the `btree_gist`
+extension, which comes with Postgres. The `insert` copies the rows you already have.
+
+A trigger closes the old version and starts the new one:
+
+```sql title="Keep every version"
+begin;
+
+create function keep_member_version() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  t timestamptz := clock_timestamp();
+begin
+  if tg_op <> 'INSERT' then
+    update public.members_history
+    set valid_during = tstzrange(lower(valid_during), t)
+    where id = old.id and upper_inf(valid_during);
+  end if;
+
+  if tg_op <> 'DELETE' then
+    insert into public.members_history
+    values (new.id, new.tenant_id, new.name, new.email, new.role, tstzrange(t, null));
+  end if;
+  return null;
+end $$;
+
+revoke execute on function keep_member_version() from public;
+
+create trigger members_history
+after insert or delete or update of name, email, role on members
+for each row execute function keep_member_version();
+
+commit;
+```
+
+It uses `clock_timestamp()`, not `now()`. `now()` is when the transaction started, so a slow transaction could end a
+version before that version began.
+
+Sam is an owner after the changes above. Now change his role, and look at his versions:
+
+```sql title="Sam's role changes"
+update members set role = 'viewer' where id = 'usr_sam';
+
+select role, valid_during from members_history where id = 'usr_sam' order by valid_during;
+```
+
+The first range ends where the second one starts, and the second one has no end:
+
+```text title="Output"
+ role   | valid_during
+--------+-------------------------------------------------------------
+ owner  | ["2026-12-27 19:56:34.623+00","2026-12-27 19:56:42.643+00")
+ viewer | ["2026-12-27 19:56:42.643+00",)
+```
+
+To look into the past, ask for the version whose range contains the moment:
+
+```sql title="What was Sam's role at 19:56:40?"
+select name, role, valid_during
+from members_history
+where id = 'usr_sam' and valid_during @> timestamptz '2026-12-27 19:56:40+00';
+```
+
+At that moment, the old version was still the true one:
+
+```text title="Output"
+ name       | role  | valid_during
+------------+-------+-------------------------------------------------------------
+ Sam Okafor | owner | ["2026-12-27 19:56:34.623+00","2026-12-27 19:56:42.643+00")
+```
+
+### Does Postgres have temporal tables?
+
+Only in part. Since [Postgres 18](https://www.postgresql.org/docs/release/18.0/), a primary key can say
+`without overlaps`, so the `exclude` line above can become `primary key (id, valid_during without overlaps)`. But
+Postgres does not keep old versions by itself. This kind of history is called system time, and the
+[Postgres 19 documentation](https://www.postgresql.org/docs/current/ddl-temporal-tables.html) says it is not supported
+yet. You still need a trigger.
+
+The [`temporal_tables`](https://github.com/arkhipov/temporal_tables) extension has a ready-made one. It must be installed
+on the database server, so check first that your hosting provider offers it.
+
+A history table has the limits of a trigger: it does not know the user or the reason, unless you add columns for them.
+
+## pgAudit: a log of SQL statements
+
+[pgAudit](https://github.com/pgaudit/pgaudit) is a Postgres extension that writes the SQL statements that run to the
+server log. It supports Postgres 15 and later. You choose the kinds of statement, such as `write` or `ddl` (changes to
+the structure of the database), or the tables. This is a line from its documentation:
+
+```text title="An entry in the Postgres server log"
+AUDIT: OBJECT,2,1,WRITE,UPDATE,TABLE,public.account,update account
+   set password = 'HASH2',<not logged>
+```
+
+It has the kind of statement, the table and the SQL text. What to know before you choose it:
+
+- **It is the only method here that logs reads** without a change to your app. If you must know which database login ran
+  a `select` on a table, use pgAudit.
+- **It does not know your app's user.** The log can have the database login, through
+  [`log_line_prefix`](https://www.postgresql.org/docs/current/runtime-config-logging.html#GUC-LOG-LINE-PREFIX), and your
+  app has one login for everyone. You can put a user ID in `application_name` and print it with `%a`, but then your code
+  must set it each time, as with the trigger.
+- **It logs SQL, not meaning.** An auditor who asks "who made Lin an admin?" gets an `update` statement to read.
+- **It goes to the server log, not to a table.** To search it or to keep it for years, you send the log files to another
+  system.
+- **It is not part of your transaction.** Its documentation says that logging is "best-effort and not transactional": an
+  entry can be lost in a crash, and an entry can exist for a change that was rolled back.
+- **Values in the SQL text are logged as they are**, like `HASH2` above.
+
+pgAudit is right for watching people and tools that connect to the database directly: administrators, analysts and
+scripts. It works well next to an audit table in your app.
+
+## CDC: row changes sent to another system
+
+Change data capture reads the write-ahead log, the files where Postgres records every change first, for crash recovery.
+Postgres can turn it into a stream of row changes with
+[logical decoding](https://www.postgresql.org/docs/current/logicaldecoding-explanation.html), and a tool such as
+[Debezium](https://debezium.io/documentation/reference/stable/connectors/postgresql.html) sends that stream to Kafka or
+another system.
+
+**What you get:** every insert, update and delete, also those made by hand, with no trigger and no extra write in your
+transaction. The copy is outside your database.
+
+**What is missing:**
+
+- **The user and the reason**, as with a trigger. Your code can add them to the stream with
+  [`pg_logical_emit_message()`](https://www.postgresql.org/docs/current/functions-admin.html#FUNCTIONS-REPLICATION), once
+  per transaction, and the reader must then join the two.
+- **The old values.** By default, an update has only the old primary key. You get the full old row after
+  [`alter table … replica identity full`](https://www.postgresql.org/docs/current/sql-altertable.html#SQL-ALTERTABLE-REPLICA-IDENTITY),
+  which writes more to the log.
+- **Changes to the structure of a table.** Debezium
+  [cannot report them](https://debezium.io/documentation/reference/stable/connectors/postgresql.html), because logical
+  decoding leaves them out.
+
+**What it costs to run:** Debezium runs in Kafka Connect, or as
+[Debezium Server](https://debezium.io/documentation/reference/stable/operations/debezium-server.html) without Kafka. You
+also watch the replication slot, the bookmark that says how far the reader is. If the reader stops, Postgres keeps the
+log files for it, with
+[no limit by default](https://www.postgresql.org/docs/current/runtime-config-replication.html#GUC-MAX-SLOT-WAL-KEEP-SIZE),
+until the disk is full. After a crash, some changes can arrive twice, so the receiver must handle that.
+
+CDC is right when you need the stream for other reasons too, such as a search index or a data warehouse. It is a lot to
+run for an audit log alone.
+
+## Write the entry in your app
+
+Your code knows the user, the customer, the action and the reason, so it writes the best entry. The change and the entry
+share one transaction. This uses `asUser()` from above, so a trigger on the same table gets the user too:
+
+```ts twoslash title="members.ts"
+// @filename: db.ts
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+export async function asUser<T>(userId: string, work: (tx: pg.PoolClient) => Promise<T>) {
+  const tx = await pool.connect();
+  return work(tx);
+}
+// @filename: members.ts
+// ---cut---
+import { asUser } from './db';
+
+export async function changeRole(userId: string, tenantId: string, memberId: string, role: string) {
+  await asUser(userId, async (tx) => {
+    const found = await tx.query(
+      'select role from members where id = $1 and tenant_id = $2 for update',
+      [memberId, tenantId],
+    );
+    if (found.rows.length === 0) throw new Error(`No member ${memberId}`);
+
+    await tx.query('update members set role = $1 where id = $2', [role, memberId]);
+
+    const changes = { role: { from: found.rows[0].role, to: role } };
+    await tx.query(
+      `insert into audit_log
+         (tenant_id, actor_type, actor_id, action, target_type, target_id, changes)
+       values ($1, 'user', $2, 'member.role_updated', 'member', $3, $4)`,
+      [tenantId, userId, memberId, changes],
+    );
+  });
+}
+```
+
+`for update` locks the row, so nobody can change the role between the read and the write, and the old value in the entry
+is right.
+
+**The weak spot is code that forgets to log.** A new endpoint or a nightly job changes `members`, writes no entry, and
+nothing fails. SQL run by hand is not logged either. Two things help:
+
+- Use a trigger on the most important tables as a second record. A row in `row_changes` with no entry in `audit_log`
+  shows you the code that forgot.
+- Test it: after each test that changes data, check that `audit_log` has a new entry.
+
+## Postgres audit logging methods compared
+
+The last column is [Auditeur](/docs/getting-started/), the open-source library this site is about. It is a kind of app-level logging, so
+it has the same weak spot.
+
+<div style="overflow-x: auto" role="region" aria-label="Postgres audit logging methods compared" tabindex="0">
+<div style="min-width: 44rem">
+
+|                                                 | Table your app writes to    | Trigger                            | History table                 | pgAudit                                | CDC                                          | Auditeur                                                                             |
+| ----------------------------------------------- | --------------------------- | ---------------------------------- | ----------------------------- | -------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Knows the app's user?                           | Yes                         | Only if each transaction sets it   | Only if you add it            | No, the database login                 | Only if your code sends it                   | Yes                                                                                  |
+| Says what happened, not only which row changed? | Yes                         | No                                 | No                            | No, the SQL text                       | No                                           | Yes                                                                                  |
+| In the same transaction?                        | Yes, if you write it there  | Yes                                | Yes                           | No                                     | No, it reads after the commit                | Yes                                                                                  |
+| Catches changes made outside the app?           | **No**                      | Yes, while it is on                | Yes, while its trigger is on  | Yes, but not reliably for superusers   | Yes                                          | **No**                                                                               |
+| Can record reads?                               | Yes, if your code logs them | No                                 | No                            | Yes                                    | No                                           | Yes, if your code logs them                                                          |
+| Can record an attempt your app refused?         | Yes, if your code logs it   | No                                 | No                            | No                                     | No                                           | Yes, if your code logs it                                                            |
+| Shows tampering?                                | No                          | No                                 | No                            | No, but you can send the log elsewhere | No, but the copy is elsewhere                | Yes, [once sealed](/docs/integrity/threat-model/)                                    |
+| Can personal data be erased?                    | By editing entries          | By editing entries                 | By editing versions           | By editing log files                   | In every system it was sent to               | Yes, by [deleting a key](/docs/privacy/)                                             |
+| Work to run it                                  | An insert for each action   | Little: keep it in your migrations | One more table for each table | An extension, and a place for the logs | A lot: a connector, a slot to watch, a store | A package, its tables, a secret key and a [background job](/docs/production/sealer/) |
+
+</div>
+</div>
+
+You can combine them. An audit table in your app for "who did what", and a trigger or pgAudit for what happens outside
+the app, is a good start for most teams.
+
+## What goes wrong later with a table you built
+
+The table is the easy part. These questions come later, often from your first large customer or auditor:
+
+- **How long do you keep entries?** The table only grows. Deleting old rows in bulk is slow, and it needs the `delete`
+  right you took away. With one partition per month, you drop a whole month, which Postgres calls
+  [far faster](https://www.postgresql.org/docs/current/ddl-partitioning.html). But if sign-ins are kept for one year and
+  role changes for seven, dropping a month deletes both. See [Audit log retention and purge](/docs/privacy/retention/).
+- **How do you erase a person?** All three tables on this page can hold a person's name and email address. To remove
+  them, you must edit a log that nobody should be able to edit. One answer is to encrypt each person's data with a key
+  of their own, and to delete the key. See [Crypto-shredding](/guides/crypto-shredding/).
+- **How do you prove that nobody changed it?** You own the database, so an auditor has only your word. Hash chains and
+  copies outside the database help. See [Append-only and immutable logs in Postgres](/guides/append-only-log/).
+- **How do customers read their own log?** They need a page with filters and an export, each customer must see only their
+  own entries, and some fields must be hidden. See [Audit log UI](/docs/ui/).
+
+### How Auditeur covers this
+
+Auditeur is an open-source TypeScript library that stores the audit log in your own database: Postgres, MySQL or SQLite.
+Your code still writes each entry, in the same transaction as the change:
+
+```ts twoslash title="members.ts"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import pg from 'pg';
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const audit = auditeur({
+  database: pgAdapter(pool),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+declare const tx: pg.PoolClient;
+// ---cut---
+await tx.query('update members set role = $1 where id = $2', ['admin', 'usr_lin']);
+
+await audit.log.MemberRoleUpdated({
+  tx,
+  tenantId: 'tenant_acme',
+  actor: { type: 'user', id: 'usr_ada' },
+  target: { id: 'usr_lin', name: 'Lin Park' },
+  affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },
+  changes: { before: { role: 'member' }, after: { role: 'admin' } },
+});
+```
+
+It adds the parts from the list above: [retention with signed purge records](/docs/privacy/retention/), a key per person
+for [erasure](/docs/privacy/), a [hash chain and signatures](/docs/integrity/) that make the log tamper-evident, and
+[queries](/docs/reading/) and [a UI](/docs/ui/) for your customers.
+
+It does not catch SQL run by hand, and it cannot log what your code does not log. In development and tests, it can
+[report a changed table with no entry](/docs/postgres/unaudited-changes/) on Postgres. For changes outside the app, keep a
+trigger or pgAudit next to it. To try it, see [Install and log your first entry](/docs/getting-started/setup/).

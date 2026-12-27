@@ -6,7 +6,7 @@
 
   type Item = { title: string; href: string; label: string };
   /** `icon` is an SVG string rendered at build time from the chapter's frontmatter. */
-  type Group = Item & { icon: string; pages: Item[] };
+  type Group = Item & { heading: string; icon: string; pages: Item[] };
   type Hit = { url: string; title: string; excerpt: string; section?: boolean };
   type PagefindSection = {
     url: string;
@@ -158,7 +158,7 @@
       </Command.Group>
     {:else}
       {#each chapters as chapter (chapter.href)}
-        <Command.Group heading="{chapter.label} · {chapter.title}">
+        <Command.Group heading="{chapter.label} · {chapter.heading}">
           {#each chapter.pages as page (page.href)}
             <Command.Item value={page.href} onSelect={() => go(page.href)}>
               <!-- eslint-disable-next-line svelte/no-at-html-tags -- Trusted icon SVG rendered at build time. -->

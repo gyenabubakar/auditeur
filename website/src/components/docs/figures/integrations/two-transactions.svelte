@@ -34,7 +34,7 @@
     },
     {
       title: 'That write fails',
-      note: 'Postgres is down, the input is invalid, or your tenantId function throws.',
+      note: 'The database is down, the input is invalid, or your tenantId function throws.',
       packet: { wire: 2, label: 'error', dir: 'back', kind: 'fail' },
       active: 'auditeur',
     },
@@ -91,7 +91,7 @@
       </div>
 
       <div class="box db">
-        <p class="box-name">Postgres</p>
+        <p class="box-name">Your database</p>
         <div class="tx" class:open={step === 1} class:done={step >= COMMIT} class:idle={step < 1}>
           <p class="tx-tag mono">transaction 1 · better-auth</p>
           <p class="row mono">

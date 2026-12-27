@@ -1,6 +1,6 @@
 # ADR 008: Postgres is the only database
 
-Status: accepted
+Status: replaced by [ADR 016](./016-mysql-and-sqlite.md)
 
 ## Context
 

@@ -1,14 +1,15 @@
 # Installing Auditeur
 
 Full guides: [setup](https://auditeur.gyen.dev/docs/getting-started/setup/),
-[sealer](https://auditeur.gyen.dev/docs/postgres/sealer/),
+[sealer](https://auditeur.gyen.dev/docs/production/sealer/),
 [signing](https://auditeur.gyen.dev/docs/integrity/signing/).
 
 ```bash
 npm install auditeur @auditeur/postgres
 ```
 
-Use the app's own package manager.
+With MySQL, install `@auditeur/mysql mysql2` instead of `@auditeur/postgres`. With SQLite or Turso,
+install `@auditeur/sqlite @libsql/client`. Use the app's own package manager.
 
 ## Make the keys
 
@@ -33,6 +34,10 @@ key into a tracked file.
 ## Create the tables
 
 Every table is named `auditeur_*`. They belong to Auditeur.
+
+On MySQL and SQLite, run `npx auditeur migrate --url "$DATABASE_URL"`, or put the output of
+`npx auditeur generate --database mysql` (or `sqlite`) in a custom migration of drizzle-kit. The two
+parts below are for Postgres.
 
 ### With drizzle-kit
 
@@ -65,7 +70,8 @@ Or let Auditeur apply them: `npx auditeur migrate --url "$DATABASE_URL"`.
 
 ## Run the sealer
 
-Pick by where the app runs. The private signing key goes to this process only.
+Pick by where the app runs. The private signing key goes to this process only,
+and to the purge job if the app has one. Never to the web app.
 
 - **A long-running server**: a separate process.
 

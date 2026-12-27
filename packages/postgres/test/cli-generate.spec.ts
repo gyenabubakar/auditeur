@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { Io } from '~/cli/commands.ts';
+import type { Io } from 'auditeur/sql/cli';
 import { run } from './support/cli.ts';
 
 interface TestIo extends Io {

@@ -1,7 +1,7 @@
 {
   "name": "@auditeur/postgres",
   "version": "0.1.0-alpha.1",
-  "description": "Postgres storage for auditeur: tables, the write path, the sealer, the key store and the CLI.",
+  "description": "Postgres audit logs for TypeScript apps, with Drizzle or node-postgres: the Postgres storage of Auditeur.",
   "license": "MIT",
   "homepage": "https://auditeur.gyen.dev",
   "repository": {
@@ -12,8 +12,14 @@
   "keywords": [
     "audit",
     "audit-log",
+    "audit-logging",
+    "audit-trail",
+    "append-only",
     "postgres",
+    "postgresql",
     "drizzle",
+    "drizzle-orm",
+    "node-postgres",
     "tamper-evident"
   ],
   "type": "module",

@@ -1,4 +1,4 @@
-# Postgres for tests and benchmarks, one server per supported version.
+# Databases for tests and benchmarks, one server per supported version.
 #   pnpm db:up     starts them and waits until they accept connections
 #   pnpm db:down   stops them and deletes their data
 # Data lives in tmpfs, so nothing is kept between runs.
@@ -15,6 +15,23 @@ x-postgres: &postgres
     interval: 1s
     timeout: 3s
     retries: 30
+
+x-mysql: &mysql
+  environment:
+    MYSQL_ROOT_PASSWORD: auditeur
+    MYSQL_DATABASE: auditeur
+    MYSQL_USER: auditeur
+    MYSQL_PASSWORD: auditeur
+  tmpfs:
+    - /var/lib/mysql
+  # A user without SUPER may create triggers only with this setting, as on most hosted MySQL.
+  command: ['mysqld', '--log-bin-trust-function-creators=1', '--max-connections=500']
+  healthcheck:
+    # Over TCP: the image's first, temporary server listens on its socket only.
+    test: ['CMD-SHELL', 'mysqladmin ping -h 127.0.0.1 -u root -pauditeur --silent']
+    interval: 1s
+    timeout: 3s
+    retries: 90
 
 services:
   pg15:
@@ -33,6 +50,14 @@ services:
     <<: *postgres
     image: postgres:18
     ports: ['54318:5432']
+  mysql84:
+    <<: *mysql
+    image: mysql:8.4
+    ports: ['53384:3306']
+  mysql9:
+    <<: *mysql
+    image: mysql:9
+    ports: ['53390:3306']
   # S3 with Object Lock, for the s3 destination and anchor tests. MinIO no longer publishes
   # images; Chainguard builds this one from MinIO's source.
   minio:

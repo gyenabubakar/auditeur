@@ -321,6 +321,10 @@
   & table {
     @apply w-full text-sm;
   }
+  /* On a phone a wide table scrolls by itself, not the whole page. Not the table of a live block. */
+  & table:not([data-slot='table']) {
+    @apply max-sm:block max-sm:overflow-x-auto;
+  }
   & th {
     @apply border-b py-2 pr-4 text-left font-medium;
   }

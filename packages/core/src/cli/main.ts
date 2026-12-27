@@ -2,24 +2,24 @@
 import { AuditError } from '~/errors.ts';
 import { moduleUrl } from './module-url.ts';
 import { runCli } from './run.ts';
-import type { DatabaseCli } from './run.ts';
+import type { DatabaseCli, DatabaseName } from './run.ts';
 
-// A variable, so bundlers leave the import alone: @auditeur/postgres is optional.
-const POSTGRES_CLI = '@auditeur/postgres/cli';
-
-/** What `@auditeur/postgres/cli` exports. */
-interface PostgresCliModule {
+/** What the `/cli` entry of a database's package exports. */
+interface DatabaseCliModule {
   databaseCommands(): DatabaseCli;
 }
 
 /**
- * `@auditeur/postgres`'s CLI. Found next to this package first, then in the project the
+ * The CLI of `@auditeur/<name>`. Found next to this package first, then in the project the
  * command runs in: package managers that keep each package's folder apart (pnpm) may not put
  * the two side by side.
  */
-async function postgresCli(): Promise<PostgresCliModule | null> {
+async function databaseCli(name: DatabaseName): Promise<DatabaseCliModule | null> {
+  // A variable, so bundlers leave the import alone: the package is optional.
+  const entry = `@auditeur/${name}/cli`;
+
   try {
-    return (await import(POSTGRES_CLI)) as PostgresCliModule;
+    return (await import(entry)) as DatabaseCliModule;
   } catch (error) {
     // Only "not found here" moves on: a real error in the package must show.
     if ((error as { code?: string }).code !== 'ERR_MODULE_NOT_FOUND') throw error;
@@ -32,15 +32,15 @@ async function postgresCli(): Promise<PostgresCliModule | null> {
   let folder = pathToFileURL(`${process.cwd()}/`);
 
   for (;;) {
-    const root = new URL('node_modules/@auditeur/postgres/', folder);
+    const root = new URL(`node_modules/@auditeur/${name}/`, folder);
     const manifest = await readFile(fileURLToPath(new URL('package.json', root)), 'utf8').catch(
       () => null,
     );
 
     if (manifest !== null) {
-      const entry = (JSON.parse(manifest) as PackageManifest).exports['./cli'];
+      const file = (JSON.parse(manifest) as PackageManifest).exports['./cli']!.import;
 
-      return (await import(new URL(entry!.import, root).href)) as PostgresCliModule;
+      return (await import(new URL(file, root).href)) as DatabaseCliModule;
     }
 
     const parent = new URL('..', folder);
@@ -71,7 +71,7 @@ try {
 
       return stream();
     },
-    database: async () => (await postgresCli())?.databaseCommands() ?? null,
+    database: async (name) => (await databaseCli(name))?.databaseCommands() ?? null,
     now: () => new Date(),
     env: process.env,
     stopSignal: () =>

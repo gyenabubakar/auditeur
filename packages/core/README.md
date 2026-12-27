@@ -1,7 +1,7 @@
 # auditeur
 
-Open-source audit logs for TypeScript, stored in your own Postgres: tamper-evident, verifiable, built for SOC 2,
-ISO 27001, HIPAA and GDPR.
+Open-source audit logs for TypeScript, stored in your own Postgres, MySQL or SQLite: tamper-evident, verifiable,
+built for SOC 2, ISO 27001, HIPAA and GDPR.
 
 - **Typed events.** A ready-made catalog, or your own with `defineEvent()`. A typo or a wrong field is a compile
   error.
@@ -48,7 +48,9 @@ await db.transaction(async (tx) => {
 - [AI agents](https://auditeur.gyen.dev/docs/ai-agents/)
 - [Integrations](https://auditeur.gyen.dev/docs/integrations/): better-auth, Stripe and Polar.
 
-Postgres 15 to 18, through `pg` or Drizzle. Runs on Node, Bun, Deno and Cloudflare Workers.
+Postgres 15 to 18, through `pg` or Drizzle. Also [MySQL](https://auditeur.gyen.dev/docs/mysql/) 8 and 9 with
+`@auditeur/mysql`, and [SQLite](https://auditeur.gyen.dev/docs/sqlite/) and Turso with `@auditeur/sqlite`. The core
+runs on Node, Bun, Deno and Cloudflare Workers.
 
 ## License
 

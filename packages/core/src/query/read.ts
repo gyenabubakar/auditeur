@@ -5,7 +5,7 @@ import { AuditPermissionError, AuditTenantError, AuditValidationError } from '~/
 import type { DatabaseAdapter, KeyStore, QueryCursor, StoredEntry } from '~/adapter.ts';
 import type { DecodePermission } from '~/decode.ts';
 import type { AuditContext, EventHandle } from '~/events/index.ts';
-import { inLocale, jsonDescription, plainSentence } from './describe.ts';
+import { inLocale, jsonDescription, markDenied, plainSentence } from './describe.ts';
 import { formatFilter, normalizeFilter } from './filter.ts';
 import type { FilterAst, FilterInput } from './filter.ts';
 import type { AuditEntryView, Description } from './view.ts';
@@ -233,7 +233,9 @@ export async function viewOf(
   const view = { ...entry, ...upcast(entry, event) } as AuditEntryView;
   const locale = options.locale ?? 'en';
 
-  view.description = describe(view, event, locale);
+  const description = describe(view, event, locale);
+
+  view.description = view.outcome === 'denied' ? markDenied(description, locale) : description;
   view.label = labelOf(entry.action, event, locale);
 
   return view;

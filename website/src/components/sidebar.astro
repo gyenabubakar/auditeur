@@ -35,9 +35,9 @@ const currentFolder = currentId.split('/')[0];
                   'min-w-0 flex-1 truncate leading-snug',
                   current ? 'font-medium' : 'text-foreground/80',
                 ]}
-                title={chapter.title}
+                title={chapter.sidebarTitle}
               >
-                {chapter.title}
+                {chapter.sidebarTitle}
               </span>
               <span class="toggle grid size-3 shrink-0 text-muted-foreground" aria-hidden="true">
                 <Icon name="ph-plus" iconify={{ weight: 'bold' }} class="toggle-plus size-3" />

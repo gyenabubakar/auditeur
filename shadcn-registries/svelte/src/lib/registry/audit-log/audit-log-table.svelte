@@ -38,24 +38,35 @@
 
   setColumns(columns.add);
 
-  // Fixed widths, so columns do not move as rows load or scroll by. They shrink on small
-  // screens, and the description takes the rest.
-  const widths: Partial<Record<Field, string>> = {
-    occurredAt: 'min(11rem, 14%)',
-    recordedAt: 'min(11rem, 14%)',
-    actor: 'min(13rem, 16%)',
-    action: 'min(14rem, 16%)',
-    target: 'min(12rem, 14%)',
-    affectedUser: 'min(11rem, 12%)',
-    outcome: 'min(7rem, 10%)',
-    changes: 'min(16rem, 20%)',
-    country: 'min(9rem, 10%)',
-    requestId: 'min(9rem, 12%)',
+  // Fixed widths, so columns do not move as rows load or scroll by: each column gets its share of
+  // the table. With a `width` on any column, the ones without one share what is left equally.
+  const shares: Record<Field, number> = {
+    occurredAt: 3,
+    recordedAt: 3,
+    actor: 1.7,
+    action: 2,
+    description: 4,
+    target: 1.8,
+    affectedUser: 1.7,
+    outcome: 1.7,
+    changes: 2.2,
+    country: 1.3,
+    requestId: 1.6,
   };
 
-  function widthOf(column: ColumnSpec): string | null {
-    return column.width ?? (column.field === undefined ? null : (widths[column.field] ?? null));
+  function shareOf(column: ColumnSpec): number {
+    return column.field === undefined ? 2 : shares[column.field];
   }
+
+  const widths = $derived.by(() => {
+    if (columns.items.some((column) => column.width !== undefined)) {
+      return columns.items.map((column) => column.width ?? null);
+    }
+
+    const total = columns.items.reduce((sum, column) => sum + shareOf(column), 0);
+
+    return columns.items.map((column) => `${(100 * shareOf(column)) / total}%`);
+  });
 
   function headerOf(column: ColumnSpec): string {
     return column.header ?? (column.field === undefined ? '' : text.columns[column.field]);
@@ -153,14 +164,14 @@
     aria-rowcount={log.entries.length + 1}
   >
     <colgroup>
-      {#each columns.items as column (column)}
-        <col style:width={widthOf(column)} />
+      {#each columns.items as column, index (column)}
+        <col style:width={widths[index]} />
       {/each}
     </colgroup>
     <Table.Header class="bg-background sticky top-0 z-10 shadow-[0_1px_0_var(--border)]">
       <Table.Row aria-rowindex={1} class="hover:bg-transparent">
         {#each columns.items as column (column)}
-          <Table.Head scope="col" class="text-start">{headerOf(column)}</Table.Head>
+          <Table.Head scope="col" class="truncate text-start">{headerOf(column)}</Table.Head>
         {/each}
       </Table.Row>
     </Table.Header>
@@ -203,21 +214,20 @@
         {#if virtual.before > 0}
           <tr aria-hidden="true" style:height="{virtual.before}px"></tr>
         {/if}
-        {#each virtual.items as row (row.key)}
-          {@const entry = row.entry}
+        {#each virtual.items as { key, index, entry } (key)}
           {#if entry}
             <Table.Row
-              data-index={row.index}
+              data-index={index}
               data-entry-id={entry.id}
-              aria-rowindex={row.index + 2}
+              aria-rowindex={index + 2}
               aria-selected={log.selected?.id === entry.id}
-              tabindex={row.index === active ? 0 : -1}
+              tabindex={index === active ? 0 : -1}
               class="aria-selected:bg-muted h-10 cursor-pointer"
               onclick={() => {
-                active = row.index;
+                active = index;
                 log.select(entry);
               }}
-              onkeydown={(event: KeyboardEvent) => onkeydown(event, row.index)}
+              onkeydown={(event: KeyboardEvent) => onkeydown(event, index)}
               {@attach virtual.measure}
             >
               {#each columns.items as column (column)}

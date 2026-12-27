@@ -1,5 +1,5 @@
 ---
-import { getCourse } from '$lib/course';
+import { getCourse, getSections } from '$lib/course';
 import { site } from '$site';
 import Logo from './logo.astro';
 
@@ -10,6 +10,7 @@ interface Props {
 
 const { inset = false } = Astro.props;
 const docs = (await getCourse())[0]?.href ?? '/';
+const sections = await getSections();
 ---
 
 <footer class:list={['border-t', inset && 'mt-24']} data-pagefind-ignore>
@@ -21,6 +22,11 @@ const docs = (await getCourse())[0]?.href ?? '/';
       </div>
       <nav class="grid grid-cols-2 gap-x-12 gap-y-2 text-sm" aria-label="Footer">
         <a href={docs} class="text-muted-foreground hover:text-foreground">Docs</a>
+        {sections.map((section) => (
+          <a href={section.href} class="text-muted-foreground hover:text-foreground">
+            {section.sidebarTitle}
+          </a>
+        ))}
         <a
           href={`${site.repo}/blob/${site.branch}/spec/entry-v1.md`}
           target="_blank"

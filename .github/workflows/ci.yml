@@ -306,6 +306,54 @@ jobs:
         env:
           CHAOS_URL: postgres://auditeur:auditeur@localhost:5432/auditeur
 
+  # The MySQL adapter, through both bindings. The SQLite adapter needs no server: its tests run
+  # in the `checks` job.
+  mysql:
+    name: MySQL ${{ matrix.mysql }}
+    needs: gate
+    if: needs.gate.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mysql: ['8.4', '9']
+    services:
+      mysql:
+        image: mysql:${{ matrix.mysql }}
+        env:
+          MYSQL_ROOT_PASSWORD: auditeur
+          MYSQL_DATABASE: auditeur
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -u root -pauditeur --silent"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: MySQL tests
+        run: pnpm --filter @auditeur/mysql test
+        env:
+          AUDITEUR_MYSQL_URLS: mysql=mysql://root:auditeur@localhost:3306/auditeur?allowPublicKeyRetrieval=true
+          AUDITEUR_MYSQL_REQUIRED: '1'
+
   # The s3 destination and anchor against MinIO with Object Lock, and the splunk destination
   # against a real Splunk HTTP Event Collector. Both are test-only containers with throwaway
   # credentials; Splunk runs only here (about 2 GB, amd64 only).

@@ -21,9 +21,9 @@
   <table class="w-full text-sm">
     <thead class="text-muted-foreground text-start">
       <tr>
-        <th scope="col" class="py-1 pe-3 font-medium">{text.diff.field}</th>
-        <th scope="col" class="py-1 pe-3 font-medium">{text.diff.before}</th>
-        <th scope="col" class="py-1 font-medium">{text.diff.after}</th>
+        <th scope="col" class="py-1 pe-3 text-start font-medium">{text.diff.field}</th>
+        <th scope="col" class="py-1 pe-3 text-start font-medium">{text.diff.before}</th>
+        <th scope="col" class="py-1 text-start font-medium">{text.diff.after}</th>
       </tr>
     </thead>
     <tbody>
