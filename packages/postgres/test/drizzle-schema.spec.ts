@@ -78,7 +78,9 @@ describe.skipIf(DATABASES.length === 0)('the Drizzle tables', () => {
       } finally {
         await client.$client.end();
         await Promise.all(open.splice(0).map((db) => db.close()));
-        await admin.query(`drop database ${name} with (force)`);
+        // Not `with (force)`: a pool ends before its connections have closed. Postgres waits for them,
+        // and force kills them, which is an error no test catches.
+        await admin.query(`drop database ${name}`);
         await admin.end();
       }
     });
