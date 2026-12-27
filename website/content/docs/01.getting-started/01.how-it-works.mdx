@@ -465,8 +465,8 @@ its secrets, but they still cannot sign a checkpoint.
 
 ### Anchor
 
-An anchor is a place outside your database that keeps a copy of every checkpoint, where nobody can change the copies
-afterwards. Auditeur has anchors for Amazon S3 with Object Lock in compliance mode, a Cloudflare R2 bucket lock, a
+An anchor is a place outside your database that keeps a copy of every checkpoint, where the owner of the database
+cannot change the copies afterwards. Auditeur has anchors for Amazon S3 with Object Lock in compliance mode, a Cloudflare R2 bucket lock, a
 webhook to a server someone else runs (for example, your customer's), and a folder.
 
 Here is why it matters. Someone who holds both the database and the signing key could rewrite the chain and sign new

@@ -7,8 +7,8 @@ import Figure from '$components/docs/figure.astro';
 import AnchorCatch from '$components/docs/figures/integrity/anchor-catch.svelte';
 
 An [anchor](/docs/getting-started/how-it-works/#anchor) keeps a copy of every signed
-[checkpoint](/docs/getting-started/how-it-works/#checkpoint) outside your database, in a place where nobody can
-change it afterwards, not even you. Add one when the log must hold up against someone who has both your database
+[checkpoint](/docs/getting-started/how-it-works/#checkpoint) outside your database, in a place where the
+owner of the database cannot change it afterwards. Add one when the log must hold up against someone who has both your database
 and your [signing key](/docs/getting-started/how-it-works/#signing-key). In practice that "someone" can be you, so
 an anchor is what lets you prove the log to people who do not trust you.
 
@@ -95,8 +95,8 @@ holds, so keep the name stable. Two anchors of one type need a `name` option eac
 ## Write-once storage
 
 Most storage lets the owner delete a file. That is no good here: the person you want to stop may be the owner. An
-anchor needs storage where a delete or an overwrite is refused **by the storage provider**, for a set time, even
-for the account's root user. This is often called **WORM** storage (write once, read many).
+anchor needs storage where a delete or an overwrite is refused **by the storage provider**, for a set time. This
+is often called **WORM** storage (write once, read many).
 
 Auditeur supports two kinds of rule:
 
@@ -104,7 +104,8 @@ Auditeur supports two kinds of rule:
   the object or shorten the date: not you, not your admins, not the AWS root user. (The other mode, governance
   mode, lets users with a special permission remove the lock. Auditeur never uses it.)
 - **A bucket lock rule** (Cloudflare R2). A rule on a prefix that refuses deletes and overwrites of every object
-  under it.
+  under it. Someone who may edit the bucket's settings can [remove the rule](https://developers.cloudflare.com/r2/buckets/bucket-locks/),
+  so keep that access away from the people who run the database.
 
 A server your customer runs is a third kind of protection: you cannot change it because it is not yours.
 

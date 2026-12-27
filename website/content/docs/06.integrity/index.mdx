@@ -30,8 +30,8 @@ named kind of attacker free.
    the web app never holds. This signed statement is a
    [checkpoint](/docs/getting-started/how-it-works/#checkpoint). Now a rewrite needs the
    [signing key](/docs/getting-started/how-it-works/#signing-key), not only database access.
-4. **Anchors.** Each checkpoint is copied to storage outside your database that nobody can change afterwards, not
-   even you: S3 with Object Lock, an R2 bucket lock, or a server your customer runs. This is an
+4. **Anchors.** Each checkpoint is copied to storage that the owner of the database cannot change afterwards: S3
+   with Object Lock (not even you can change it), an R2 bucket lock, or a server your customer runs. This is an
    [anchor](/docs/getting-started/how-it-works/#anchor). Now even the holder of the database and the key cannot
    rewrite history that was already copied out.
 5. **Offline verification.** You export a range of the log as a [**bundle**](/docs/integrity/verify/#bundles-proof-for-someone-who-does-not-trust-you) file. An auditor checks it on their own
