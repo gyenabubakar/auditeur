@@ -1,12 +1,132 @@
 ---
-title: 'What belongs in the audit log'
-description: 'How to decide what goes in the audit log and what does not, with good and bad examples: an audit log is not an activity feed or an error log.'
+title: 'What to log in an audit log: best practices and an example'
+sidebarTitle: 'What belongs in the audit log'
+description: 'An audit log example in JSON with every field explained, best practices for audit logging, and how to decide which events to log and which to leave out.'
 ---
 
-An audit log is only useful if you can find the entries that matter. This page helps you decide what to log,
-with examples of good and bad entries. Read it before you go through your app adding `audit.log.Event()` calls.
+In an audit log, log every action that someone may have to prove later: changes to roles and sign-in, refused attempts,
+data exports and deletions, changes to security settings. For each action, record who did it, what they did, to what,
+when, from where, whether it was allowed, and the values before and after. Leave out page views, stack traces and
+secrets.
 
-## The one question
+This page starts with an example entry and a list of best practices. The rest helps you decide what to log in your own
+app. The examples use Auditeur, but the advice is the same for any audit log.
+
+## Audit log example
+
+Ada is an admin at Acme, a customer of your app. She makes Lin an admin too. This is the audit log entry for it, as
+Auditeur returns it to a reader who may see personal data:
+
+```json title="A sample audit log entry"
+{
+  "id": "01M9FN7X3GB8476VRY3K4HHYS0",
+  "tenantId": "tenant_acme",
+  "action": "member.role_updated",
+  "label": "Role changed",
+  "eventVersion": 1,
+  "source": "internal",
+  "actor": {
+    "type": "user",
+    "user": { "id": "usr_ada", "email": "ada@acme.dev", "name": "Ada Moreau" }
+  },
+  "target": { "type": "member", "id": "usr_lin", "name": "Lin Park" },
+  "affectedUser": { "id": "usr_lin", "email": "lin@acme.dev", "name": "Lin Park" },
+  "outcome": "allowed",
+  "denialReason": null,
+  "changes": {
+    "fields": ["role"],
+    "before": { "role": "member" },
+    "after": { "role": "admin" }
+  },
+  "metadata": {},
+  "origin": {
+    "ip": "203.0.113.24",
+    "userAgent": "Mozilla/5.0 (Macintosh)",
+    "country": "GH"
+  },
+  "requestId": "req_8f2c1a",
+  "callId": null,
+  "causedBy": null,
+  "batchId": null,
+  "idempotencyKey": null,
+  "tier": null,
+  "occurredAt": "2026-12-10T09:41:07.312Z",
+  "recordedAt": "2026-12-10T09:41:07.312Z",
+  "seal": {
+    "sequence": 2,
+    "prevHash": "b87374537fa64cb546a96fb025df521e44a131cc534541a0b8cba163ffa42d30",
+    "hash": "9d39e9192ba70a8e070176ce648b3dec2c876fd0261c8e087438e32fa7216e66",
+    "sealedAt": "2026-12-10T09:41:07.904Z"
+  }
+}
+```
+
+Each field is there to answer a question:
+
+| Question              | Fields                                         | What they hold                                                                                                                                              |
+| --------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Who did it?           | `actor`                                        | A person, an API key, an AI agent, a system job, or support staff acting as a customer. The email and name are the ones from that moment.                   |
+| What did they do?     | `action`, `label`                              | A fixed name for code and filters, and a name for people.                                                                                                   |
+| To what, or to whom?  | `target`, `affectedUser`                       | The thing that was acted on, and the person it is about. Here both are Lin.                                                                                 |
+| When?                 | `occurredAt`, `recordedAt`                     | When it happened, and when the database saved it. They differ when the news comes later, for example from a payment provider.                               |
+| From where?           | `origin`, `source`                             | IP address, browser and country. `source` says whether your app or an external service reported it.                                                         |
+| Was it allowed?       | `outcome`, `denialReason`                      | `allowed` or `denied`, and why it was refused.                                                                                                              |
+| What changed?         | `changes`                                      | The fields that changed, with the values before and after.                                                                                                  |
+| Whose log is it?      | `tenantId`                                     | The customer it belongs to, so that Acme sees only its own entries.                                                                                         |
+| What belongs with it? | `requestId`, `callId`, `causedBy`, `batchId`   | The request, the AI agent's tool call, the entry that led to this one, and the batch it was written in.                                                     |
+| Was it edited later?  | `seal`                                         | Its number and its hash in a [hash chain](/docs/getting-started/how-it-works/#hash-chain). A later edit no longer matches the hash.                         |
+| Anything else?        | `metadata`                                     | Details of this kind of event, such as the file format of an export.                                                                                        |
+| For the log itself    | `id`, `eventVersion`, `idempotencyKey`, `tier` | The entry's ID, the version of the event's shape, a key that stops the same entry being written twice, and [how long to keep it](/docs/privacy/retention/). |
+
+In your own audit log format, the names can be different, but the questions stay. NIST has nearly the same
+list in [SP 800-53, control AU-3](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf): the type
+of event, when and where it happened, its source, its outcome, and who and what was involved. For a longer list of
+fields to choose from, see the
+[OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#event-attributes).
+For an audit log schema in SQL, see [Audit tables in Postgres](/guides/audit-tables/).
+
+### Audit trail example: the same entry in a list
+
+JSON is for programs. For people, the same entry is one sentence: "Ada Moreau changed the role of Lin Park to admin".
+Auditeur makes it for you, as the entry's [`description`](/docs/reading/describing/). In a list, the entry is one row.
+Here it is with the other entries of 10 December 2026, newest first:
+
+| Time (UTC) | Who        | What                                | About      | Result                                 |
+| ---------- | ---------- | ----------------------------------- | ---------- | -------------------------------------- |
+| 11:15      | Ada Moreau | Data exported (members, csv)        | –          | allowed                                |
+| 10:02      | Sam Okafor | MFA disabled (totp)                 | Sam Okafor | allowed                                |
+| 09:41      | Ada Moreau | Role changed (role: member → admin) | Lin Park   | allowed                                |
+| 09:38      | Lin Park   | Role changed                        | Lin Park   | denied: only an admin can change roles |
+
+Read it from the bottom up: Lin tried to make herself an admin and was refused. Two minutes later, Ada did it for her.
+For screens that show such a list to your customers, see [Audit log UI](/docs/ui/).
+
+## Audit logging best practices
+
+1. **Log what a person did, not what the code did.** Function names change with your code; a decision a person made
+   means the same in five years. See [the example](#log-what-a-person-did-not-what-the-code-did).
+2. **Name the user of your app.** An app often uses one database account for everyone, so a log that names only that
+   account cannot say who acted. See [Audit tables in Postgres](/guides/audit-tables/).
+3. **Write the entry in the same transaction as the change.** Otherwise a crash between the two leaves a change with no
+   entry, or an entry for a change that never happened. See
+   [Same transaction](/docs/getting-started/how-it-works/#same-transaction).
+4. **Log refused attempts too.** They show who tried to go past their rights, and a log of successes alone hides that.
+   See [Denials commit on their own](/docs/postgres/drizzle/#denials-commit-on-their-own).
+5. **Keep the old and the new value, but only of the fields that changed.** Without the old value, nobody can say what
+   the change did; with whole records, the log fills with data nobody asked for.
+6. **Never store passwords, tokens or keys.** Everyone who can read the log could use them. See
+   [Privacy markers](/docs/getting-started/catalog/#privacy-markers).
+7. **Make the log append-only, and make edits visible.** A log that an admin can quietly change proves little. See
+   [Append-only and immutable logs in Postgres](/guides/append-only-log/) and [Integrity](/docs/integrity/).
+8. **Plan how to erase a person before you store personal data.** Privacy laws such as the
+   [GDPR](/docs/compliance/gdpr/) let people ask for it, and the log must stay whole. See
+   [Crypto-shredding](/guides/crypto-shredding/).
+9. **Decide how long to keep each kind of entry.** Keep too little and an auditor's question has no answer; keep
+   everything and cost and risk grow. See [Retention and purge](/docs/privacy/retention/).
+10. **Control who reads the log, and log the reading.** It is full of personal data. See
+    [Who may read what](/docs/reading/querying/#who-may-read-what).
+
+## How to decide what to log
 
 For each thing your app does, ask:
 
@@ -17,7 +137,7 @@ your [SOC 2 controls](/docs/compliance/soc2/), a customer's security team after 
 log it. If none of them would, it is noise. Noise makes the real entries harder to find, and costs storage,
 [retention](/docs/privacy/retention/) and review time.
 
-## What belongs in it
+## What to log
 
 | What                                       | Example from Acme                                       | Catalog event                                                                                  |
 | ------------------------------------------ | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
@@ -29,16 +149,16 @@ log it. If none of them would, it is noise. Noise makes the real entries harder 
 | Data leaving the system                    | Ada exports every member as CSV                         | `DataExported`                                                                                 |
 | Data removed on purpose                    | Ada deletes a workspace, or a person is erased          | `WorkspaceDeleted`, `data.erased`                                                              |
 | Settings that weaken security              | Ada widens the IP allow-list to `0.0.0.0/0`             | your own event                                                                                 |
-| Refusals                                   | Lin, still a member, tries to change a role             | `audit.deny.MemberRoleUpdated()`                                                               |
+| Refusals                                   | Lin, still a member, tries to change a role             | `MemberRoleUpdated`, as a denial                                                               |
 | Views of sensitive records, where required | Jon opens a patient record in a health app              | your own access event                                                                          |
 | The human response to an incident          | Jon takes on the incident, then closes it               | `IncidentAcknowledged`, `IncidentResolved`                                                     |
 | Money and contract changes made by people  | Staff give Acme a refund, or change its plan            | your own event, or [Stripe](/docs/integrations/stripe/) and [Polar](/docs/integrations/polar/) |
 | Actions an AI agent took for a person      | `support-bot` resets Sam's password because Sam asked   | any event, with the `agent` actor                                                              |
 
-A few of these need more than an `audit.log.Event()` call:
+The names in the last column are ready-made events from Auditeur's [catalog](/docs/getting-started/catalog/). With
+Auditeur, a few of these need more than an `audit.log.Event()` call:
 
-- **Refusals** are logged with `audit.deny.Event({ …, reason })`. A refusal is often the most interesting entry of all:
-  it is where someone tried to go past their rights.
+- **Refusals** are logged with `audit.deny.Event({ …, reason })`.
 - **Failed sign-ins** come in floods during an attack. `AuthLoginFailed` [coalesces](/docs/delivery/alerts/#coalescing) them: past 5 tries from the same
   IP for the same account in 10 minutes, Auditeur counts the rest and writes one summary entry with the exact count.
   One success per session is enough; the failures are the signal.
@@ -47,21 +167,35 @@ A few of these need more than an `audit.log.Event()` call:
 - **AI agents** act with the `agent` actor, naming the person they act for in `onBehalfOf`. Put the agent in the
   context and each of its tool calls is logged with what it changed. See [AI agents](/docs/ai-agents/).
 
-## What does not belong in it
+## What not to log
 
-| What                                    | Why not                                                          | Send it to instead               |
-| --------------------------------------- | ---------------------------------------------------------------- | -------------------------------- |
-| Page views and clicks                   | Nobody will ever need to prove them                              | Your product analytics           |
-| Every read of ordinary data             | Millions of entries that answer no question                      | Nowhere, or your access logs     |
-| Errors and stack traces                 | They describe your code, not what a person did                   | Your error tracker               |
-| Slow queries and other performance data | Same                                                             | Your monitoring                  |
-| An activity feed ("Lin commented")      | A feed is for users to read now; an audit log is proof for later | Your own `activity` table        |
-| Secrets and full request bodies         | The log keeps entries for years, and cannot change them          | Nowhere. Mark secrets `secret()` |
+| What                                    | Why not                                                 | Send it to instead               |
+| --------------------------------------- | ------------------------------------------------------- | -------------------------------- |
+| Page views and clicks                   | Nobody will ever need to prove them                     | Your product analytics           |
+| Every read of ordinary data             | Millions of entries that answer no question             | Nowhere, or your access logs     |
+| Errors and stack traces                 | They describe your code, not what a person did          | Your error tracker               |
+| Slow queries and other performance data | Same                                                    | Your monitoring                  |
+| Comments, likes and other feed items    | They hide the one entry someone needs to find           | Your own `activity` table        |
+| Secrets and full request bodies         | The log keeps entries for years, and cannot change them | Nowhere. Mark secrets `secret()` |
 
-The activity feed is the most common mix-up. They look alike, but they have different jobs. A feed can be edited,
-hidden, and cleaned up after a month. An audit log must never change, and keeps entries for years. If you put your
-feed in the audit log, the log fills up with comments and likes, and the one entry an auditor asks about is hard to
-find.
+## Audit log, audit trail, activity log and application log
+
+The four look alike, but they have different jobs:
+
+| Name            | What it holds                                                                         | Who reads it                             | Can it be edited or cleaned up?                       |
+| --------------- | ------------------------------------------------------------------------------------- | ---------------------------------------- | ----------------------------------------------------- |
+| Audit log       | What people and programs did that someone may have to prove                           | Admins, auditors, security teams         | Never edited. Deleted only when its fixed time is up. |
+| Audit trail     | The entries about one thing, in order: everything that happened to Lin's role         | The same people, when they investigate   | The same: it is made of audit log entries             |
+| Activity log    | News for the users of an app: "Lin commented on your post". Also called activity feed | Users, today                             | Yes, at any time                                      |
+| Application log | What the code did: requests, errors, timings                                          | Developers, when they look for a problem | Yes, often after days or weeks                        |
+
+Many people use "audit log" and "audit trail" for the same thing. The NIST glossary has a small difference: an
+[audit log](https://csrc.nist.gov/glossary/term/audit_log) is a record of system activities in time order, and an
+[audit trail](https://csrc.nist.gov/glossary/term/audit_trail) is a record from which you can reconstruct the steps
+that led to one event.
+
+Keep the audit log in its own table, apart from the activity log and the application log. Those two can be cleaned up at
+any time, and the audit log cannot.
 
 ## Good and bad entries
 
@@ -98,8 +232,8 @@ await db.transaction(async (tx) => {
 
 Auditeur keeps only the fields that changed, so this entry holds `slackWebhookUrl` and nothing else. But
 `WorkspaceSettingsUpdated` accepts any object, because every app has its own settings, and so it marks nothing. The
-old and the new URL, tokens included, are stored in plain text for as long as the entry is kept, and nothing can
-take them out later:
+old and the new URL, tokens included, are stored in plain text for as long as the entry is kept. Only deleting the
+whole entry, when its [retention time](/docs/privacy/retention/) is up, takes them out:
 
 ```json title="Stored changes"
 {
@@ -185,15 +319,16 @@ third describes a decision a person made, in words that will mean the same thing
 
 ### Log one entry per thing an auditor would count
 
-When Ada removes three members at once, write three `member.removed` entries, one for each person. An auditor asks
+When Ada removes three members at once, write three `member.removed` entries, one for each person. The question will be
 "when was Sam removed, and by whom?", not "what did the bulk action at 09:41 do?". Write them in one transaction
 with `audit.logBatch()` if you like: they then share a `batchId`.
 
 ### Log reads only where a rule asks for them
 
-Logging every read buries the log. But some rules, such as [HIPAA for health records](/docs/compliance/hipaa/#add-reads-of-health-records), ask you to record who looked at
-whose records. For those, define an access event. Views by one actor of one person are then logged once per
-15 minutes, however many times the page loads:
+Logging every read buries the log. But some rules need it. In the United States, HIPAA asks for a
+[record of the activity](https://www.law.cornell.edu/cfr/text/45/164.312) in systems that hold health data, so log who
+looked at whose record: see [HIPAA](/docs/compliance/hipaa/#add-reads-of-health-records). For such reads, define an access
+event. Views by one actor of one person are then logged once per 15 minutes, however many times the page loads:
 
 ```ts twoslash title="src/server/events.ts"
 import { defineEvent } from 'auditeur';
@@ -208,20 +343,15 @@ export const PatientRecordViewed = defineEvent('patient.record_viewed', {
 ### Log the response to an incident, not the incident
 
 The outage itself belongs in your monitoring. What belongs in the audit log is what people did about it: Jon took
-the incident on at 03:12 (`incident.acknowledged`) and closed it at 04:40 (`incident.resolved`). An auditor asks
-for exactly that, to see that incidents get a response.
+the incident on at 03:12 (`incident.acknowledged`) and closed it at 04:40 (`incident.resolved`). These two entries show
+an auditor that incidents get a response.
 
 ## Find what your app should log
 
 Search your code for the writes, not for the routes: `insert`, `update`, `delete`, `.set(` and `pool.query(` with a
-write in it. For each table they touch, ask the question at the top of this page. Cover at least:
-
-- sign-in, sign-out, failed and blocked sign-ins, MFA, password and email changes;
-- members, invitations, roles and permissions, API keys, support impersonation;
-- billing and plan changes, workspace and security settings;
-- data exports, imports and deletions.
-
-For each one, pick a [catalog event](/docs/getting-started/catalog/) when one fits, or define your own.
+write in it. For each table they touch, [ask the question above](#how-to-decide-what-to-log), and use the table in
+[What to log](#what-to-log) as a checklist. Exports and sign-ins often write nothing, so look for them too. For each
+one, pick a [catalog event](/docs/getting-started/catalog/) when one fits, or define your own.
 
 Then let Auditeur check that you did not miss one. In development, list the tables whose changes must always come
 with an entry:
