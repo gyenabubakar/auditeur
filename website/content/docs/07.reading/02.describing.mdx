@@ -96,7 +96,7 @@ description can go into an export or to a browser as it is.
 
 A value that is `undefined` or `null` was not given, such as `e.changes?.after?.role` on a denied role change
 with no `changes`. `d` does not put it in the sentence as "null": the reader shows the plain sentence instead,
-`{actor} — {label} — {target}` ("Ada Moreau — Role changed — Lin Park"). A value that was erased or that the
+`{actor} — {label} — {target}` ("Denied: Ada Moreau — Role changed — Lin Park"). A value that was erased or that the
 reader may not see is not missing: it is a `redacted` part, and the sentence is said with "erased" or "hidden" in
 its place.
 
@@ -151,6 +151,18 @@ export function descriptionHtml(description: Description): string {
   return description.map(partHtml).join('');
 }
 ```
+
+### Refused actions start with "Denied:"
+
+A sentence says what happened: "Lin Park removed Sam Okafor". When the entry's `outcome` is `denied`, it did not happen, so
+Auditeur puts a word in front, in the reader's language:
+
+```text
+Denied: Lin Park removed Sam Okafor
+```
+
+It is a `text` part of its own, the first one. Your own events get it too, so `describe` does not need to check
+`e.outcome`. For a locale that is not one of the [12 languages](#languages-and-fallbacks), the word is in English.
 
 ### Made when read, never stored
 

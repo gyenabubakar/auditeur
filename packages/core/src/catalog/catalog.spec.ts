@@ -882,8 +882,16 @@ describe('the event catalog', () => {
           (entry) => entry.action === 'member.role_updated' && entry.changes === null,
         );
 
-        expect(toText(denied!.description)).toBe('Zoë — Role changed — member thing_1');
+        expect(toText(denied!.description)).toBe('Denied: Zoë — Role changed — member thing_1');
       }
+
+      const marks = entries
+        .filter((entry) => entry.outcome === 'denied')
+        .map((entry) => toText(entry.description.slice(0, 1)));
+
+      expect(marks).toHaveLength(CATALOG.length);
+      expect(new Set(marks).size, locale).toBe(1);
+      expect(marks[0] === 'Denied: ', locale).toBe(locale === 'en');
 
       for (const entry of entries) {
         expect(toText(entry.description), `${entry.action} in ${locale}`).not.toMatch(
