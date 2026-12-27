@@ -1,35 +1,134 @@
 ---
 title: 'Audit log UI for your customers'
 sidebarTitle: 'UI'
-description: 'A ready-made audit log UI for your customers: filter, saved questions, CSV export and a before and after view, installed as code you own.'
+description: 'See a working audit log UI with screenshots, and what a good one needs: filters, before and after, export, access rules. Install it as code you own.'
 icon: ph-layout
 ---
 
-Your customers want to see what happened in their workspace: who changed a role, who exported data, which API
-key was refused. This section shows how to give them an audit log page in your app, built from blocks you install
-and then own.
+import Figure from '$components/docs/figure.astro';
+import LiveAuditLog from '$components/docs/live/live-audit-log.svelte';
+import Screenshot from '$components/docs/screenshot.astro';
 
-## What the page gives your customers
+An audit log UI is the page in your app where a customer sees who did what in their workspace, when, and whether it
+was allowed. It needs four things: a sentence for each entry, a filter, the values before and after a change, and an
+export. This one works. Click a row, or type `outcome:denied` and press Enter:
 
-The page reads the same log your app writes. A customer at Acme opens it and can:
+<Figure plain caption="A working audit log UI, on a real Auditeur in your browser. Read the log as Ada, an admin, and you see names. Read it as Jon, an editor, and personal data is hidden. Sam, a member, may not read it.">
+  <LiveAuditLog readers client:only="svelte" />
+</Figure>
 
-| They can                  | How it works                                                                                                                                                                              |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Filter the log            | Type `key:value` terms, such as `actor:ada@acme.dev outcome:denied created:2026-12`. The input suggests keys and shows why a term is wrong.                                               |
-| Ask a saved question      | A **Questions** menu lists ready filters, such as "Every role change", from your [compliance packs](/docs/compliance/packs/).                                                             |
-| Export what they see      | **Export CSV** downloads the entries that match the filter, streamed from your server.                                                                                                    |
-| Open one entry            | A side sheet shows everything: who, on what, from where, the request, the [seal](/docs/getting-started/how-it-works/#sealing-and-the-sealer), and a before and after table of the change. |
-| Read a long log           | The table loads the next page as they scroll and only draws the rows on screen, so a long log stays fast.                                                                                 |
-| Share a question          | The filter can live in the address, so `/audit?filter=outcome%3Adenied` is a link they can send.                                                                                          |
-| Read it in their language | The texts come in 12 languages, Arabic and Hebrew included, and the layout mirrors for right-to-left.                                                                                     |
+The first half of this page is about the screen, and helps with any library or none. The second half is about the
+blocks above, which you [install in a SvelteKit app](/docs/ui/sveltekit/) and then own.
 
-Each entry is described in a sentence such as "Ada Moreau changed the role of Lin Park to admin". The sentence
-comes from the event's `describe`, so your own events read as well as Auditeur's catalog does (see
-[Describing entries](/docs/reading/describing/)).
+## What a good audit log screen needs
 
-What a customer sees also depends on who they are. Your server decides, per reader, whether personal data, such as
-names and emails, is shown decrypted, shown as "hidden", or whether they may read the log at all. To learn how,
-see the [SvelteKit page](/docs/ui/sveltekit/#decide-who-reads-what).
+The people who open this page are looking for something: an admin asks who removed a member, an auditor asks for every
+role change in March. The points below help them find it and trust it.
+
+### Entries that anyone can read
+
+- **Sentences, not event codes.** "Ada Moreau changed the role of Lin Park to admin" needs no manual;
+  `member.role_updated` does. Keep the code in the details, for developers.
+- **When and who first.** Most questions start with a person or a time, so these are the first two columns.
+- **Times with their time zone.** Two people in two countries read the same entry, and "4:42 PM" is a different moment
+  for each of them. Show the reader's own time and name the zone: "Dec 10, 2026, 5:42:07 PM GMT+1".
+- **Refused actions that stand out.** A refused try can be the first sign of an attack or of a wrong role. Its sentence
+  alone reads as if it happened: "Sam Okafor changed the role". So mark it with a word and a color, because [color alone is not enough](https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html)
+  for every reader.
+
+<Screenshot eager name="ui/audit-log-ui-filter" alt="Audit log UI with the filter action:member.* actor_type:user in use. Five rows show when, who, what happened and the outcome. Four are marked Allowed, and Sam Okafor's try to change a role is marked Denied in red." caption="A filter in use: every change to members that a person made. Each part of the filter is also a label that you remove with one click." />
+
+### A way to find one entry
+
+- **Filters that fit in a link.** Keep the filter in the address of the page. Then a person can send the question to a
+  colleague, and the back button works.
+- **Saved questions.** Most people do not know your event names. A menu with "Everything refused this month" gives them
+  a filter that works, and shows how to write the next one.
+- **Before and after.** "Settings changed" is not an answer. Show each changed field with its old and new value, in the
+  details of the entry.
+- **Long logs that stay fast.** A log only grows. Load it page by page, with a cursor (the position of the last entry)
+  and not a page number, so new entries do not move the ones a person is reading.
+- **An empty state that says why.** "Nothing has been logged yet" and "No entries match this filter" are two different
+  answers. For the second one, add a button that clears the filter.
+
+<Screenshot name="ui/audit-log-ui-before-and-after" alt="Details of one audit log entry, Role changed: the time, the outcome Allowed, who did it, the affected user, the IP address and country, the request ID and the seal. Under them, a table shows the field role with editor before and admin after." caption="The details of one entry. The table at the bottom shows the value before and after the change." />
+
+### Rules for who sees what
+
+- **Access rules for personal data.** An audit log is full of names, emails and IP addresses. Decide on the server who
+  may see them, and send the other readers an entry without them. Hiding a value with CSS still sends it to the browser.
+- **"Hidden" is not "empty".** When a value is hidden or was erased, say so. If the cell is blank, the reader thinks that
+  the log has a gap.
+- **An export with the same limits.** Auditors work with files, so give them a CSV of what the filter shows. It must
+  follow the same access rules as the screen.
+- **A record of the readers.** Write an entry when someone reads or exports the log, because "who saw this data?" is a
+  question for the log too.
+
+### A layout for phones
+
+Four columns do not fit on a phone. Keep the sentence, which already says who, and the outcome. Put the time and the
+rest in the details.
+
+<Screenshot name="ui/audit-log-ui-phone" alt="Audit log UI at phone width, with two columns: what happened, and the outcome. Eleven entries are listed, and three of them are marked Denied in red." caption="The same log at phone width, with two columns. The time and the other details are one tap away." />
+
+## Audit log, activity log or audit trail?
+
+People use these three names for the same screen. When a team does mean different things by them, the screen changes too:
+
+| Name         | The reader asks                        | What it means for the screen                                                            |
+| ------------ | -------------------------------------- | --------------------------------------------------------------------------------------- |
+| Activity log | "What is new in my project?"           | A short feed of recent events. It may group them, and it can leave out refused actions. |
+| Audit log    | "Who did this, and when?"              | Every entry on its own, with the exact time, refused actions, filters and an export.    |
+| Audit trail  | "What happened to this, step by step?" | The entries about one person, object or request, in the order they happened.            |
+
+This is how the words are often used, not a rule. NIST, the US standards institute, describes an
+[audit trail](https://csrc.nist.gov/glossary/term/audit_trail) as a record that "reconstructs and examines the sequence
+of activities" around an event. So an audit log UI becomes an audit trail UI when a person can filter it on one thing.
+In the example at the top, `affected_user:lin@acme.dev` gives everything that was done to Lin, newest first.
+
+An activity log UI can read the same entries as an audit log UI. But do not use a feed that groups or drops entries as
+your audit log: it cannot show that something did not happen. What to write in the log is explained in
+[What belongs in the audit log](/docs/getting-started/what-to-log/).
+
+## The audit log UI blocks
+
+Auditeur has two ready-made blocks, for the two screens almost every app needs. shadcn-svelte copies their code into your
+app, so you can change the markup, the classes and the texts.
+
+### `audit-log`: the audit log page
+
+This is the page in the example and in the pictures above. Some of its parts need a few more words:
+
+| Your customers can        | How it works                                                                                                                                                                                                                              |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Write a filter            | They type `key:value` terms, such as `actor:ada@acme.dev outcome:denied created:2026-12`. The input suggests keys and shows why a term is wrong. There is no search in free text.                                                         |
+| Pick a saved question     | The **Questions** menu lists filters that you write, or the ones from your [compliance packs](/docs/compliance/packs/).                                                                                                                   |
+| Send a filter as a link   | You turn this on with [one small component](/docs/ui/sveltekit/#the-filter-in-the-address). The address is then `/audit?filter=outcome%3Adenied`.                                                                                         |
+| Check one entry           | The details show the [seal](/docs/getting-started/how-it-works/#sealing-and-the-sealer): the entry's place in the hash chain, which you check to see if someone changed the log. The request ID is a link to all entries of that request. |
+| Read it in their language | The texts and the sentences come in 12 languages, and the layout mirrors for Arabic and Hebrew.                                                                                                                                           |
+
+<Screenshot name="ui/audit-log-ui-saved-questions" alt="Audit log UI with the Questions menu open over the table. It lists six saved questions with their filters, such as Everything refused this month with outcome:denied created:2026-12, and What AI agents did with actor_type:agent." caption="The menu of saved questions. Each one shows its filter, so people learn how to write their own." />
+
+The sentences come from the `describe` function of each event, so your own events can have them too (see
+[Describing entries](/docs/reading/describing/)). In Arabic, the page looks like this:
+
+<Screenshot name="ui/audit-log-ui-arabic-right-to-left" alt="Audit log UI in Arabic, from right to left: the time is the first column on the right and the outcome the last on the left. The sentences are in Arabic, and the names of people stay in Latin letters." caption="The same entries in Arabic. The columns, the buttons and the sentences run from right to left." />
+
+One thing to change yourself: the blocks show times in the time zone of the reader's browser, but do not name the zone.
+To add it, change `timeStyle: 'medium'` to `timeStyle: 'long'` in your copy of `audit-log/format.ts`.
+
+### `audit-streams`: the page for log streams
+
+Some customers want the log in their own tools. On this page they send it to a webhook, Datadog, Splunk, Amazon S3 or
+OpenTelemetry, and see which streams fail and why (see [Streams](/docs/delivery/streams/)).
+
+<Screenshot name="ui/audit-log-ui-streams" alt="Log streams page. A red box says that Datadog had 4 failed attempts because the API key is not valid. A table lists three streams, Datadog failing, a webhook delivering and Amazon S3 paused, with buttons to test, pause and remove. Under it is a form for a new stream." caption="The page for log streams. A stream that fails says why, and when it will try again." />
+
+### Screens without a block
+
+Each app shapes these differently: the integrity status of the log, privacy requests and legal holds, retention reports,
+compliance coverage, and a person's own recent activity. Build them on the same server functions, such as
+`audit.verify()`, `audit.holds()` or `audit.query()`, with your own markup.
 
 ## Frameworks
 
@@ -45,36 +144,19 @@ See [Reading from a browser](/docs/reading/browser/).
 
 ## How the parts fit
 
-The page has three parts, and each one has a single job.
-
 - **Your server** holds every decision about access. A remote function (or an endpoint) reads one page with
   `audit.bind(reader).query(input)`, where the reader comes from the session, never from the browser. Your
-  `authorize` function then decides what that reader sees. Every read is [itself logged](/docs/reading/querying/#every-read-is-logged), as `audit_log.viewed`.
+  [`authorize` function](/docs/ui/sveltekit/#decide-who-reads-what) then decides what that reader sees, and the read is
+  [itself logged](/docs/reading/querying/#every-read-is-logged), as `audit_log.viewed`.
 - **The headless state**, `@auditeur/svelte`, has no markup. `AuditLogState` keeps the filter, the entries, the
   next-page cursor and the selected entry, and drops a slow answer when a newer filter has started. It talks to
-  your server only through an `AuditSource`: three plain async functions, `query`, `presets` and `export`.
-- **The blocks** are Svelte components that [shadcn-svelte](https://shadcn-svelte.com) copies into
-  `#lib/components/audit-log/`. They are not a package you update: they are your code. Change the markup, the
-  classes or the texts as you like.
+  your server only through an `AuditSource`: up to three plain async functions, `query`, `presets` and `export`.
+- **The blocks** are Svelte components in `src/lib/components/audit-log/`. They are not a package you update: they are
+  your code.
 
-Why split it like this? The server part is the part that must be right for security, so it stays small and in your
-hands. The state part is the hard logic (paging, the order of answers, the filter in the address), so it lives in a
-tested package. And the look of the page belongs to your app, so it is plain code in your repository. If you
-want your own table, keep the state and drop the blocks.
+The server part must be right for security, so it stays small and in your hands. The state part is the hard logic, so it
+lives in a tested package. The look belongs to your app, so it is plain code in your repository. If you want your own
+table, keep the state and drop the blocks.
 
-## What the blocks cover
-
-There are two blocks, for the two screens almost every app needs:
-
-- `audit-log`: the audit log page described above.
-- `audit-streams`: a page where a customer sends their own log to a webhook, Datadog, Splunk, S3 or
-  OpenTelemetry, and sees which streams fail (see [Streams](/docs/delivery/streams/)).
-
-Other screens have no block, because each app shapes them differently: the integrity status of the log, privacy
-requests and legal holds, retention reports, compliance coverage, and a person's own recent activity. Build them
-on the same server functions, such as `audit.verify()`, `audit.holds()` or `audit.query()`, with your own markup.
-
-## Pages in this section
-
-1. [Add an audit log page to SvelteKit](/docs/ui/sveltekit/): a step-by-step tutorial, from `shadcn-svelte add` to
-   a working page with access rules, columns, languages and your own table.
+To build the page, follow [Add an audit log page to SvelteKit](/docs/ui/sveltekit/), from `shadcn-svelte add` to a
+working page with access rules, columns and languages.

@@ -41,6 +41,10 @@ function bodyMarkdown(body: string): string {
 
       if (caption) out.push(`> Figure (interactive on the web page): ${caption}`);
       index = end === -1 ? index : end;
+    } else if (line.startsWith('<Screenshot')) {
+      const alt = /\balt="([^"]*)"/.exec(line)?.[1];
+
+      if (alt) out.push(`> Screenshot: ${alt}`);
     } else {
       out.push(line);
     }
