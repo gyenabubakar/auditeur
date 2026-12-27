@@ -14,6 +14,9 @@ through a function that catches every error, and that function calls the same fu
 functions know nothing about agents. They log Lin as the actor, as always. The ideas behind it (the agent in the
 context, the call ID, denials) are in [AI agents & MCP](/docs/ai-agents/).
 
+If you want the log messages of the protocol itself, `notifications/message` and `logging/setLevel`, see
+[MCP logging](#mcp-logging-the-log-messages-of-the-protocol).
+
 ## Setup
 
 Add the agent events and your own event to `events`. `document.updated` is the event the tools write:
@@ -450,3 +453,78 @@ export const server = new McpServer(
 ```
 
 The extension is experimental in the SDK, as the middleware it builds on is. The tests of Auditeur cover both ways.
+
+## MCP logging: the log messages of the protocol
+
+MCP has a logging feature of its own. With it, a server sends log messages to the client while it works, so that the
+person at the client can see what the server is doing. Each message is a `notifications/message` notification with a
+level (`debug` to `emergency`), any JSON data, and an optional logger name.
+
+:::warning[MCP logging is deprecated]
+The current MCP specification, version `2026-07-28`, [deprecates logging](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/logging)
+and says that new servers should not use it. Write to `stderr` in a stdio server, or use
+[OpenTelemetry](https://opentelemetry.io/). Logging still works today. It can be removed from the first version
+released on or after 2027-07-28: see the
+[list of deprecated features](https://modelcontextprotocol.io/specification/2026-07-28/deprecated).
+:::
+
+The same version changed how a client asks for messages:
+
+- **Up to [`2025-11-25`](https://modelcontextprotocol.io/specification/2025-11-25/server/utilities/logging):** the client
+  sends a `logging/setLevel` request with the lowest level it wants. If it sends none, the SDK sends every message.
+- **From [`2026-07-28`](https://modelcontextprotocol.io/specification/2026-07-28/changelog):** `logging/setLevel` is gone.
+  The client puts `io.modelcontextprotocol/logLevel` in the `_meta` of each request it wants messages for. Without it,
+  the server must not send any for that request.
+
+If you still need to send one, declare the `logging` capability and call `ctx.mcpReq.log()` in the tool. The SDK checks
+the level for both versions, and sends nothing if the capability is missing:
+
+```ts twoslash title="log-message.ts"
+import { McpServer } from '@modelcontextprotocol/server';
+import * as z from 'zod';
+
+const server = new McpServer(
+  { name: 'docs', version: '1.0.0' },
+  { capabilities: { logging: {} } },
+);
+
+server.registerTool(
+  'import_documents',
+  { description: 'Import documents', inputSchema: z.object({ url: z.string() }) },
+  async ({ url }, ctx) => {
+    await ctx.mcpReq.log('info', { step: 'download', url }, 'import');
+
+    return { content: [{ type: 'text', text: 'Imported' }] };
+  },
+);
+```
+
+A client that asked for `info` gets this before the tool's result:
+
+```json title="The message on the wire"
+{
+  "jsonrpc": "2.0",
+  "method": "notifications/message",
+  "params": {
+    "level": "info",
+    "data": { "step": "download", "url": "https://acme.dev/docs.zip" },
+    "logger": "import"
+  }
+}
+```
+
+With the SDK v1, declare the same capability and call `server.sendLoggingMessage({ level, logger, data })`. In a stdio
+server, never log with `console.log()`: it writes to `stdout`, which
+[may hold only MCP messages](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio). Use
+`console.error()`, which writes to `stderr`.
+
+### MCP log messages are not an audit log
+
+|               | MCP log messages                                        | Audit log of tool calls                                  |
+| ------------- | ------------------------------------------------------- | -------------------------------------------------------- |
+| For whom      | The client, while the call runs                         | You, your customers and auditors, later                  |
+| What it says  | What the server's code is doing                         | Which agent called which tool, for whom, and the outcome |
+| Where it goes | To the client, which may keep it or not                 | Your database, as long as your retention says            |
+| Personal data | Not allowed by the specification, and no secrets either | Names the person, with their email and name encrypted    |
+
+So one does not replace the other. `auditMcpServer()` sends no log messages and does not need the `logging` capability.
