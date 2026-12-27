@@ -5,4 +5,224 @@ description: 'evlog is a TypeScript logger with audit features; Auditeur is an a
 draft: true
 ---
 
-Draft.
+evlog is an open-source TypeScript logger: it collects what happened in a request into one event and sends it to a place
+you choose, such as Axiom, Datadog or a file. An audit event is one of those events with an `audit` field. Auditeur is
+only an audit log: it writes each entry into your own database, in the same transaction as the change. Pick evlog for
+your app's logs, and for an audit trail that lives next to them. Pick Auditeur when customers or auditors read the log,
+and it must match your data, be checkable, and forget a person on request. The two work well side by side.
+
+Checked on 27 December 2026, with evlog 2.41.0, the latest stable version, and 3.0.0-beta.6. Each claim about evlog links
+to its docs or code, or says that it was tested. This page is written by the maker of Auditeur, so check what matters to
+you at the source.
+
+## evlog and Auditeur side by side
+
+|                                | evlog                                                                                                                                                                                                                                  | Auditeur                                                                                                                        |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| What it is                     | [A logger](https://www.evlog.dev/learn/overview) for requests, errors and jobs, with audit events                                                                                                                                      | An audit log only                                                                                                               |
+| Where the log is stored        | Where you send it: [a file, a logging service](https://www.evlog.dev/integrate/adapters/overview), or [Postgres through code you write](https://www.evlog.dev/use-cases/audit/recipes#audit-logs-in-postgres)                          | Tables in your own database                                                                                                     |
+| How you send an event          | [`log.audit()`](https://www.evlog.dev/use-cases/audit/recording) in a request, `audit()` elsewhere, or a `withAudit()` wrapper                                                                                                         | `audit.log.Event()` in your transaction                                                                                         |
+| Same transaction as the change | No: the event goes to a [drain](https://www.evlog.dev/use-cases/audit/pipeline) (evlog's word for a destination), apart from your transaction                                                                                          | [Yes](/docs/getting-started/how-it-works/#same-transaction)                                                                     |
+| Tamper evidence                | [A hash chain or an HMAC signature](https://www.evlog.dev/use-cases/audit/pipeline#signed), if you turn it on                                                                                                                          | [Hash chain, signed checkpoints and copies outside your database](/docs/integrity/)                                             |
+| How you check it               | You write the check. A command for it is [on the roadmap](https://www.evlog.dev/use-cases/audit/pipeline#hash-chain)                                                                                                                   | [`verify()`](/docs/integrity/verify/), a command, or a file that an auditor checks offline                                      |
+| Deleting one person's data     | You build it. The docs [recommend a key per person](https://www.evlog.dev/use-cases/audit/compliance#gdpr-vs-append-only), and a helper is on the roadmap                                                                              | [`erase()`](/docs/privacy/requests/#erasing-a-person) destroys that person's key, and the chain still checks                    |
+| Retention                      | [Set in the place you store it](https://www.evlog.dev/use-cases/audit/compliance#retention)                                                                                                                                            | [A period per kind of event](/docs/privacy/retention/), and a purge job you run                                                 |
+| A screen for your customers    | Not documented for 2.x. A store that lists one customer's events is in an [open pull request](https://github.com/evloghq/evlog/pull/1225) for version 3                                                                                | [Blocks for SvelteKit only](/docs/ui/). In other frameworks you build the screen                                                |
+| SIEM streaming                 | [Datadog, Axiom, Grafana Loki, OpenTelemetry and more](https://www.evlog.dev/integrate/adapters/overview), for your own account. A stream per customer is not documented for 2.x                                                       | [One stream per customer](/docs/delivery/streams/) to Datadog, Splunk, S3, OpenTelemetry or a webhook, sent by a worker you run |
+| Who runs it                    | You, inside your app. No extra process                                                                                                                                                                                                 | You: the database, the keys, and a process called the [sealer](/docs/production/sealer/)                                        |
+| Price                          | Free. You pay for the place you send logs to                                                                                                                                                                                           | Free. You pay for your own database and servers                                                                                 |
+| License                        | [MIT](https://github.com/evloghq/evlog/blob/main/LICENSE)                                                                                                                                                                              | [MIT](https://github.com/gyenabubakar/auditeur/blob/main/LICENSE)                                                               |
+| Languages and databases        | TypeScript, with [integrations](https://www.evlog.dev/integrate/overview) for Next.js, Nuxt, Hono, Express, SvelteKit and more. No database needed                                                                                     | TypeScript. [Postgres, MySQL, SQLite and Turso](/docs/getting-started/setup/#what-you-need)                                     |
+| Status                         | [Stable, version 2.41.0](https://github.com/evloghq/evlog/releases/tag/evlog%402.41.0), with version 3 in beta. [About 8 million npm downloads](https://api.npmjs.org/downloads/point/2026-11-27:2026-12-26/evlog) in the last 30 days | Alpha, made by one person. The API can still change. The MySQL and SQLite packages are not released on npm yet                  |
+
+"Not documented" means that it was not found in the public docs. It does not mean that you cannot build it.
+
+## The same audit event in evlog and in Auditeur
+
+Ada, an admin at Acme, makes Lin an admin. In evlog, you first say where audit events go. This setup writes them to a
+file, linked in a hash chain, and keeps the newest hash in a second file so the chain goes on after a restart:
+
+```ts title="logger.ts, with evlog"
+import { readFile, writeFile } from 'node:fs/promises';
+import { auditOnly, initLogger, signed } from 'evlog';
+import { createFsDrain } from 'evlog/fs';
+
+initLogger({
+  env: { service: 'members-api' },
+  drain: auditOnly(
+    signed(createFsDrain({ dir: '.audit' }), {
+      strategy: 'hash-chain',
+      state: {
+        load: () => readFile('.audit-head', 'utf8').catch(() => null),
+        save: (hash) => writeFile('.audit-head', hash),
+      },
+    }),
+    { await: true },
+  ),
+});
+```
+
+Then you record the event, after the change is saved:
+
+```ts title="members.ts, with evlog"
+import { audit } from 'evlog';
+
+await changeRole('usr_lin', 'admin');
+
+audit({
+  action: 'member.role-change',
+  actor: { type: 'user', id: 'usr_ada', email: 'ada@acme.dev' },
+  target: { type: 'member', id: 'usr_lin' },
+  outcome: 'success',
+  changes: { before: { role: 'member' }, after: { role: 'admin' } },
+});
+```
+
+Inside a request, `log.audit()` takes the same fields and adds them to the event of that request. In production, evlog
+[masks emails and other personal data by default](https://www.evlog.dev/learn/redaction), so Ada's email arrives as
+`a***@***.dev`.
+
+In Auditeur, the entry is written with the transaction that changes the role:
+
+```ts twoslash title="members.ts, with Auditeur"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { eq } from 'drizzle-orm';
+import { pgTable, text } from 'drizzle-orm/pg-core';
+import { drizzle } from 'drizzle-orm/postgres';
+const members = pgTable('members', { id: text().primaryKey(), role: text().notNull() });
+const db = drizzle(process.env.DATABASE_URL!);
+const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+await db.transaction(async (tx) => {
+  await tx.update(members).set({ role: 'admin' }).where(eq(members.id, 'usr_lin'));
+
+  await audit.log.MemberRoleUpdated({
+    tx,
+    tenantId: 'tenant_acme',
+    actor: {
+      type: 'user',
+      user: { id: 'usr_ada', email: 'ada@acme.dev', name: 'Ada Moreau' },
+    },
+    target: { id: 'usr_lin', name: 'Lin Park' },
+    affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },
+    changes: { before: { role: 'member' }, after: { role: 'admin' } },
+  });
+});
+```
+
+## What happens when a write fails?
+
+The two tools make opposite choices here, and each one is right for its job.
+
+**evlog keeps your app running.** In a test with a drain that always failed, `audit()` returned as normal, and evlog
+printed the error to the console. A problem with logging does not break a request. The cost is that a change can be
+saved with no audit event. The evlog docs [advise `await: true`](https://www.evlog.dev/use-cases/audit/compliance#common-pitfalls)
+for audit events, because a crash before the write also loses the event.
+
+**Auditeur keeps the log and the data equal.** If the entry cannot be written, the transaction fails, and Lin's role does
+not change. If the transaction rolls back, the entry goes with it. The cost is that a problem with the audit tables
+stops the change.
+
+A second difference is how many events a request can hold. In evlog 2.x, a second `log.audit()` in the same request
+[is merged into the first](https://github.com/evloghq/evlog/pull/1224), so use the standalone `audit()` when one request
+does two things you must record. One event per call is planned for version 3, in the
+[open pull request](https://github.com/evloghq/evlog/pull/1225).
+
+## How do you check that nobody changed the log?
+
+Both tools can link entries in a hash chain: each entry holds a hash that covers the entry before it, so a change in the
+middle shows. In [Append-only and immutable logs](/guides/append-only-log/), this is explained in general. These are the
+differences.
+
+**In evlog, you write the check.** For each line, you compute the hash again and compare it, and compare `prevHash` with
+the hash of the line before. Three things to know, all tested:
+
+- In 2.41.0, the hash also covers optional fields that you left empty, and those are not in the saved JSON. So the hash
+  of an untouched line does not match until your check puts the empty fields back. This is
+  [fixed for version 3](https://github.com/evloghq/evlog/pull/1349): with 3.0.0-beta.6, a plain check worked.
+- The saved hash is [read once](https://github.com/evloghq/evlog/blob/evlog%402.41.0/packages/evlog/src/audit.ts), at the
+  first event of each running server. Two servers that share it make a chain with two branches, so give each server a
+  chain of its own.
+- A chain with its newest lines cut off still looks whole. Compare its last hash with the saved one, and keep that one
+  where the person who can edit the file cannot reach it.
+
+The evlog docs also say that you [do not need a chain](https://www.evlog.dev/use-cases/audit/pipeline#signed) when you
+already write to storage that nobody can change, such as S3 with Object Lock.
+
+**In Auditeur, the check is part of the library.** There is one chain for each customer, and the sealer adds to it after
+the commit, so several app servers can write at once:
+
+```ts twoslash title="verify.ts, with Auditeur"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { Pool } from 'pg';
+const audit = auditeur({
+  database: pgAdapter(new Pool({ connectionString: process.env.DATABASE_URL })),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+const report = await audit.verify({ tenantId: 'tenant_acme' });
+
+console.log(report.ok, report.problems);
+```
+
+After one of three entries was changed by hand in a test, `report.ok` was `false`, and `report.problems` was:
+
+```json title="report.problems"
+[{ "kind": "body_mismatch", "sequence": 2, "eventId": "01MAWH3CX9C6C8J9DY60S0MQ4T" }]
+```
+
+The price is the extra process. Until the sealer has run, an entry is stored but not protected, and signing needs a key
+that you keep away from the web app. What this does and does not stop is listed in the
+[threat model](/docs/integrity/threat-model/).
+
+## When to pick evlog
+
+- You need a logger. evlog records requests, errors and timings, and Auditeur does none of that.
+- Your audit trail is for your own team, and you want to search it next to your other logs.
+- You already have a place for logs that nobody can change, or a logging service with its own retention.
+- You do not want new tables, a new process or a new key to look after.
+- Your database or driver is not one that Auditeur supports, such as MongoDB, Prisma or Cloudflare D1.
+- You want a stable version. Auditeur is in alpha.
+
+## When to pick Auditeur
+
+- Your customers will read the log in your app, or stream it to their own SIEM.
+- A change must never be saved without its log entry.
+- An auditor must be able to
+  [check the log on their own machine](/docs/integrity/verify/#bundles-proof-for-someone-who-does-not-trust-you).
+- You must delete one person's data and keep the rest of the log provable. The method is explained in
+  [Crypto-shredding](/guides/crypto-shredding/).
+- You need a different retention period for each kind of event, or a [legal hold](/docs/privacy/holds/) on some of them.
+
+## Can you use both?
+
+Yes, and for many apps this is the best answer. Use evlog for the app's logs: requests, errors and timings, kept for
+days or weeks. Use Auditeur for the audit log: who did what, kept for years. Record each audit event in one place only,
+so that you never have two answers to the same question.
+
+To connect them, use the same request ID in both. evlog puts a `requestId` on each request event, and Auditeur takes one
+in its [request context](/docs/getting-started/setup/#5-set-the-context-for-each-request). Then you can go from an audit
+entry to the full log of that request. Which events go where is covered in
+[What belongs in the audit log](/docs/getting-started/what-to-log/).
+
+## Moving from evlog's audit events to Auditeur
+
+There is no import tool, and Auditeur's log starts on the day you install it. What you can do today:
+
+1. Keep evlog for your app's logs. Nothing there has to change.
+2. Define your audit actions as [Auditeur events](/docs/getting-started/catalog/), or use the ready-made ones.
+3. Replace each `log.audit()` call with an `audit.log.Event()` call inside the transaction that makes the change, and
+   each `log.audit.deny()` with `audit.deny.Event()`.
+4. Keep the old audit files or dataset, with the hashes, for as long as your policy asks.
+
+Next: [install Auditeur and log your first entry](/docs/getting-started/setup/), or see
+[how Auditeur compares with WorkOS Audit Logs](/compare/workos/).

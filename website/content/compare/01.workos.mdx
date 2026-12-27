@@ -5,4 +5,188 @@ description: 'WorkOS Audit Logs is a hosted API; Auditeur is an open-source libr
 draft: true
 ---
 
-Draft.
+WorkOS Audit Logs is a hosted service: your app sends each event to an API, and WorkOS stores it, shows it to your
+customers and streams it to their SIEM (their security team's log system). Auditeur is an open-source TypeScript library
+that writes the audit log into your own database, in the same transaction as the change. Pick WorkOS if you want a
+finished product that someone else runs, or if your backend is not in TypeScript. Pick Auditeur if the log must stay in
+your database, must match your data exactly, or must be checkable by an auditor, and you accept software in alpha.
+
+Checked on 27 December 2026. Each claim about WorkOS links to the WorkOS page it comes from. This page is written by the
+maker of Auditeur, so check what matters to you at the source.
+
+## WorkOS Audit Logs and Auditeur side by side
+
+|                                | WorkOS Audit Logs                                                                                                                                                                 | Auditeur                                                                                                                                           |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Where the log is stored        | At WorkOS, [on AWS in the United States](https://workos.com/blog/workos-security-review)                                                                                          | In your own database                                                                                                                               |
+| How you send an event          | [One API call per event](https://workos.com/docs/audit-logs#emit-an-audit-log-event), with an SDK or HTTP                                                                         | A function call in your server code                                                                                                                |
+| Same transaction as the change | No: the event is an [HTTP request](https://workos.com/docs/reference/audit-logs/event/create) to another system                                                                   | [Yes](/docs/getting-started/how-it-works/#same-transaction)                                                                                        |
+| Tamper evidence                | Not documented. The [docs](https://workos.com/docs/audit-logs) and [API reference](https://workos.com/docs/reference/audit-logs) describe no hash, signature or check of an event | [Hash chain, signed checkpoints and copies outside your database](/docs/integrity/), checked with [`verify()`](/docs/integrity/verify/) or offline |
+| Deleting one person's data     | No API call is documented. You [ask support](https://workos.com/security) to delete data                                                                                          | [`erase()`](/docs/privacy/requests/#erasing-a-person) makes that person's encrypted data unreadable, and the chain still checks                    |
+| Retention                      | [30 days by default](https://workos.com/docs/audit-logs#retention-and-export). Up to 10 years, set per organization. It can be made longer, not shorter                           | [You set a period per kind of event](/docs/privacy/retention/) and run a purge job. Without a period, nothing is deleted                           |
+| A screen for your customers    | [Yes, hosted](https://workos.com/docs/audit-logs/admin-portal): you send customers a link, and they view and export their events                                                  | [Blocks for SvelteKit only](/docs/ui/), which you install in your app. In other frameworks you build the screen                                    |
+| SIEM streaming                 | [Datadog, Splunk, S3, Google Cloud Storage, Microsoft Sentinel, Snowflake and HTTPS](https://workos.com/docs/audit-logs/log-streams). Customers can set it up themselves          | [Datadog, Splunk, S3, OpenTelemetry and webhooks](/docs/delivery/streams/), sent by a worker you run                                               |
+| Who runs it                    | WorkOS                                                                                                                                                                            | You: the database, the keys, and a process called the [sealer](/docs/production/sealer/)                                                           |
+| Price                          | [$99 a month per million events stored, and $125 a month per SIEM connection](https://workos.com/pricing)                                                                         | Free. You pay for your own database and servers                                                                                                    |
+| License                        | A hosted service. The [Node.js SDK](https://github.com/workos/workos-node) is MIT                                                                                                 | [MIT](https://github.com/gyenabubakar/auditeur/blob/main/LICENSE)                                                                                  |
+| Languages and databases        | [SDKs](https://workos.com/docs/audit-logs#install-the-workos-sdk) for Node.js, Ruby, Python, Go, PHP, Laravel, Java, .NET, Elixir and Rust. No database needed                    | TypeScript only. [Postgres, MySQL, SQLite and Turso](/docs/getting-started/setup/#what-you-need)                                                   |
+| Status                         | A paid product, with [uptime guarantees](https://workos.com/audit-logs) for enterprise customers                                                                                  | Alpha, made by one person. The API can still change. The MySQL and SQLite packages are not released on npm yet                                     |
+
+"Not documented" means that it was not found in the public docs. It does not mean that WorkOS has no such protection.
+
+## Can an event get lost?
+
+This is the biggest difference in code. Say that Ada, an admin at Acme, makes Lin an admin. With WorkOS you first
+[define the event](https://workos.com/docs/audit-logs#sign-in-to-your-workos-dashboard-account-and-configure-audit-log-event-schemas)
+in the dashboard or through the [API](https://workos.com/docs/reference/audit-logs/schema/create). Then you change the
+role in your database, and send the event:
+
+```ts title="With WorkOS"
+import { WorkOS } from '@workos-inc/node';
+
+const workos = new WorkOS(process.env.WORKOS_API_KEY!);
+
+// After the transaction that changed the role has committed.
+await workos.auditLogs.createEvent('org_01EHWNCE74X7JSDV0X3SZ3KJNY', {
+  action: 'member.role_updated',
+  occurredAt: new Date(),
+  actor: { type: 'user', id: 'usr_ada', name: 'Ada Moreau' },
+  targets: [{ type: 'member', id: 'usr_lin', name: 'Lin Park' }],
+  context: { location: '203.0.113.24', userAgent: 'Mozilla/5.0' },
+  metadata: { from: 'member', to: 'admin' },
+});
+```
+
+These are two systems. If your process stops after the commit and before the request, Lin is an admin and the log does
+not say so. The usual fix is an **outbox**: save the event in a table of your own, in the same transaction, and let a
+job send it. A retry is safe: when a request repeats the same event with the same
+[idempotency key](https://workos.com/docs/audit-logs#idempotency), WorkOS does not store it twice.
+
+With Auditeur, the entry is a row in your own database, so the transaction covers both:
+
+```ts twoslash title="With Auditeur"
+import { drizzleAdapter } from '@auditeur/postgres/drizzle';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { eq } from 'drizzle-orm';
+import { pgTable, text } from 'drizzle-orm/pg-core';
+import { drizzle } from 'drizzle-orm/postgres';
+const members = pgTable('members', { id: text().primaryKey(), role: text().notNull() });
+const db = drizzle(process.env.DATABASE_URL!);
+const audit = auditeur({
+  database: drizzleAdapter(db),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+await db.transaction(async (tx) => {
+  await tx.update(members).set({ role: 'admin' }).where(eq(members.id, 'usr_lin'));
+
+  await audit.log.MemberRoleUpdated({
+    tx,
+    tenantId: 'tenant_acme',
+    actor: {
+      type: 'user',
+      user: { id: 'usr_ada', email: 'ada@acme.dev', name: 'Ada Moreau' },
+    },
+    target: { id: 'usr_lin', name: 'Lin Park' },
+    affectedUser: { id: 'usr_lin', email: 'lin@acme.dev', name: 'Lin Park' },
+    changes: { before: { role: 'member' }, after: { role: 'admin' } },
+  });
+});
+```
+
+If the transaction rolls back, neither the new role nor the entry is saved. The other side of this: the audit log uses
+your database's storage, and a write to the log can fail your transaction.
+
+## Who can change the log, and who can tell?
+
+With WorkOS, the log is out of reach of your own database. Someone who breaks into your database cannot edit the events
+that WorkOS holds. That is a real advantage of a separate system, and WorkOS
+[makes the same argument](https://workos.com/blog/audit-logs-are-a-product-feature) against audit events in an ordinary
+table of your app. What the docs do not describe is a way for you or your auditor to check that a stored event is
+unchanged.
+
+With Auditeur, the log sits in a database that you control, so an owner of that database can change rows. Auditeur makes
+the change show instead. Entries are linked in a hash chain, and the newest hash is signed with a key that your web app
+does not hold. This checks Acme's log:
+
+```ts twoslash title="Check the log"
+import { pgAdapter } from '@auditeur/postgres/pg';
+import { auditeur } from 'auditeur';
+import { MemberRoleUpdated } from 'auditeur/events/members';
+import { Pool } from 'pg';
+const audit = auditeur({
+  database: pgAdapter(new Pool({ connectionString: process.env.DATABASE_URL })),
+  events: { MemberRoleUpdated },
+  keys: { kek: process.env.AUDITEUR_KEK! },
+});
+// ---cut---
+const report = await audit.verify({ tenantId: 'tenant_acme' });
+
+console.log(report.ok, report.problems);
+```
+
+In a test, three role changes were logged and sealed. Then the triggers that protect the table were turned off, and the
+second entry was changed by hand. `report.ok` was `false`, and `report.problems` named the entry:
+
+```json title="report.problems"
+[{ "kind": "body_mismatch", "sequence": 2, "eventId": "01MAWH3CX9C6C8J9DY60S0MQ4T" }]
+```
+
+This protection starts when an entry is sealed, usually about a second after the commit, and only while the sealer runs.
+To catch someone who holds both the database and the signing key, you also need an [anchor](/docs/integrity/anchors/): a
+copy of each signed hash in storage that nobody can change. All limits are listed in the
+[threat model](/docs/integrity/threat-model/).
+
+## What does WorkOS Audit Logs cost?
+
+WorkOS lists [two prices](https://workos.com/pricing) for Audit Logs: $99 a month for each million events stored, and
+$125 a month for each SIEM connection. So at list price, 5 million stored events and 3 customers who stream to their
+SIEM cost 5 × $99 + 3 × $125 = $870 a month. Test environments are free, and yearly contracts have discounts. The count
+is of events stored, so a longer retention period costs more.
+
+Auditeur has no price. You pay for database storage, for a small process that runs the sealer, and with your time: you
+do the upgrades, watch the sealer, and back up the encryption key.
+
+## When to pick WorkOS
+
+- You want customers to see and stream their log soon, without building or running anything.
+- Your backend is in Python, Go, Ruby, Java or another language that is not TypeScript.
+- You use React or Vue, and do not want to build the audit log screen yourself.
+- You need a company behind the product: [a SOC 2 Type 2 report](https://workos.com/security), support plans and
+  uptime guarantees.
+- You already use WorkOS for sign-in. It can add [session and membership
+  events](https://workos.com/docs/audit-logs/platform-audit-logs) to the log by itself.
+
+## When to pick Auditeur
+
+- The log must stay in your own database, for example because your data may not leave a country or a network.
+- A change and its log entry must be saved together or not at all.
+- You want to give an auditor a file that they can [check on their own machine](/docs/integrity/verify/#bundles-proof-for-someone-who-does-not-trust-you).
+- You must delete one person's data and keep the rest of the log provable. The method is explained in
+  [Crypto-shredding](/guides/crypto-shredding/).
+- You can run a sealer, and you can work with an API that still changes.
+
+## Can you use both?
+
+Yes. WorkOS sells Single Sign-On and user management apart from Audit Logs, so you can sign people in with WorkOS and
+keep the audit log with Auditeur. Take the user and the organization from the WorkOS session, and pass them to Auditeur
+as the actor and the tenant in the [request context](/docs/getting-started/setup/#5-set-the-context-for-each-request).
+
+Sending the same events to both logs is rarely worth it: you then have two logs that can disagree.
+
+## Moving from WorkOS to Auditeur
+
+There is no import tool, and Auditeur's log starts on the day you install it. What you can do today:
+
+1. Add Auditeur next to WorkOS, and log each event in both for a short time.
+2. Export the old events from WorkOS as CSV files. One export covers one organization and
+   [at most 31 days](https://workos.com/docs/audit-logs/exporting-events), so a year takes 12 or more exports for each
+   customer. Do this before the retention period ends, because WorkOS then deletes the events.
+3. Keep those files for as long as your policy or your auditor asks.
+4. Ask customers who stream to a SIEM to set up the [stream](/docs/delivery/streams/) again in your app.
+5. Stop sending events to WorkOS.
+
+Next: [install Auditeur and log your first entry](/docs/getting-started/setup/), or see
+[how Auditeur compares with evlog](/compare/evlog/).

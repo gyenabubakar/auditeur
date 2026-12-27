@@ -6,5 +6,29 @@ icon: ph-scales
 draft: true
 ---
 
+An audit log tool can be a hosted service, a logger with audit features, or a library that writes to your own database.
+WorkOS Audit Logs is the first kind, evlog is the second, and Auditeur is the third. Use WorkOS if you want someone else
+to run it, evlog if you mainly need a logger, and Auditeur if the log must be in your database and match your data.
+
 These pages compare Auditeur with tools people look at next to it. Each one says when the other tool is the better
 choice, links its sources, and gives the date they were checked.
+
+|                                   | [WorkOS Audit Logs](/compare/workos/)                                                | [evlog](/compare/evlog/)                       | Auditeur                                                     |
+| --------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------ |
+| What it is                        | A hosted service                                                                     | A logger with audit events                     | An audit log library                                         |
+| Where the log is stored           | At WorkOS                                                                            | Where you send it: a file or a logging service | In your own Postgres, MySQL or SQLite                        |
+| Saved in one step with the change | No                                                                                   | No                                             | Yes, in one database transaction                             |
+| How you find a changed entry      | Not in the docs                                                                      | A hash chain; you write the check              | A signed hash chain, with a check built in                   |
+| A screen for your customers       | Yes, hosted                                                                          | Not in the docs of version 2                   | For SvelteKit only                                           |
+| Price                             | [$99 a month per million events, and $125 per SIEM link](https://workos.com/pricing) | Free, MIT                                      | Free, MIT                                                    |
+| Status                            | A paid product                                                                       | Stable                                         | Alpha, made by one person                                    |
+| Pick it when                      | You want a finished product                                                          | You need a logger, and audit events next to it | The log must stay in your database, and others must check it |
+
+Checked on 27 December 2026. The sources are on each page.
+
+## What about pgAudit and database triggers?
+
+These work in the database, not in your app. [pgAudit](https://github.com/pgaudit/pgaudit) writes the SQL statements
+that ran to the Postgres server log, and a trigger can save a copy of each changed row. Both also catch changes made
+outside your app, but neither knows which of your app's users made the change, unless your app tells the database. All
+of these are compared, with working SQL, in [Audit tables in Postgres](/guides/audit-tables/).
