@@ -54,8 +54,10 @@ Postgres backup, holds every table, so you cannot give one table a shorter life 
 the keys apart:
 
 - **Long-lived copies without the keys.** On Postgres, make the yearly copies with
-  [`pg_dump --exclude-table-data=auditeur_keys`](https://www.postgresql.org/docs/current/app-pgdump.html). To read one,
-  use it with the keys from your live database or from its newest backup.
+  [`pg_dump --exclude-table-data='*.auditeur_keys'`](https://www.postgresql.org/docs/current/app-pgdump.html). The `*.`
+  finds the table in every schema. To read a copy, use it with the keys from your live database or from its newest
+  backup, and first run `erase()` on the copy for each person erased since it was made. Without that, a search by email
+  still finds their entries.
 - **[Split storage](/docs/delivery/split-storage/).** `auditeur_keys` is in the **app** database, next to the outbox,
   and the log database has no keys at all. An erasure is then complete once the last backup of the app database that
   holds the key expires. Backups of the log database can be kept for as long as your own retention rules allow.
@@ -71,13 +73,20 @@ the keys apart:
 3. **Expect a report from your anchors**, if you use them. The restored log is older than the last checkpoint they hold. See
    [After a restore](/docs/integrity/anchors/#after-a-restore).
 
-The list of erasures is in the log itself (`action:data.erased`), so the restored database does not have the newest
-ones. Keep a list outside the database, for example your support tickets: the tenant ID, the person's ID and the
-request reference are enough. Then run this for each line:
+The erasures and redactions are in the log itself (`action:data.erased` and `action:data.redacted`), so the restored
+database does not have the newest ones. Keep a list outside the database, for example in your support tickets. For an
+erasure, note the tenant ID, the person's ID and the request reference, and run this for each one:
 
 ```bash
 AUDITEUR_KEK=… npx auditeur erase --tenant tenant_acme --subject usr_lin \
   --ref DSR-889 --by ops:jon
+```
+
+For a redaction, note the tenant ID, the entry's ID and the reason:
+
+```bash
+AUDITEUR_KEK=… npx auditeur redact --tenant tenant_acme --entry <entry ID> \
+  --reason "A password in the metadata" --by ops:jon
 ```
 
 An erasure covers one [tenant](/docs/getting-started/how-it-works/#tenant). A person who is in two tenants needs one in

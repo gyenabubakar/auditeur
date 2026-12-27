@@ -513,8 +513,17 @@ A client that asked for `info` gets this before the tool's result:
 }
 ```
 
-With the SDK v1, declare the same capability and call `server.sendLoggingMessage({ level, logger, data })`. In a stdio
-server, never log with `console.log()`: it writes to `stdout`, which
+Behind `createMcpHandler`, each request gets a new server, so a `logging/setLevel` from an older client is forgotten after
+that request. Such a client gets every message.
+
+With the SDK v1, declare the same capability. What you call depends on the transport:
+
+- **stdio:** `server.sendLoggingMessage({ level, logger, data })`.
+- **HTTP:** that message is dropped, without an error. In the tool, call
+  `extra.sendNotification({ method: 'notifications/message', params: { level, logger, data } })` instead, and leave out
+  `enableJsonResponse: true`: a JSON response cannot carry log messages.
+
+In a stdio server, never log with `console.log()`: it writes to `stdout`, which
 [may hold only MCP messages](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio). Use
 `console.error()`, which writes to `stderr`.
 

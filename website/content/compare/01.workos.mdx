@@ -135,7 +135,7 @@ second entry was changed by hand. `report.ok` was `false`, and `report.problems`
 
 This protection starts when an entry is sealed, usually about a second after the commit, and only while the sealer runs.
 To catch someone who holds both the database and the signing key, you also need an [anchor](/docs/integrity/anchors/): a
-copy of each signed hash in storage that nobody can change. All limits are listed in the
+copy of each signed hash in storage that the owner of the database cannot change. All limits are listed in the
 [threat model](/docs/integrity/threat-model/).
 
 ## What does WorkOS Audit Logs cost?

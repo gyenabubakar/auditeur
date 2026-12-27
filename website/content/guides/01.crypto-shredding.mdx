@@ -341,7 +341,7 @@ You can do four things about it:
   the keys, can stay in backups for years. A physical Postgres backup always holds the
   [whole cluster](https://www.postgresql.org/docs/current/continuous-archiving.html), so either keep the key table in
   a database server of its own, or make the long-lived copies with
-  [`pg_dump --exclude-table-data=person_keys`](https://www.postgresql.org/docs/current/app-pgdump.html).
+  [`pg_dump --exclude-table-data='*.person_keys'`](https://www.postgresql.org/docs/current/app-pgdump.html).
 - **Run the erasures again after a restore.** Keep a list of erased person IDs outside the database. After you restore
   a backup, destroy those keys again before any user or job can read from it.
 - **Never store the KEK with the backups.** Without it, a stolen backup shows nothing that was encrypted.

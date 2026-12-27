@@ -29,6 +29,11 @@
     "queries": [],
     "errors": []
   },
+  "03cb86fb25fcbd1c": {
+    "code": "import { createPublicKey, verify } from 'node:crypto';\nimport { readFile } from 'node:fs/promises';\nimport pg from 'pg';\n\nconst pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });\nconst publicKey = createPublicKey(process.env.PUBLIC_KEY!);\n\nconst file = process.argv[2]!;\nconst { statement, signature } = JSON.parse(await readFile(file, 'utf8'));\n\nif (!verify(null, Buffer.from(statement), publicKey, Buffer.from(signature, 'base64'))) {\n  throw new Error(`${file} was not signed with this key`);\n}\n\nfor (const head of JSON.parse(statement).heads) {\n  const { rows } = await pool.query(\n    `select encode(hash, 'hex') as hash from audit.entries where tenant_id = $1 and seq = $2`,\n    [head.tenant_id, head.seq],\n  );\n  const same = rows[0]?.hash === head.hash;\n  console.log(head.tenant_id, head.seq, same ? 'same hash' : 'HISTORY WAS CHANGED');\n}\n\nawait pool.end();",
+    "queries": [],
+    "errors": []
+  },
   "048d762b1cc17087": {
     "code": "import { AuditAdapterError } from 'auditeur';\n\nexport function canRetry(error: unknown): boolean {\n  return error instanceof AuditAdapterError && (error.code === '40001' || error.code === '40P01');\n}",
     "queries": [],
@@ -856,6 +861,11 @@
     "queries": [],
     "errors": []
   },
+  "8f41747d1c7c865c": {
+    "code": "import { createPrivateKey, sign } from 'node:crypto';\nimport { writeFile } from 'node:fs/promises';\nimport pg from 'pg';\n\nconst pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });\nconst privateKey = createPrivateKey(process.env.SIGNING_KEY!);\n\nconst { rows: heads } = await pool.query(\n  `select tenant_id, seq, encode(hash, 'hex') as hash from audit.heads where seq > 0`,\n);\n\nconst statement = JSON.stringify({ signedAt: new Date().toISOString(), heads });\nconst signature = sign(null, Buffer.from(statement), privateKey).toString('base64');\n\nconst file = `heads-${Date.now()}.json`;\n\nawait writeFile(file, JSON.stringify({ statement, signature }), { flag: 'wx' });\nconsole.log(file);\nawait pool.end();",
+    "queries": [],
+    "errors": []
+  },
   "8f7a33c99b8b7dbe": {
     "code": "import { database } from './db';\nimport { auditeur } from 'auditeur';\nimport { MemberRoleUpdated } from 'auditeur/events/members';\n\nexport const audit = auditeur({\n  database,\n  events: { MemberRoleUpdated },\n  keys: { kek: process.env.AUDITEUR_KEK! },\n  dev: process.env.NODE_ENV !== 'production' && {\n    auditedTables: ['members', 'api_keys', 'workspace_settings'],\n  },\n});",
     "queries": [],
@@ -982,11 +992,6 @@
     "queries": [],
     "errors": []
   },
-  "a3e914e44d6fe01f": {
-    "code": "import { createPrivateKey, sign } from 'node:crypto';\nimport { writeFile } from 'node:fs/promises';\nimport pg from 'pg';\n\nconst pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });\nconst privateKey = createPrivateKey(process.env.SIGNING_KEY!);\n\nconst { rows: heads } = await pool.query(\n  `select tenant_id, seq, encode(hash, 'hex') as hash from audit.heads where seq > 0`,\n);\n\nconst statement = JSON.stringify({ signedAt: new Date().toISOString(), heads });\nconst signature = sign(null, Buffer.from(statement), privateKey).toString('base64');\n\nawait writeFile('heads.json', JSON.stringify({ statement, signature }));\nawait pool.end();",
-    "queries": [],
-    "errors": []
-  },
   "a4491c643bfe7840": {
     "code": "import { createWriteStream } from 'node:fs';\nimport { Readable } from 'node:stream';\nimport { pipeline } from 'node:stream/promises';\n\nawait pipeline(\n  Readable.from(audit.exportBundle({ tenantId: 'tenant_acme', from: 1, to: 5000 })),\n  createWriteStream('acme.ndjson'),\n);",
     "queries": [],
@@ -1031,11 +1036,6 @@
         "text": "(alias) const FILTER_KEYS: readonly (\"actor\" | \"actor_type\" | \"action\" | \"outcome\" | \"affected_user\" | \"target\" | \"changed\" | \"country\" | \"request_id\" | \"call\" | \"agent\" | \"agent_name\" | \"created\" | \"sealed\")[]\nimport FILTER_KEYS"
       }
     ],
-    "errors": []
-  },
-  "ac3add853ebe2232": {
-    "code": "import { createPublicKey, verify } from 'node:crypto';\nimport { readFile } from 'node:fs/promises';\nimport pg from 'pg';\n\nconst pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });\nconst publicKey = createPublicKey(process.env.PUBLIC_KEY!);\n\nconst { statement, signature } = JSON.parse(await readFile('heads.json', 'utf8'));\n\nif (!verify(null, Buffer.from(statement), publicKey, Buffer.from(signature, 'base64'))) {\n  throw new Error('heads.json was not signed with this key');\n}\n\nfor (const head of JSON.parse(statement).heads) {\n  const { rows } = await pool.query(\n    `select encode(hash, 'hex') as hash from audit.entries where tenant_id = $1 and seq = $2`,\n    [head.tenant_id, head.seq],\n  );\n  const same = rows[0]?.hash === head.hash;\n  console.log(head.tenant_id, head.seq, same ? 'same hash' : 'HISTORY WAS CHANGED');\n}\n\nawait pool.end();",
-    "queries": [],
     "errors": []
   },
   "adabdea86e62bcbb": {
