@@ -274,6 +274,8 @@ Every column that matters must be in this list. A column that is not in it can b
 Last, a trigger links each new entry to the one before it:
 
 ```sql
+begin;
+
 create function audit.link_entry() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
@@ -291,6 +293,10 @@ begin
   return new;
 end;
 $$;
+
+revoke execute on function audit.link_entry() from public;
+
+commit;
 ```
 
 The important words are `for update`. They lock the tenant's row in `audit.heads`
@@ -299,12 +305,11 @@ writer waits there, and then reads the new hash. If you use the `repeatable read
 [stops the second writer with an error](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-REPEATABLE-READ)
 instead, and your app has to try again.
 
-`security definer` runs the function as its owner, `log_owner`, so the app needs no rights on `audit.heads`. Now turn it
-on, and let no other role use the function for a trigger:
+`security definer` runs the function as its owner, `log_owner`, so the app needs no rights on `audit.heads`. The
+`revoke` stops other roles from using the function for a trigger of their own. It is in the same transaction, because a
+trigger that someone adds before the `revoke` keeps working after it. Now turn it on:
 
 ```sql
-revoke execute on function audit.link_entry() from public;
-
 create trigger link_entry before insert on audit.entries
   for each row execute function audit.link_entry();
 ```

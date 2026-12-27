@@ -520,8 +520,9 @@ With the SDK v1, declare the same capability. What you call depends on the trans
 
 - **stdio:** `server.sendLoggingMessage({ level, logger, data })`.
 - **HTTP:** in a server without sessions, that message is dropped, without an error. In the tool, call
-  `extra.sendNotification({ method: 'notifications/message', params: { level, logger, data } })` instead, and leave out
-  `enableJsonResponse: true`: a JSON response cannot carry log messages.
+  `await extra.sendNotification({ method: 'notifications/message', params: { level, logger, data } })` instead. Without
+  the `await`, the response can close before the message is sent. Leave out `enableJsonResponse: true` too: a JSON
+  response cannot carry log messages.
 
 In a stdio server, never log with `console.log()`: it writes to `stdout`, which
 [may hold only MCP messages](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio). Use

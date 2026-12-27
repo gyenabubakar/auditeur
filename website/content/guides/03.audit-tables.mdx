@@ -172,6 +172,8 @@ One function works for every table that has an `id` column. It turns the old and
 update it keeps only the columns that changed:
 
 ```sql title="One trigger function for many tables"
+begin;
+
 create function audit_row() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -198,6 +200,8 @@ begin
 end $$;
 
 revoke execute on function audit_row() from public;
+
+commit;
 ```
 
 Four details are easy to miss:
@@ -207,7 +211,8 @@ Four details are easy to miss:
 - `security definer` runs the function with the rights of its owner, so your app needs no right to write to
   `row_changes` itself.
 - The `revoke` matters because of that. Without it, any database user can put this function on a temporary table of
-  their own, and write false entries through it. Triggers you create as the owner still work.
+  their own, and write false entries through it. Triggers you create as the owner still work. Keep the function and the
+  `revoke` in one transaction: a trigger that someone adds between the two keeps working after the `revoke`.
 - `nullif(…, '')` is needed because, after a transaction that set `app.user_id`, the setting is an empty string on that
   connection, not `null`.
 
@@ -363,6 +368,8 @@ extension, which comes with Postgres. The `insert` copies the rows you already h
 A trigger closes the old version and starts the new one:
 
 ```sql title="Keep every version"
+begin;
+
 create function keep_member_version() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -386,6 +393,8 @@ revoke execute on function keep_member_version() from public;
 create trigger members_history
 after insert or delete or update of name, email, role on members
 for each row execute function keep_member_version();
+
+commit;
 ```
 
 It uses `clock_timestamp()`, not `now()`. `now()` is when the transaction started, so a slow transaction could end a
