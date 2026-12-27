@@ -5,4 +5,425 @@ description: 'Crypto-shredding deletes data by destroying its encryption key. Ho
 draft: true
 ---
 
-Draft.
+import Figure from '$components/docs/figure.astro';
+import KeyBackups from '$components/docs/figures/guides/crypto-key-backups.svelte';
+import KeyWrapping from '$components/docs/figures/postgres/key-wrapping.svelte';
+
+Crypto-shredding means deleting data by destroying the key it was encrypted with. The encrypted bytes stay where they
+are, but nobody can read them any more. It is also called crypto erase or cryptographic erasure.
+
+You need it when you must be able to delete some data, but it is stored in a place you cannot or may not edit:
+
+- an [append-only log](/guides/append-only-log/), or an audit log where each row holds a hash of the row before it, so
+  an edit breaks the chain;
+- an event store, where old events are never rewritten;
+- a Kafka topic, where producers only add records;
+- backups, where taking one person out of every old copy is hard.
+
+If you can delete the row, delete the row. That is simpler, and [other ways](#alternatives) may fit better too.
+
+## How crypto-shredding works
+
+You use two levels of keys:
+
+- **A data key for each person.** Everything about Lin is encrypted with Lin's key, everything about Sam with Sam's.
+- **One key-encryption key (KEK).** It encrypts ("wraps") the data keys, so the database never holds a data key in
+  plain form. The KEK lives outside the database, in a secret store or a key management service (KMS). Using a key to
+  protect other keys is called envelope encryption.
+
+To erase Lin, you destroy Lin's data key. Every value under it becomes unreadable at once, in every row, and no log row
+is touched.
+
+<Figure caption="One key-encryption key wraps three data keys, and each data key encrypts one person's values in the log. Press a data key to destroy it: only that person's values turn unreadable. The table names at the bottom are the ones Auditeur uses.">
+  <KeyWrapping client:visible />
+</Figure>
+
+## Crypto-shredding in Postgres and TypeScript
+
+This example needs no library except a Postgres client. The encryption is
+[WebCrypto](https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto), which is built into Node.js.
+
+### The tables
+
+One table for the keys, which you can change, and one for the log, which you only insert into:
+
+```sql title="schema.sql"
+create table person_keys (
+  id uuid primary key,
+  person_id text not null,
+  wrapped bytea, -- the data key, encrypted with the KEK; null once destroyed
+  destroyed_at timestamptz
+);
+
+-- A person has at most one live key.
+create unique index one_live_key on person_keys (person_id) where wrapped is not null;
+
+create table events (
+  id uuid primary key,
+  at timestamptz not null default now(),
+  person_id text not null,
+  action text not null,
+  key_id uuid not null references person_keys (id),
+  iv bytea not null,
+  personal bytea not null -- encrypted JSON: email, IP address, …
+);
+```
+
+`person_id` and `action` stay in plain text, because the log must still say what happened after an erasure. So
+`person_id` must be an opaque ID such as `usr_lin`, never an email.
+
+### One key per person
+
+Import the KEK once, and write two helpers: one finds a person's live key, the other opens ("unwraps") a stored key
+with the KEK:
+
+```ts twoslash title="keys.ts"
+// Fits a pg pool, and a pg client inside a transaction.
+export interface Db {
+  query(sql: string, values?: unknown[]): Promise<{ rows: any[] }>;
+}
+
+const { subtle } = globalThis.crypto;
+const bytes = Buffer.from(process.env.KEK!, 'base64'); // 32 random bytes
+const kekUses = ['wrapKey', 'unwrapKey'] as const;
+const kek = await subtle.importKey('raw', bytes, 'AES-KW', false, kekUses);
+
+async function liveKey(db: Db, personId: string) {
+  const { rows } = await db.query(
+    `select id, wrapped from person_keys
+     where person_id = $1 and wrapped is not null`,
+    [personId],
+  );
+
+  return rows[0];
+}
+
+export function unwrap(wrapped: Uint8Array<ArrayBuffer>) {
+  const uses = ['encrypt', 'decrypt'] as const;
+
+  return subtle.unwrapKey('raw', wrapped, kek, 'AES-KW', 'AES-GCM', false, uses);
+}
+```
+
+To make a KEK for a test, run `openssl rand -base64 32`. The first event about a person creates their data key, and
+`wrapKey` encrypts it with the KEK before it goes to the database:
+
+```ts twoslash title="keys.ts"
+interface Db {
+  query(sql: string, values?: unknown[]): Promise<{ rows: any[] }>;
+}
+const { subtle } = globalThis.crypto;
+declare const kek: CryptoKey;
+declare function liveKey(db: Db, personId: string): Promise<any>;
+declare function unwrap(wrapped: Uint8Array<ArrayBuffer>): Promise<CryptoKey>;
+// ---cut---
+export async function keyForWriting(db: Db, personId: string) {
+  let row = await liveKey(db, personId);
+
+  if (row === undefined) {
+    const algorithm = { name: 'AES-GCM', length: 256 };
+    const fresh = await subtle.generateKey(algorithm, true, ['encrypt', 'decrypt']);
+    const wrapped = Buffer.from(await subtle.wrapKey('raw', fresh, kek, 'AES-KW'));
+
+    await db.query(
+      `insert into person_keys (id, person_id, wrapped)
+       values ($1, $2, $3) on conflict do nothing`,
+      [crypto.randomUUID(), personId, wrapped],
+    );
+    row = await liveKey(db, personId);
+  }
+
+  return { id: row.id as string, key: await unwrap(row.wrapped) };
+}
+```
+
+Two requests may create the first key at the same moment. The unique index lets one of them win, and
+`on conflict do nothing` makes the other one read the winner's key.
+
+### Encrypt on write
+
+Encrypt the personal part of the event with AES-256-GCM, and store the result with the ID of the key:
+
+```ts twoslash title="log.ts"
+// @filename: keys.ts
+export interface Db {
+  query(sql: string, values?: unknown[]): Promise<{ rows: any[] }>;
+}
+export declare function keyForWriting(db: Db, personId: string): Promise<{ id: string; key: CryptoKey }>;
+// @filename: log.ts
+// ---cut---
+import { type Db, keyForWriting } from './keys';
+
+// Ties a ciphertext to its row, so it cannot be moved to another one.
+function gcm(iv: Uint8Array<ArrayBuffer>, ...row: string[]) {
+  const additionalData = new TextEncoder().encode(JSON.stringify(row));
+
+  return { name: 'AES-GCM', iv, additionalData };
+}
+
+export async function addEvent(db: Db, personId: string, action: string, personal: object) {
+  const id = crypto.randomUUID();
+  const { id: keyId, key } = await keyForWriting(db, personId);
+  const iv = crypto.getRandomValues(new Uint8Array(12)); // new every time
+  const plain = new TextEncoder().encode(JSON.stringify(personal));
+  const sealed = await crypto.subtle.encrypt(gcm(iv, id, personId, keyId), key, plain);
+
+  await db.query(
+    `insert into events (id, person_id, action, key_id, iv, personal)
+     values ($1, $2, $3, $4, $5, $6)`,
+    [id, personId, action, keyId, iv, Buffer.from(sealed)],
+  );
+
+  return id;
+}
+```
+
+Two details matter here:
+
+- **The IV is new each time.** The IV is a random value that makes each encryption different. It is not secret. If
+  AES-GCM ever uses the same IV twice with one key, its protection breaks
+  ([NIST SP 800-38D](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-38d.pdf), section 8). With
+  random IVs, the same section allows at most 2³² encryptions per key. One key per person keeps you far below that.
+- **The additional data ties each value to its row.** AES-GCM checks it when it decrypts. If someone copies Lin's
+  encrypted value into another row, decryption fails there.
+
+### Read, and erase
+
+A read joins the event with its key. When the key is gone, say so, and do not return `null`: "erased" and "never there"
+are different facts.
+
+```ts twoslash title="log.ts"
+// @filename: keys.ts
+export interface Db {
+  query(sql: string, values?: unknown[]): Promise<{ rows: any[] }>;
+}
+export declare function unwrap(wrapped: Uint8Array<ArrayBuffer>): Promise<CryptoKey>;
+// @filename: log.ts
+import type { Db } from './keys';
+declare function gcm(iv: Uint8Array<ArrayBuffer>, ...row: string[]): AesGcmParams;
+// ---cut---
+import { unwrap } from './keys';
+
+export async function readEvent(db: Db, id: string) {
+  const { rows } = await db.query(
+    `select e.*, k.wrapped from events e
+     join person_keys k on k.id = e.key_id where e.id = $1`,
+    [id],
+  );
+  const { person_id, action, key_id, iv, personal, wrapped } = rows[0];
+
+  if (wrapped === null) return { person_id, action, personal: 'erased' };
+
+  const key = await unwrap(wrapped);
+  const bytes = await crypto.subtle.decrypt(gcm(iv, id, person_id, key_id), key, personal);
+  const plain = JSON.parse(new TextDecoder().decode(bytes));
+
+  return { person_id, action, personal: plain };
+}
+```
+
+The erasure is one small update, however many events the person has. Keep the key's row, so you can show when it was
+destroyed:
+
+```ts twoslash title="erase.ts"
+// @filename: keys.ts
+export interface Db {
+  query(sql: string, values?: unknown[]): Promise<{ rows: any[] }>;
+}
+// @filename: erase.ts
+// ---cut---
+import type { Db } from './keys';
+
+export async function erasePerson(db: Db, personId: string) {
+  await db.query(
+    `update person_keys set wrapped = null, destroyed_at = now()
+     where person_id = $1 and wrapped is not null`,
+    [personId],
+  );
+}
+```
+
+### Try it
+
+Write one event about Lin and one about Sam, then erase Lin:
+
+```ts twoslash title="demo.ts"
+// @filename: keys.ts
+export interface Db {
+  query(sql: string, values?: unknown[]): Promise<{ rows: any[] }>;
+}
+// @filename: log.ts
+import type { Db } from './keys';
+export declare function addEvent(db: Db, personId: string, action: string, personal: object): Promise<string>;
+export declare function readEvent(db: Db, id: string): Promise<{ person_id: any; action: any; personal: any }>;
+// @filename: erase.ts
+import type { Db } from './keys';
+export declare function erasePerson(db: Db, personId: string): Promise<void>;
+// @filename: demo.ts
+// ---cut---
+import { Pool } from 'pg';
+import { erasePerson } from './erase';
+import { addEvent, readEvent } from './log';
+
+const db = new Pool({ connectionString: process.env.DATABASE_URL });
+const lin = await addEvent(db, 'usr_lin', 'member.joined', { email: 'lin@acme.dev' });
+const sam = await addEvent(db, 'usr_sam', 'member.joined', { email: 'sam@acme.dev' });
+
+console.log(await readEvent(db, lin));
+await erasePerson(db, 'usr_lin');
+console.log(await readEvent(db, lin));
+console.log(await readEvent(db, sam));
+await db.end();
+```
+
+Lin's email is there before the erasure and gone after it. Sam's event is not affected:
+
+```text title="Output"
+{
+  person_id: 'usr_lin',
+  action: 'member.joined',
+  personal: { email: 'lin@acme.dev' }
+}
+{ person_id: 'usr_lin', action: 'member.joined', personal: 'erased' }
+{
+  person_id: 'usr_sam',
+  action: 'member.joined',
+  personal: { email: 'sam@acme.dev' }
+}
+```
+
+The two rows in `events` are the same bytes as before. If the log has a hash chain over the stored rows, the chain
+still verifies, because it covers the encrypted value and not the email.
+
+## What people get wrong
+
+**One key for everybody.** Then you can only erase everybody. You need a key for each thing you may have to delete on
+its own: usually a person, sometimes a customer account or one record.
+
+**The same data in other places.** The key does nothing for a copy in plain text. Look in application logs, error
+reports, search indexes, caches, analytics, emails and exports.
+
+**Personal data in fields you did not encrypt.** An email used as a user ID, a name in a free-text note, a file name, a
+URL with a query string. Free text can name anyone, so encrypt it with a key of its own for each entry.
+
+**A plain hash of the email, kept for search.** Emails are easy to guess: hash a list of known addresses and compare.
+Use a keyed hash (HMAC) with a secret key, and delete the hash when you erase the person.
+
+**Key caches.** A key for each read costs a query or a call to the KMS, so apps keep keys in memory. A server that has
+Lin's key cached can still read her data after the erasure. Give the cache a short lifetime, such as one minute, and
+count that time as part of the erasure.
+
+**A new key right after the erasure.** In the example above, the next event about Lin creates a new key, and its data
+is readable. A job that was waiting in a queue can do this. Decide if that is right for you, or refuse to write personal
+data about an erased person.
+
+**The old row version.** In Postgres, an `UPDATE` does not remove the old version of the row at once;
+[`VACUUM`](https://www.postgresql.org/docs/current/routine-vacuuming.html) frees that space later. The old wrapped key
+can also stay in the write-ahead log and its archive. It is still wrapped, so it is useless without the KEK. That is a
+good reason to keep the KEK out of the database and its backups.
+
+**No plan for the KEK.** Lose it and you have shredded everybody. Back it up, in a different place from the database.
+
+## Backups: when is the erasure complete?
+
+A backup made before the erasure still holds Lin's wrapped key. Restore it, give the app the KEK, and her data is
+readable again. We tried this with the example above: a copy of the database from before `erasePerson()` returned
+`lin@acme.dev` again.
+
+So **the erasure is complete when the last copy of the key is gone**, not when you run the update.
+
+<Figure caption="Lin's key is destroyed on day 0, and nightly backups are kept for 7 days. Move the slider: each day one more backup that holds her key expires. After 7 days no copy is left, and the erasure is complete.">
+  <KeyBackups client:visible />
+</Figure>
+
+You can do four things about it:
+
+- **Give the keys a short backup life.** Keep the backups that hold keys for, say, 30 days. The log itself, without
+  the keys, can stay in backups for years. A physical Postgres backup always holds the
+  [whole cluster](https://www.postgresql.org/docs/current/continuous-archiving.html), so either keep the key table in
+  a database server of its own, or make the long-lived copies with
+  [`pg_dump --exclude-table-data=person_keys`](https://www.postgresql.org/docs/current/app-pgdump.html).
+- **Run the erasures again after a restore.** Keep a list of erased person IDs outside the database. After you restore
+  a backup, destroy those keys again before any user or job can read from it.
+- **Never store the KEK with the backups.** Without it, a stolen backup shows nothing that was encrypted.
+- **Replace the KEK, if you cannot wait.** Wrap every live data key with a new KEK, then destroy the old one. The
+  wrapped keys in all older backups can then no longer be opened, Lin's included. To use an old copy of the log, you
+  combine it with the current key table. If you lose that table and its newer backups too, everything encrypted is
+  lost.
+
+If the data keys are in a KMS, read how it deletes them. AWS KMS, for example, makes you
+[wait 7 to 30 days](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html) before a key is really
+deleted, and you can cancel the deletion until then.
+
+## Does crypto-shredding count as deletion under the GDPR?
+
+**There is no rule that says yes for every case.** The GDPR does not define "erasure", and does not mention destroying
+a key. European authorities describe key destruction as useful, with conditions and doubts. The EDPB (the board of all
+EU data protection authorities) and the CNIL write about blockchains, the Belgian authority and NIST about storage
+media. None of these texts is about an audit log in your own database.
+
+This is what they say on 27 December 2026. It is not legal advice: ask your lawyer or data protection officer about
+your own case.
+
+| Source                                                                                                                                                                                      | What it says                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [GDPR, Article 17](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng#art_17)                                                                                                                | A person can have their data erased "without undue delay" when one of six grounds applies. Paragraph 3 lists exceptions, such as a legal duty to keep the data, or legal claims.                                                                                                                                   |
+| [GDPR, Recital 26](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng#rct_26)                                                                                                                | Data is anonymous when the person can no longer be identified, by you or by someone else, with any means reasonably likely to be used. Anonymous data is outside the GDPR.                                                                                                                                         |
+| [EDPB, Guidelines 02/2025 on blockchain](https://www.edpb.europa.eu/system/files/2026-07/edpb_guidelines_202502_blockchain_v2_en.pdf), version 2.0, July 2026, paragraphs 51 and 102 to 104 | Once the key is deleted, the encrypted data cannot be understood, unless the algorithm is broken one day or the key had leaked before. Encrypted personal data is still personal data. The guidelines advise against putting it on a blockchain, even encrypted, because erasure requests are hard to meet there.  |
+| [CNIL (France), Blockchain](https://www.cnil.fr/sites/default/files/atoms/files/blockchain_en.pdf), September 2018, pages 8 and 9                                                           | For data encrypted with strong algorithms and keys, you can make it practically inaccessible, which comes closer to the effects of erasure. Strictly, it is not erasure, because the data still exists. Whether it is equal under the GDPR should be evaluated.                                                    |
+| [Data Protection Authority (Belgium), Recommendation 03/2020](https://www.autoriteprotectiondonnees.be/publications/recommendation-n-03-2020-of-11-december-2020.pdf), section 3.2.4        | Encryption followed by the final destruction of the key is a technique to sanitise a storage medium. The algorithm must be strong, and the key must not be recoverable anywhere, backups included. It recommends to overwrite the medium afterwards as well.                                                       |
+| [NIST SP 800-88 Rev. 2 (US)](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-88r2.pdf), September 2025, section 3.2                                                       | Cryptographic erase is an accepted way to purge storage media, under conditions: strong encryption, no plain text stored before, and every copy of the key destroyed. It warns not to trust it when keys were backed up, unless you know well where those copies are. It is a security guideline, not privacy law. |
+
+For backups, the EDPB's [report on the right to erasure](https://www.edpb.europa.eu/system/files/documents/2026-02/edpb_cef-report_2025_right-to-erasure_en.pdf)
+(February 2026, section 4.2.6) says it is not always advisable to change a backup. Then you should keep track of the
+erasure requests and apply them to the restored system. The report also says the EDPB may give more guidance on this,
+so check for news.
+
+### What helps your case
+
+- Write down why you cannot delete the rows, and why you chose this method.
+- Say in your privacy notice how long erased data can stay in backups.
+- Answer the person within one month. The GDPR allows two more months for complex cases
+  ([Article 12(3)](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng#art_12)).
+- Keep a record of each erasure: when, which key, on which request, and no name or email in it.
+- Clean up what still points to the person. If your `users` table maps `usr_lin` to Lin, the log row is still about
+  her: that is pseudonymous data, which the GDPR treats as personal data
+  ([Recital 26](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng#rct_26)).
+
+## The limits of cryptographic erasure
+
+- **It only works for data you encrypted from the start.** You cannot shred a row that was written in plain text.
+- **What is not encrypted stays.** The ID, the action and the time are still there.
+- **The ciphertext stays.** If the algorithm is broken one day, or the key was copied before, the data can be read. For
+  data that must stay secret for decades, NIST says this method may not be acceptable (section 3.2.2).
+- **You cannot search encrypted values.** `where email = …` does not work. You need a keyed hash next to the value.
+- **Every read needs a key.** That is one more table, one more join and one more secret that must not be lost.
+- **It is hard to prove.** You can show that you destroyed a key. You cannot prove that nobody copied it before.
+
+## Alternatives
+
+| Way                                                                | Good when                                                                                                                      | The cost                                                                                     |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| Delete the row                                                     | You are allowed to change the table. For most tables, this is the right answer.                                                | It breaks a hash chain, and backups still hold the row.                                      |
+| Store only an ID in the log                                        | You can look up the name when someone reads the log, in a normal table where you can delete it.                                | The log shows today's name, not the name at the time. After an erasure, only the ID is left. |
+| Short retention                                                    | You can delete all old entries after, for example, 90 days, by dropping whole partitions.                                      | You lose the history for everybody. A person must wait until then, so it may be too slow.    |
+| Kafka [log compaction](https://kafka.apache.org/41/design/design/) | The topic is compacted and each person's records use their ID as the key. A record with an empty value deletes the older ones. | Only the newest record for each key is kept, so it is not a full history.                    |
+
+Storing only an ID is the simplest of these for a new log. Use crypto-shredding when the log must keep the name, the
+email or the IP address as they were at that moment.
+
+## How Auditeur does it
+
+[Auditeur](/docs/getting-started/) is an open-source audit log library for TypeScript, and crypto-shredding is part of
+it:
+
+- **A key per person, in each tenant.** The names, emails and IP addresses of the people in an entry are encrypted
+  before the entry is written. You mark your own fields with
+  [`pii()`](/docs/getting-started/how-it-works/#personal-data-markers).
+- **Wrapped keys in `auditeur_keys`.** The [KEK](/docs/getting-started/how-it-works/#kek-and-data-keys) stays outside
+  the database, and you can [replace it](/docs/production/rotating-the-kek/).
+- **One call to erase.** `audit.erase({ tenantId, subjectId })` destroys the person's key, removes them from the email
+  search, and writes an entry that the erasure happened. See [privacy requests](/docs/privacy/requests/).
+- **The hash chain still verifies**, because it covers the encrypted bytes. See [Privacy](/docs/privacy/).
+- **Keys apart from the log.** With [split storage](/docs/delivery/split-storage/), the log database holds no keys, so
+  its backups can be kept longer. What to do about backups is in [Backups](/docs/production/backups/).
