@@ -30,14 +30,24 @@ jobs:
       should_run: ${{ steps.filter.outputs.should_run }}
     steps:
       - id: filter
-        name: Skip merged pull request pushes
+        name: Skip merged pull request pushes and version pull requests
         env:
           EVENT_NAME: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
           REPOSITORY: ${{ github.repository }}
           SHA: ${{ github.sha }}
         shell: bash
         run: |
+          # The Release workflow writes this branch: only versions and changelogs, on tested code.
+          # A fork can give its branch the same name, so the repository has to match too.
+          if [[ "$HEAD_REF" == "changeset-release/main" && "$HEAD_REPOSITORY" == "$REPOSITORY" ]]; then
+            echo "This is the version pull request; skipping CI."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           if [[ "$EVENT_NAME" != "push" ]]; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
             exit 0
