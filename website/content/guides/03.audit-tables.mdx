@@ -2,7 +2,6 @@
 title: 'Audit tables in Postgres: triggers, pgAudit, CDC or your app'
 sidebarTitle: 'Audit tables in Postgres'
 description: 'A good Postgres audit table with working SQL, what goes wrong with it, and how triggers, history tables, pgAudit, CDC and app-level logging compare.'
-draft: true
 ---
 
 import Figure from '$components/docs/figure.astro';
@@ -94,8 +93,8 @@ create index audit_log_target on audit_log (tenant_id, target_type, target_id, o
 create index audit_log_actor  on audit_log (tenant_id, actor_id, occurred_at desc);
 ```
 
-The second one matters most and is often missing. We tested it on a table of 200,000 entries, 10,000 of them for one
-customer, with only one entry about the member we asked for. With only the first index, Postgres read all 10,000 entries of
+The second one matters most and is often missing. This was tested on a table of 200,000 entries, 10,000 of them for
+one customer, with a single entry about the member in the question. With only the first index, Postgres read all 10,000 entries of
 the customer to find that one. With the second index, it read one.
 
 ### Write an entry and read it back
@@ -324,7 +323,7 @@ ERROR:  set app.user_id before you change members
 - **What happened while it was off.** The owner of the table can run `alter table members disable trigger audit_members`,
   and a superuser can skip triggers with
   [`session_replication_role`](https://www.postgresql.org/docs/current/runtime-config-client.html#GUC-SESSION-REPLICATION-ROLE).
-  In both cases, our test update left no entry.
+  In a test of both cases, the update left no entry.
 
 The Postgres wiki has an older, longer [audit trigger](https://wiki.postgresql.org/wiki/Audit_trigger_91plus) that also
 records the client address and the SQL text. Its page gives the same warning: owners and superusers can easily change what

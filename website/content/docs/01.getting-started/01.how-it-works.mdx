@@ -574,7 +574,7 @@ the world can open it. In every entry about Lin, at once:
 ```json title="Lin, in the entry from Ada's change, before and after the erasure"
 { "affectedUser": { "id": "usr_lin", "email": "lin@acme.dev", "name": "Lin Park" } }
 
-{ "affectedUser": { "id": "usr_lin", "email": null, "name": null } }
+{ "affectedUser": { "id": "usr_lin", "email": { "$redacted": "erased" }, "name": { "$redacted": "erased" } } }
 ```
 
 Why not delete or update the rows? Because the log must stay provable. Deleting entries would break the chain, and
@@ -585,7 +585,8 @@ can hand to the person.
 What stays, on purpose: Lin's ID, what happened, when, and the outcome. The ID is a pseudonym, not an anonymous
 value: if your own tables still map `usr_lin` to Lin, erase that too. Data you stored in a field with no
 [marker](#personal-data-markers) stays readable, and a database backup taken before the erasure still holds the key.
-See [privacy requests](/docs/privacy/requests/) and [backups](/docs/production/backups/).
+See [privacy requests](/docs/privacy/requests/) and [backups](/docs/production/backups/). How the method works in
+general, and what the GDPR says about it, is explained in the [guide to crypto-shredding](/guides/crypto-shredding/).
 
 ### Retention and purge
 

@@ -2,7 +2,6 @@
 title: 'Crypto-shredding: delete personal data from a log you cannot change'
 sidebarTitle: 'Crypto-shredding'
 description: 'Crypto-shredding deletes data by destroying its encryption key. How it works in Postgres, what backups mean for it, and whether it counts under the GDPR.'
-draft: true
 ---
 
 import Figure from '$components/docs/figure.astro';
@@ -327,7 +326,7 @@ good reason to keep the KEK out of the database and its backups.
 ## Backups: when is the erasure complete?
 
 A backup made before the erasure still holds Lin's wrapped key. Restore it, give the app the KEK, and her data is
-readable again. We tried this with the example above: a copy of the database from before `erasePerson()` returned
+readable again. In a test with the example above, a copy of the database from before `erasePerson()` returned
 `lin@acme.dev` again.
 
 So **the erasure is complete when the last copy of the key is gone**, not when you run the update.

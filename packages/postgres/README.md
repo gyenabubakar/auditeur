@@ -38,7 +38,7 @@ await db.transaction(async (tx) => {
 - [The write path](https://auditeur.gyen.dev/docs/postgres/write-path/)
 - [Running the sealer](https://auditeur.gyen.dev/docs/production/sealer/)
 - [Hardening with roles](https://auditeur.gyen.dev/docs/postgres/roles/)
-- [Backups and crypto-shredding](https://auditeur.gyen.dev/docs/production/backups/)
+- [Backups](https://auditeur.gyen.dev/docs/production/backups/)
 - [Rotating the KEK](https://auditeur.gyen.dev/docs/production/rotating-the-kek/)
 - [Performance](https://auditeur.gyen.dev/docs/postgres/performance/)
 - [Erasure and access requests](https://auditeur.gyen.dev/docs/privacy/requests/)
