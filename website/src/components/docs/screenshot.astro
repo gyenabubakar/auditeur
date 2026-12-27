@@ -1,0 +1,76 @@
+---
+/**
+ * A screenshot in the docs: a light and a dark picture, of which the page's theme shows one. The files are
+ * `src/assets/docs/<name>-light.png` and `-dark.png`, taken at two pixels per CSS pixel.
+ */
+import { Image } from 'astro:assets';
+import type { ImageMetadata } from 'astro';
+
+interface Props {
+  /** The files' path in `src/assets/docs/`, without `-light.png`. */
+  name: string;
+  /** What is on the screen, for people who cannot see it. */
+  alt: string;
+  caption: string;
+  /** Load it with the page: only for the first picture. */
+  eager?: boolean;
+}
+
+const files = import.meta.glob<{ default: ImageMetadata }>('/src/assets/docs/**/*.png', {
+  eager: true,
+});
+const { name, alt, caption, eager = false } = Astro.props;
+
+const pictures = (['light', 'dark'] as const).map((theme) => {
+  const file = files[`/src/assets/docs/${name}-${theme}.png`];
+
+  if (!file) throw new Error(`There is no screenshot src/assets/docs/${name}-${theme}.png`);
+
+  return { theme, image: file.default, width: Math.round(file.default.width / 2) };
+});
+---
+
+<figure class="doc-figure">
+  {
+    pictures.map(({ theme, image, width }) => (
+      <a href={image.src} class={theme}>
+        <Image
+          src={image}
+          {alt}
+          {width}
+          widths={[width, image.width]}
+          sizes={`(min-width: 768px) ${Math.min(width, 728)}px, 100vw`}
+          loading={eager && theme === 'light' ? 'eager' : 'lazy'}
+        />
+      </a>
+    ))
+  }
+  <figcaption>{caption}</figcaption>
+</figure>
+
+<style>
+  a {
+    background: var(--background);
+  }
+
+  a img {
+    margin: 0 auto;
+  }
+
+  a:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  .dark {
+    display: none;
+  }
+
+  :global(html.dark) .light {
+    display: none;
+  }
+
+  :global(html.dark) .dark {
+    display: block;
+  }
+</style>
