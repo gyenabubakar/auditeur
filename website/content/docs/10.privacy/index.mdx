@@ -66,8 +66,8 @@ To erase Sam, `audit.erase()` destroys Sam's key: the wrapped key in `auditeur_k
 `null`. Nothing in `auditeur_events` changes. The ciphertext is still there, byte for byte, so
 the hash still matches and `verify()` still passes. But without the key, nobody can decrypt it
 again: not your app, not a database admin, not someone with a backup made after the erase. This
-is called **crypto-shredding**
-([erasure](/docs/getting-started/how-it-works/#erasure-crypto-shredding)).
+is called **crypto-shredding**. How it works in general, and whether it counts as deletion under the
+GDPR, is explained in the [guide to crypto-shredding](/guides/crypto-shredding/).
 
 <Figure caption="Press Erase Sam and watch the three parts. Sam's key goes dashed, the stored entry and its hash do not change, and query() now returns erased for his name and email while Ada's email stays readable.">
   <EraseBeforeAfter client:visible />
@@ -161,8 +161,8 @@ user ID is `sam@acme.dev`, erase can't hide it. Use opaque IDs such as `usr_sam`
 ## What Auditeur does not do
 
 - **It can't reach copies.** A backup taken before the erase still holds Sam's key. Restoring it
-  brings his data back. Keep `auditeur_keys` on a shorter backup schedule, or keep keys outside
-  the database. See [backups](/docs/production/backups/).
+  brings his data back. Keep backups that hold `auditeur_keys` for a short time, and erase him
+  again after a restore. See [Backups](/docs/production/backups/).
 - **It can't reach what you send out.** Entries you already delivered with personal data
   decrypted, such as through a [stream](/docs/delivery/streams/) with `pii: 'decrypt'`, stay at
   the other end. Erase them there too.

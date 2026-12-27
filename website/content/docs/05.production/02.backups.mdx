@@ -1,40 +1,36 @@
 ---
-title: 'Backups and crypto-shredding'
-description: 'How personal data is encrypted with per-person keys, why erasing a person destroys a key, and what that means for your database backups.'
+title: 'Audit log backups and GDPR erasure'
+sidebarTitle: 'Backups'
+description: 'What to back up for an audit log with encrypted personal data, how long to keep the keys, and what to do after a restore so an erased person stays erased.'
 ---
 
-import Figure from '$components/docs/figure.astro';
-import KeyWrapping from '$components/docs/figures/postgres/key-wrapping.svelte';
+An old backup can bring back a person you erased. Auditeur erases a person by destroying the key their data is
+encrypted with, and a backup from before the erasure still holds that key. This page shows how to plan your backups for
+that, and what to do after a restore.
 
-Auditeur erases a person by destroying their key, not by deleting rows. That only works if the key is gone from every
-copy of the database, backups included. Read this page before you set up backups for a database that holds the audit
-log.
+The method is called crypto-shredding. How it works, and what the GDPR and the authorities say about it, is explained in
+the [guide to crypto-shredding](/guides/crypto-shredding/).
 
-## Two levels of keys
+## What to back up
 
-Every personal value in an entry, such as a name or an email, is encrypted with a **data key**: a random AES-256 key.
-Each person has their own data key in each [tenant](/docs/getting-started/how-it-works/#tenant), and an entry can have one of its own for values marked
-`sensitive()`. The data keys live in `auditeur_keys`, but never in plain form: each one is encrypted ("wrapped") with
-the **KEK**, the key-encryption key, which lives in your secret store
-([KEK and data keys](/docs/getting-started/how-it-works/#kek-and-data-keys)).
+| What                              | Where it is                    | How to back it up                                                                                                                           |
+| --------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| The log: every `auditeur_*` table | your database                  | With the rest of your database.                                                                                                             |
+| The data keys: `auditeur_keys`    | the same database              | Also needed to read names and emails, but keep these backups for a shorter time. See [The problem with backups](#the-problem-with-backups). |
+| The KEK                           | your secret store              | Apart from the database backups. Never in the same place.                                                                                   |
+| The signing keys, if you sign     | the secret store of the sealer | Keep the public keys for good: old [checkpoints](/docs/integrity/signing/) need them to verify. You can replace a lost private key.         |
 
-<Figure caption="Blue locks are made by the KEK, purple ones by a data key. Press a data key to destroy it: only the values under that key turn unreadable, and every other value can still be read.">
-  <KeyWrapping client:visible />
-</Figure>
+The data keys in `auditeur_keys` are wrapped: encrypted with the [KEK](/docs/getting-started/how-it-works/#kek-and-data-keys),
+the key-encryption key. So a stolen backup without the KEK shows no name, email or other encrypted value.
 
-So reading a value takes three steps: unwrap the data key with the KEK, then decrypt the value with the data key. A
-`$enc` value in the body names its data key by `kid`; see [what is stored](/docs/postgres/write-path/#what-is-stored).
+:::danger[Losing the KEK loses every encrypted value]
+Without the KEK, no data key can be unwrapped, and every name, email and other encrypted value in the log is
+unreadable for good. The entries still verify, but the personal data in them is as good as erased.
+:::
 
-Why two levels? The KEK never touches the data directly, so you can [replace it](/docs/production/rotating-the-kek/)
-by rewrapping the data keys, which are small, without touching one entry. And each person having their own key makes the
-next part possible.
+## The problem with backups
 
-## Crypto-shredding
-
-Entries are insert-only and covered by the [hash chain](/docs/getting-started/how-it-works/#hash-chain). Deleting
-or editing an entry to remove Lin's email would break the chain, and the log could no longer prove it is complete.
-
-So `erase()` destroys Lin's data key instead. Her key row stays, with the key itself gone:
+When you erase Lin, her key row stays and the key in it is gone:
 
 ```text
 auditeur=> select kid, scope, subject_id, kek_id, wrapped is null as destroyed, destroyed_at
@@ -45,40 +41,53 @@ auditeur=> select kid, scope, subject_id, kek_id, wrapped is null as destroyed, 
  sk_b70d3e51… | subject | usr_lin    | kek_1  | t         | 2026-12-10 10:02:44.917+00
 ```
 
-Every entry that mentions Lin is untouched: same bytes, same hashes, `verify()` still passes. But her name and email in
-those entries can no longer be decrypted by anyone, because the only key that could is gone. Her `id` stays, so the
-log still shows that `usr_lin` was made an admin. This is crypto-shredding: shredding data by destroying its key
-([erasure](/docs/getting-started/how-it-works/#erasure-crypto-shredding)). See
-[privacy requests](/docs/privacy/requests/) for how to run it.
+A backup taken before that moment still has her wrapped key. Restore it, give the app the KEK, and her name and email
+can be read again. The erasure is only complete once **no copy** of her key is left.
 
-## The problem with backups
+So decide how long a copy of a key may live, for example 35 days, and keep no backup that holds `auditeur_keys` for
+longer than that. Say so in your privacy notice: "erased data may stay in backups for up to 35 days".
 
-A backup taken before the erasure still has Lin's wrapped key. Restore that backup, give the app the KEK, and her
-name and email can be read again. The erasure is only complete once **no copy** of her key is left.
+### Keep the log in backups for longer than the keys
 
-So pick one of these:
+If you need backups of the log for a year, the keys must not be in them. A snapshot of a database, or a physical
+Postgres backup, holds every table, so you cannot give one table a shorter life in it. There are three ways to keep
+the keys apart:
 
-- **Keep `auditeur_keys` on a shorter backup retention than `auditeur_events`.** For example, entries kept in backups
-  for a year, keys for 35 days. An erasure is then complete once the last backup that holds the key expires. Say so in
-  your privacy notice: "erased data may stay in backups for up to 35 days".
-- **Or keep the keys outside the database.** The `keys` option of `auditeur()` also takes a key store of your own,
-  for example one backed by a KMS, so a database backup never holds a data key.
+- **Long-lived copies without the keys.** On Postgres, make the yearly copies with
+  [`pg_dump --exclude-table-data=auditeur_keys`](https://www.postgresql.org/docs/current/app-pgdump.html). To read one,
+  use it with the keys from your live database or from its newest backup.
+- **[Split storage](/docs/delivery/split-storage/).** `auditeur_keys` is in the **app** database, next to the outbox,
+  and the log database has no keys at all. An erasure is then complete once the last backup of the app database that
+  holds the key expires. Backups of the log database can be kept for as long as your own retention rules allow.
+- **A key store of your own.** The `keys` option of `auditeur()` also takes a `KeyStore` object, for example one backed
+  by a KMS, so a backup of the database never holds a data key.
 
-With [split storage](/docs/delivery/split-storage/), `auditeur_keys` is in the **app** database, next to the outbox,
-and the log database has no keys at all. So the rule above is about the app database's backups: an erasure is
-complete once the last backup of the app database that holds the key expires. Backups of the log database hold only
-encrypted values, which no key in them can open.
+## After a restore
 
-And in every case:
+1. **Keep users and jobs out** until step 2 is done. The restored database can read everyone who was erased since the
+   backup.
+2. **Erase them again.** Run `erase()` for each person who was erased after the backup was made, and `redact()` for each
+   entry that was redacted. It is safe to run it for someone whose key is already destroyed.
+3. **Expect a report from your anchors**, if you use them. The restored log is older than the last checkpoint they hold. See
+   [After a restore](/docs/integrity/anchors/#after-a-restore).
 
-- **Never log or export unwrapped keys.**
-- **Never store the KEK with the backups.** A backup without the KEK cannot decrypt anything: every data key in it
-  is wrapped. That is what makes a stolen backup much less dangerous.
+The list of erasures is in the log itself (`action:data.erased`), so the restored database does not have the newest
+ones. Keep a list outside the database, for example your support tickets: the tenant ID, the person's ID and the
+request reference are enough. Then run this for each line:
 
-:::danger[Losing the KEK loses every encrypted value]
-Back the KEK up, separately from the database. Without it, no data key can be unwrapped, and every name, email and
-other personal value in the log is unreadable for good. The entries still verify, but they are as good as erased.
-:::
+```bash
+AUDITEUR_KEK=… npx auditeur erase --tenant tenant_acme --subject usr_lin \
+  --ref DSR-889 --by ops:jon
+```
+
+An erasure covers one [tenant](/docs/getting-started/how-it-works/#tenant). A person who is in two tenants needs one in
+each.
+
+## If you replace the KEK
+
+After a [KEK rotation](/docs/production/rotating-the-kek/), old backups still hold keys wrapped with the old KEK. Keep
+the old KEK for as long as you want to restore them. Once you delete it, no wrapped key in those backups can be opened,
+of erased people or of anyone else.
 
 ## The key cache
 
@@ -99,3 +108,5 @@ Every adapter takes the same option, such as `mysql2Adapter(pool, { keyStore: { 
 After a key is destroyed, another instance of your app can still read with it for up to that long. The instance that
 ran the erasure drops the key at once. Writes always read their keys from the database, so a destroyed key is never
 used to write. Lower `cacheTtlMs` if one minute is too long for you; reads then unwrap keys more often.
+
+Never log or export an unwrapped key.
