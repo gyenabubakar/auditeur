@@ -519,7 +519,7 @@ that request. Such a client gets every message.
 With the SDK v1, declare the same capability. What you call depends on the transport:
 
 - **stdio:** `server.sendLoggingMessage({ level, logger, data })`.
-- **HTTP:** that message is dropped, without an error. In the tool, call
+- **HTTP:** in a server without sessions, that message is dropped, without an error. In the tool, call
   `extra.sendNotification({ method: 'notifications/message', params: { level, logger, data } })` instead, and leave out
   `enableJsonResponse: true`: a JSON response cannot carry log messages.
 

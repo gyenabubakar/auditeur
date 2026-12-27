@@ -85,8 +85,8 @@ AUDITEUR_KEK=… npx auditeur erase --tenant tenant_acme --subject usr_lin \
 For a redaction, note the tenant ID, the entry's ID and the reason:
 
 ```bash
-AUDITEUR_KEK=… npx auditeur redact --tenant tenant_acme --entry <entry ID> \
-  --reason "A password in the metadata" --by ops:jon
+AUDITEUR_KEK=… npx auditeur redact --tenant tenant_acme --entry 01JX9C4M2T7H8B3Q5W6E1R0YKZ \
+  --reason "support note held a password" --by ops:jon
 ```
 
 An erasure covers one [tenant](/docs/getting-started/how-it-works/#tenant). A person who is in two tenants needs one in
