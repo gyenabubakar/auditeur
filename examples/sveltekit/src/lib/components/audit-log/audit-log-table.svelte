@@ -38,19 +38,19 @@
 
   setColumns(columns.add);
 
-  // Fixed widths, so columns do not move as rows load or scroll by. They shrink on small
-  // screens, and the description takes the rest.
+  // Fixed widths, so columns do not move as rows load or scroll by. The description takes the
+  // rest. Plain percentages: browsers ignore `min()` on a column when it has a percentage in it.
   const widths: Partial<Record<Field, string>> = {
-    occurredAt: 'min(11rem, 14%)',
-    recordedAt: 'min(11rem, 14%)',
-    actor: 'min(13rem, 16%)',
-    action: 'min(14rem, 16%)',
-    target: 'min(12rem, 14%)',
-    affectedUser: 'min(11rem, 12%)',
-    outcome: 'min(7rem, 10%)',
-    changes: 'min(16rem, 20%)',
-    country: 'min(9rem, 10%)',
-    requestId: 'min(9rem, 12%)',
+    occurredAt: '28%',
+    recordedAt: '28%',
+    actor: '15%',
+    action: '18%',
+    target: '16%',
+    affectedUser: '14%',
+    outcome: '15%',
+    changes: '20%',
+    country: '12%',
+    requestId: '14%',
   };
 
   function widthOf(column: ColumnSpec): string | null {
@@ -160,7 +160,7 @@
     <Table.Header class="bg-background sticky top-0 z-10 shadow-[0_1px_0_var(--border)]">
       <Table.Row aria-rowindex={1} class="hover:bg-transparent">
         {#each columns.items as column (column)}
-          <Table.Head scope="col" class="text-start">{headerOf(column)}</Table.Head>
+          <Table.Head scope="col" class="truncate text-start">{headerOf(column)}</Table.Head>
         {/each}
       </Table.Row>
     </Table.Header>
