@@ -88,7 +88,7 @@ import { MemberRemoved } from 'auditeur/events/members';
 const testAudit = createTestAudit({ events: { MemberRemoved } });
 
 await testAudit.run({ tenantId: 'tenant_acme', actor: { type: 'system', name: 'cleanup' } }, () =>
-  testAudit.log.MemberRemoved({ tx: null, target: { id: 'mem_old' }, affectedUser: { id: 'usr_old' } }),
+  testAudit.log.MemberRemoved({ tx: {}, target: { id: 'mem_old' }, affectedUser: { id: 'usr_old' } }),
 );
 
 await testAudit.expectLogged(MemberRemoved, { target: { id: 'mem_old' } });
