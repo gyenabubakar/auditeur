@@ -1,5 +1,15 @@
 # @auditeur/svelte
 
+## 0.1.0-alpha.1
+
+### Patch Changes
+
+- 98d6aac: New descriptions and keywords on npm, so the packages are easier to find. No code changed.
+- Updated dependencies [abd47d7]
+- Updated dependencies [98d6aac]
+- Updated dependencies [6cc92e4]
+  - auditeur@0.1.0-alpha.3
+
 ## 0.1.0-alpha.0
 
 ### Minor Changes

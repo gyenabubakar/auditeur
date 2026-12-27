@@ -1,6 +1,6 @@
 {
   "name": "@auditeur/svelte",
-  "version": "0.1.0-alpha.0",
+  "version": "0.1.0-alpha.1",
   "description": "Headless Svelte 5 state for an audit log UI: the log, the filter input and stream management. Used by Auditeur's shadcn-svelte blocks.",
   "license": "MIT",
   "homepage": "https://auditeur.gyen.dev",
