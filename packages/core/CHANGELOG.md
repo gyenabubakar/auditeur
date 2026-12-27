@@ -1,5 +1,11 @@
 # auditeur
 
+## 0.1.0-alpha.4
+
+### Patch Changes
+
+- b7badb3: The README now shows on each package's npm page. No code changed.
+
 ## 0.1.0-alpha.3
 
 ### Minor Changes

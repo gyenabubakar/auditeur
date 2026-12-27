@@ -1,6 +1,6 @@
 {
   "name": "auditeur",
-  "version": "0.1.0-alpha.3",
+  "version": "0.1.0-alpha.4",
   "description": "Open-source audit logs for TypeScript, stored in your own database: tamper-evident, with GDPR erasure. For Postgres, MySQL and SQLite.",
   "license": "MIT",
   "homepage": "https://auditeur.gyen.dev",

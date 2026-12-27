@@ -1,5 +1,13 @@
 # @auditeur/sqlite
 
+## 0.1.0-alpha.1
+
+### Patch Changes
+
+- b7badb3: The README now shows on each package's npm page. No code changed.
+- Updated dependencies [b7badb3]
+  - auditeur@0.1.0-alpha.4
+
 ## 0.1.0-alpha.0
 
 ### Minor Changes
